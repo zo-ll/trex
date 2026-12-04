@@ -11,12 +11,17 @@ import "github.com/zo-ll/tide"
 //
 //	mouse: {"action": "press"|"release"|"motion", "button": "left"|"middle"|
 //	        "right"|"four"|"five", "x": col, "y": row, "mods": "ctrl+alt"}
-//	wheel: {"x": col, "y": row, "delta_y": -1 (up) | 1 (down)}
+//	wheel: {"x": col, "y": row, "delta_y": -1 (up) | 1 (down), "mods": "ctrl"}
 //
 // A motion event leaves out "button" when no button is held.
 func rexMouse(m tide.Mouse, x, y int) (typ string, payload map[string]any) {
+	mods := m.Mods.String()
 	if m.Wheel != 0 {
-		return "wheel", map[string]any{"x": x, "y": y, "delta_y": m.Wheel}
+		p := map[string]any{"x": x, "y": y, "delta_y": m.Wheel}
+		if mods != "" {
+			p["mods"] = mods
+		}
+		return "wheel", p
 	}
 	p := map[string]any{"x": x, "y": y, "action": "press"}
 	switch {
@@ -33,7 +38,7 @@ func rexMouse(m tide.Mouse, x, y int) (typ string, payload map[string]any) {
 	case 2:
 		p["button"] = "right"
 	} // 3: motion with no button held
-	if mods := m.Mods.String(); mods != "" {
+	if mods != "" {
 		p["mods"] = mods
 	}
 	return "mouse", p

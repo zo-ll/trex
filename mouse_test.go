@@ -22,6 +22,7 @@ func TestRexMouse(t *testing.T) {
 			map[string]any{"action": "press", "button": "right", "x": 4, "y": 2, "mods": "ctrl+alt"}},
 		{tide.Mouse{Press: true, Wheel: -1}, "wheel", map[string]any{"x": 4, "y": 2, "delta_y": -1}},
 		{tide.Mouse{Press: true, Wheel: 1}, "wheel", map[string]any{"x": 4, "y": 2, "delta_y": 1}},
+		{tide.Mouse{Press: true, Wheel: -1, Mods: tide.ModCtrl}, "wheel", map[string]any{"x": 4, "y": 2, "delta_y": -1, "mods": "ctrl"}},
 	}
 	for _, c := range cases {
 		typ, got := rexMouse(c.m, 4, 2)
