@@ -93,6 +93,9 @@ func (a *app) copyKey(k tide.Key) {
 		a.exitCopy()
 	case k.Rune == 'v' && !ctrl:
 		c.sel, c.ax, c.ay = !c.sel, c.x, c.y
+		if !c.sel {
+			_ = p.term.SetSelection(nil)
+		}
 		a.moveCopy(p, 0, 0)
 	case k.Name == tide.KeyLeft || k.Rune == 'h' && !ctrl:
 		a.moveCopy(p, -1, 0)
