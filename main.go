@@ -533,6 +533,14 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		if p.SessionID == a.sid || ev.SessionID == a.sid {
 			a.quit = "session closed"
 		}
+	case ev.SessionID == a.sid && ev.Type == "block_closed":
+		var p struct {
+			BlockID string `json:"block_id"`
+		}
+		if jsonUnmarshal(ev.Payload, &p) == nil {
+			a.forgetMouseFor(p.BlockID)
+		}
+		a.fetchView()
 	case ev.SessionID == a.sid && ev.Type != "block_event":
 		a.fetchView()
 	}
@@ -560,7 +568,6 @@ func (a *app) applyView(v *rexapi.View) {
 			delete(a.owned, id)
 		}
 	}
-	a.forgetMouseFor(inView)
 	for id, po := range a.opening { // also stop opens that are still pending
 		if !inView[id] {
 			po.cancel()
@@ -1196,21 +1203,22 @@ func (a *app) handleConfirm(rc releaseConfirm) {
 	}
 }
 
-// forgetMouseFor drops held, unconfirmed and owed mouse state for blocks
-// that are no longer in the view: their releases have nowhere to go.
-func (a *app) forgetMouseFor(inView map[string]bool) {
+// forgetMouseFor drops held, unconfirmed and owed mouse state for a block
+// that closed: its program is gone. A block that only left the view keeps
+// its state, because it may be detached, with its program still running.
+func (a *app) forgetMouseFor(blockID string) {
 	for b, d := range a.held {
-		if d.blockID != "" && !inView[d.blockID] {
+		if d.blockID == blockID {
 			delete(a.held, b)
 		}
 	}
 	for k := range a.unconfirmed {
-		if !inView[k.blockID] {
+		if k.blockID == blockID {
 			delete(a.unconfirmed, k)
 		}
 	}
 	for k := range a.owed {
-		if !inView[k.blockID] {
+		if k.blockID == blockID {
 			delete(a.owed, k)
 		}
 	}
@@ -1242,7 +1250,10 @@ func (a *app) start(method string, payload map[string]any) <-chan error {
 // current position, or at its position from the press if it is hidden.
 // It fails if the program did not get the press or its block is gone.
 func (a *app) destRequest(d mouseDest, m tide.Mouse) (map[string]any, bool) {
-	if !d.program || a.panes[d.blockID] == nil {
+	// A block that left the view may only be detached, with its program
+	// still running, so the event goes out even without a pane; a closed
+	// block answers not_found, and block_closed clears its state.
+	if !d.program {
 		return nil, false
 	}
 	pl, ok := a.placedBlock(d.blockID)
@@ -1362,8 +1373,8 @@ func (a *app) callFunc() func(method string, payload map[string]any) error {
 }
 
 // toDest forwards m to the program a press went to, if it went to one. The
-// pane may be hidden by now, after a window switch or a zoom: its block
-// still gets the event, at the pane's position from the press, so a
+// pane may be hidden by now, after a window switch, a zoom or a detach: its
+// block still gets the event, at the pane's position from the press, so a
 // program never keeps a button down that was released.
 func (a *app) toDest(d mouseDest, m tide.Mouse) {
 	if req, ok := a.destRequest(d, m); ok {
