@@ -19,8 +19,7 @@ type pane struct {
 	snap    []byte // snapshot bytes until the snapshot is complete
 	term    *libghostty.Terminal
 	rs      *libghostty.RenderState
-	menc    *libghostty.MouseEncoder // created on first mouse event
-	pending []byte                   // stream bytes held back because they may start a Rex APC
+	pending []byte // stream bytes held back because they may start a Rex APC
 
 	exited  bool
 	reqCols int // size last requested with terminal.resize
@@ -60,9 +59,6 @@ func (p *pane) mouseTracking() bool {
 func (p *pane) close() {
 	if p.cancel != nil {
 		p.cancel()
-	}
-	if p.menc != nil {
-		p.menc.Close()
 	}
 	if p.rs != nil {
 		p.rs.Close()

@@ -1,103 +1,40 @@
 package main
 
-import (
-	"github.com/zo-ll/tide"
-	"go.mitchellh.com/libghostty"
-)
+import "github.com/zo-ll/tide"
 
-// Cell size used to turn pane cells into the pixel positions the encoder
-// takes. Any non-zero size works, because positions sit in cell centers.
-const mouseCellW, mouseCellH = 10, 20
-
-// encodeMouse returns the bytes the program in the pane expects for a mouse
-// event at pane cell x, y, following the program's tracking mode and
-// format. It returns nil when the program wants no report for this event.
-func (p *pane) encodeMouse(m tide.Mouse, x, y int) ([]byte, error) {
-	if !p.ready() {
-		return nil, nil
+// rexMouse converts a mouse event at pane cell x, y (0-based) to a Rex
+// block.event. The server encodes it for the program's own tracking mode
+// and format, and runs it in order with key events.
+//
+// The payloads are not in the server's API docs (revision 31). They were
+// found by sending events to a pane that echoes its input:
+//
+//	mouse: {"action": "press"|"release"|"motion", "button": "left"|"middle"|
+//	        "right"|"four"|"five", "x": col, "y": row, "mods": "ctrl+alt"}
+//	wheel: {"x": col, "y": row, "delta_y": -1 (up) | 1 (down)}
+//
+// A motion event leaves out "button" when no button is held.
+func rexMouse(m tide.Mouse, x, y int) (typ string, payload map[string]any) {
+	if m.Wheel != 0 {
+		return "wheel", map[string]any{"x": x, "y": y, "delta_y": m.Wheel}
 	}
-	if p.menc == nil {
-		enc, err := libghostty.NewMouseEncoder()
-		if err != nil {
-			return nil, err
-		}
-		p.menc = enc
-	}
-	if err := p.menc.SetFromTerminal(p.term); err != nil {
-		return nil, err
-	}
-	cols, _ := p.term.Cols()
-	rows, _ := p.term.Rows()
-	if err := p.menc.SetSize(libghostty.MouseEncoderSize{
-		ScreenWidth: uint32(cols) * mouseCellW, ScreenHeight: uint32(rows) * mouseCellH,
-		CellWidth: mouseCellW, CellHeight: mouseCellH,
-	}); err != nil {
-		return nil, err
-	}
-
-	ev, err := libghostty.NewMouseEvent()
-	if err != nil {
-		return nil, err
-	}
-	defer ev.Close()
-
-	action, button := libghostty.MouseActionPress, libghostty.MouseButtonLeft
+	p := map[string]any{"x": x, "y": y, "action": "press"}
 	switch {
-	case m.Wheel < 0:
-		button = libghostty.MouseButtonFour
-	case m.Wheel > 0:
-		button = libghostty.MouseButtonFive
 	case m.Motion:
-		action = libghostty.MouseActionMotion
+		p["action"] = "motion"
 	case !m.Press:
-		action = libghostty.MouseActionRelease
+		p["action"] = "release"
 	}
-	if m.Wheel == 0 {
-		switch m.Button {
-		case 1:
-			button = libghostty.MouseButtonMiddle
-		case 2:
-			button = libghostty.MouseButtonRight
-		case 3: // motion with no button held
-			button = libghostty.MouseButtonUnknown
-		}
+	switch m.Button {
+	case 0:
+		p["button"] = "left"
+	case 1:
+		p["button"] = "middle"
+	case 2:
+		p["button"] = "right"
+	} // 3: motion with no button held
+	if mods := m.Mods.String(); mods != "" {
+		p["mods"] = mods
 	}
-	if err := ev.SetAction(action); err != nil {
-		return nil, err
-	}
-	if button == libghostty.MouseButtonUnknown {
-		err = ev.ClearButton()
-	} else {
-		err = ev.SetButton(button)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := ev.SetMods(ghosttyMods(m.Mods)); err != nil {
-		return nil, err
-	}
-	if err := ev.SetPosition(libghostty.MousePosition{
-		X: float32(x*mouseCellW + mouseCellW/2),
-		Y: float32(y*mouseCellH + mouseCellH/2),
-	}); err != nil {
-		return nil, err
-	}
-	return p.menc.Encode(ev)
-}
-
-func ghosttyMods(m tide.Mods) libghostty.Mods {
-	var g libghostty.Mods
-	if m&tide.ModShift != 0 {
-		g |= libghostty.ModShift
-	}
-	if m&tide.ModCtrl != 0 {
-		g |= libghostty.ModCtrl
-	}
-	if m&tide.ModAlt != 0 {
-		g |= libghostty.ModAlt
-	}
-	if m&tide.ModSuper != 0 {
-		g |= libghostty.ModSuper
-	}
-	return g
+	return "mouse", p
 }

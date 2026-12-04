@@ -1,11 +1,35 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/zo-ll/tide"
 	"go.mitchellh.com/libghostty"
 )
+
+func TestRexMouse(t *testing.T) {
+	cases := []struct {
+		m    tide.Mouse
+		typ  string
+		want map[string]any
+	}{
+		{tide.Mouse{Press: true}, "mouse", map[string]any{"action": "press", "button": "left", "x": 4, "y": 2}},
+		{tide.Mouse{}, "mouse", map[string]any{"action": "release", "button": "left", "x": 4, "y": 2}},
+		{tide.Mouse{Press: true, Motion: true}, "mouse", map[string]any{"action": "motion", "button": "left", "x": 4, "y": 2}},
+		{tide.Mouse{Press: true, Motion: true, Button: 3}, "mouse", map[string]any{"action": "motion", "x": 4, "y": 2}},
+		{tide.Mouse{Press: true, Button: 2, Mods: tide.ModCtrl | tide.ModAlt}, "mouse",
+			map[string]any{"action": "press", "button": "right", "x": 4, "y": 2, "mods": "ctrl+alt"}},
+		{tide.Mouse{Press: true, Wheel: -1}, "wheel", map[string]any{"x": 4, "y": 2, "delta_y": -1}},
+		{tide.Mouse{Press: true, Wheel: 1}, "wheel", map[string]any{"x": 4, "y": 2, "delta_y": 1}},
+	}
+	for _, c := range cases {
+		typ, got := rexMouse(c.m, 4, 2)
+		if typ != c.typ || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: got %s %v, want %s %v", c.m, typ, got, c.typ, c.want)
+		}
+	}
+}
 
 func testPane(t *testing.T, setup string) *pane {
 	t.Helper()
@@ -19,34 +43,11 @@ func testPane(t *testing.T, setup string) *pane {
 	return p
 }
 
-func TestEncodeMouseSGR(t *testing.T) {
-	// Normal tracking (1000) with SGR reports (1006), as vim mouse=a uses.
-	p := testPane(t, "\x1b[?1000h\x1b[?1006h")
-	if !p.mouseTracking() {
-		t.Fatal("tracking not detected")
-	}
-	cases := []struct {
-		m    tide.Mouse
-		want string
-	}{
-		{tide.Mouse{Press: true, X: 99, Y: 99}, "\x1b[<0;5;3M"},
-		{tide.Mouse{Press: false}, "\x1b[<0;5;3m"},
-		{tide.Mouse{Press: true, Wheel: 1}, "\x1b[<65;5;3M"},
-		{tide.Mouse{Press: true, Button: 2}, "\x1b[<2;5;3M"},
-	}
-	for _, c := range cases {
-		got, err := p.encodeMouse(c.m, 4, 2) // pane cell 4,2 is 5;3 one-based
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(got) != c.want {
-			t.Errorf("%+v: got %q, want %q", c.m, got, c.want)
-		}
-	}
-}
-
-func TestNoTrackingByDefault(t *testing.T) {
+func TestMouseTracking(t *testing.T) {
 	if testPane(t, "").mouseTracking() {
-		t.Fatal("tracking reported without the program asking")
+		t.Error("tracking reported without the program asking")
+	}
+	if !testPane(t, "\x1b[?1000h\x1b[?1006h").mouseTracking() {
+		t.Error("tracking not detected after CSI ?1000h")
 	}
 }

@@ -884,22 +884,16 @@ func (a *app) handleMouse(m tide.Mouse) {
 	}
 }
 
-// forwardMouse sends a mouse event to the program in a pane, in the
-// encoding that program asked for. Positions outside the pane are clamped
-// to its edge.
+// forwardMouse sends a mouse event to the program in a pane. block.event
+// runs in order with keys and focus changes, and the server encodes the
+// event for the program's tracking mode. Positions outside the pane are
+// clamped to its edge.
 func (a *app) forwardMouse(pl placed, m tide.Mouse) {
-	p := a.panes[pl.blockID]
-	if p == nil {
-		return
-	}
 	x := min(max(m.X-pl.r.x, 0), pl.r.w-1)
 	y := min(max(m.Y-pl.r.y, 0), pl.r.h-1)
-	b, err := p.encodeMouse(m, x, y)
-	if err != nil || len(b) == 0 {
-		return
-	}
-	a.send("com.superlogical.terminal.write", map[string]any{
-		"block_id": pl.blockID, "args": map[string]any{"data": string(b)},
+	typ, payload := rexMouse(m, x, y)
+	a.send("block.event", map[string]any{
+		"block_id": pl.blockID, "event": map[string]any{"type": typ, "payload": payload},
 	})
 }
 
