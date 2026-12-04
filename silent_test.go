@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -64,8 +65,9 @@ func TestReplayWithoutAnswerTimesOut(t *testing.T) {
 	}
 	select {
 	case res := <-a.settleCh:
-		if res.err == nil {
-			t.Fatal("unanswered replay reported success")
+		// The time limit must end it, not a broken connection.
+		if !errors.Is(res.err, context.DeadlineExceeded) {
+			t.Fatalf("replay ended with %v, want the time limit", res.err)
 		}
 		a.handleSettled(res)
 	case <-time.After(replayWait + 2*time.Second):
@@ -76,5 +78,10 @@ func TestReplayWithoutAnswerTimesOut(t *testing.T) {
 	}
 	if len(a.owed) != 1 {
 		t.Fatalf("owed = %v, want the release kept for a retry", a.owed)
+	}
+	select {
+	case <-a.c.Lost():
+		t.Fatal("the time limit closed the connection")
+	default:
 	}
 }
