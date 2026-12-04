@@ -759,19 +759,8 @@ func (a *app) drawStatus(f *tide.Frame) {
 	for x := 0; x < f.Cols; x++ {
 		f.Set(x, y, tide.Cell{SGR: base})
 	}
-	x := f.Text(0, y, " "+a.view.Label+" ", "\x1b[30;42m")
-	x = f.Text(x, y, "│ ", base)
-	for i, w := range a.view.Windows {
-		label := w.Label
-		if label == "" {
-			label = "win"
-		}
-		if w.WindowID == a.view.ActiveWindowID {
-			x = f.Text(x, y, fmt.Sprintf(" • %d:%s ", i+1, label), "\x1b[1;37m")
-		} else {
-			x = f.Text(x, y, fmt.Sprintf(" %d:%s ", i+1, label), base)
-		}
-	}
+	// The right side (reconnect state, key table, messages) gets its space
+	// first, so a long window list cannot push it off a narrow screen.
 	right := a.msg
 	if a.table != "" {
 		right = "[M-q " + strings.TrimPrefix(a.table, "prefix") + "]"
@@ -779,10 +768,38 @@ func (a *app) drawStatus(f *tide.Frame) {
 	if a.reconnecting { // from the state, so no key or table can hide it
 		right = strings.TrimSpace("reconnecting… " + right)
 	}
+	limit := f.Cols
 	if right != "" {
-		n := len([]rune(right)) + 1
-		f.Text(max(x+1, f.Cols-n), y, right, "\x1b[33m")
+		start := max(0, f.Cols-tide.DisplayWidth(right)-1)
+		f.Text(start, y, right, "\x1b[33m")
+		limit = start - 1
 	}
+	x := textUpTo(f, 0, y, limit, " "+a.view.Label+" ", "\x1b[30;42m")
+	x = textUpTo(f, x, y, limit, "│ ", base)
+	for i, w := range a.view.Windows {
+		label := w.Label
+		if label == "" {
+			label = "win"
+		}
+		if w.WindowID == a.view.ActiveWindowID {
+			x = textUpTo(f, x, y, limit, fmt.Sprintf(" • %d:%s ", i+1, label), "\x1b[1;37m")
+		} else {
+			x = textUpTo(f, x, y, limit, fmt.Sprintf(" %d:%s ", i+1, label), base)
+		}
+	}
+}
+
+// textUpTo writes s from column x, but only the runes that end before
+// column limit, and returns the column after the last one written.
+func textUpTo(f *tide.Frame, x, y, limit int, s, sgr string) int {
+	for _, r := range s {
+		w := tide.DisplayWidth(string(r))
+		if x+w > limit {
+			break
+		}
+		x = f.Text(x, y, string(r), sgr)
+	}
+	return x
 }
 
 func (a *app) send(method string, payload map[string]any) {
