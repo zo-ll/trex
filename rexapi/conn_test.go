@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -111,5 +114,74 @@ func TestCloseBoundedWhenServerIsSilent(t *testing.T) {
 	(&Stream{ws: ws}).Close()
 	if d := time.Since(start); d > closeWait+time.Second {
 		t.Fatalf("Close took %v", d)
+	}
+}
+
+// silentServer serves the control protocol on a Unix socket: it welcomes
+// the client, then answers only the requests in answer (by method) and
+// leaves every other request without a reply.
+func silentServer(t *testing.T, answer map[string]bool, delay time.Duration) string {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"rex.control.v1"}})
+		if err != nil {
+			return
+		}
+		ctx := r.Context()
+		ws.Read(ctx) // hello
+		ws.Write(ctx, websocket.MessageText, []byte(`{"type":"welcome","protocol":"rex.control.v1","limits":{"max_message_bytes":65536}}`))
+		for {
+			_, b, err := ws.Read(ctx)
+			if err != nil {
+				return
+			}
+			var req struct{ ID, Method string }
+			json.Unmarshal(b, &req)
+			go func() {
+				time.Sleep(delay)
+				if answer[req.Method] || delay > 0 {
+					ws.Write(ctx, websocket.MessageText, []byte(`{"type":"response","id":"`+req.ID+`","seq":0,"payload":{}}`))
+				}
+			}()
+		}
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return sock
+}
+
+// Calls that time out must not stay in the pending map: recovery retries
+// on one connection, and a server that never answers would grow it.
+func TestCallForgetsTimedOutRequests(t *testing.T) {
+	sock := silentServer(t, nil, 300*time.Millisecond) // replies come late
+	ctx := context.Background()
+	c, err := Dial(ctx, sock, "test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for i := 0; i < 8; i++ {
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+		if err := c.Call(cctx, "session.view", map[string]any{}, nil); err == nil {
+			t.Fatal("call did not time out")
+		}
+		cancel()
+	}
+	c.mu.Lock()
+	n := len(c.pending)
+	c.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d timed-out requests still pending", n)
+	}
+	time.Sleep(500 * time.Millisecond) // the late replies arrive and are dropped
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := c.Call(cctx, "session.view", map[string]any{}, nil); err != nil {
+		t.Fatalf("connection unusable after late replies: %v", err)
 	}
 }
