@@ -63,7 +63,6 @@ func physicalKey(r rune) (key string, base rune, shift bool) {
 	return "unidentified", r, false
 }
 
-// rexKey converts a decoded key to a client.key event.
 func rexKey(k tide.Key) (*keyEvent, bool) {
 	ev := &keyEvent{Action: "press", Text: k.Text()}
 	mods := k.Mods

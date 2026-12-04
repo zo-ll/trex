@@ -56,7 +56,6 @@ func (a *app) applyView(v *rexapi.View) {
 		a.quit = "session has no windows"
 		return
 	}
-	// Close panes whose block left every window.
 	inView := map[string]bool{}
 	for _, w := range v.Windows {
 		for _, l := range w.Layers {

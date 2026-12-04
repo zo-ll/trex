@@ -81,14 +81,12 @@ func styleSGR(s *libghostty.Style) string {
 	return "\x1b[" + strings.Join(ps, ";") + "m"
 }
 
-// cursorState is where to put the host cursor after a frame.
 type cursorState struct {
 	visible bool
 	x, y    int
 	shape   int // DECSCUSR value
 }
 
-// drawPane copies a pane's visible screen into the frame at rect r.
 func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowIterator, rc *libghostty.RenderStateRowCells, focused bool, cur *cursorState) {
 	if !p.ready() {
 		f.Text(r.x, r.y, "connecting…", "\x1b[2m")

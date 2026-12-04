@@ -17,7 +17,6 @@ func (a *app) connDone() <-chan struct{} {
 	return a.c.Done
 }
 
-// reconnResult is a recovered connection, ready for the UI to take over.
 type reconnResult struct {
 	c    *rexapi.Control
 	view *rexapi.View // nil when gone
@@ -27,7 +26,6 @@ type reconnResult struct {
 	newClient bool
 }
 
-// caller is the part of rexapi.Control that recoverSession needs.
 type caller interface {
 	Call(ctx context.Context, method string, payload, out any) error
 }
@@ -112,7 +110,6 @@ func (a *app) startReconnect() {
 	}()
 }
 
-// finishReconnect switches to a recovered connection.
 func (a *app) finishReconnect(res reconnResult) {
 	a.cmu.Lock()
 	a.c = res.c
@@ -133,7 +130,6 @@ func (a *app) finishReconnect(res reconnResult) {
 	a.applyView(res.view)
 }
 
-// forgetPaneSizes makes the next relayout send every pane's size.
 func (a *app) forgetPaneSizes() {
 	for _, p := range a.panes {
 		p.reqCols, p.reqRows = 0, 0

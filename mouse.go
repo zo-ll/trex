@@ -47,7 +47,6 @@ func rexMouse(m tide.Mouse, x, y int) (typ string, payload map[string]any, ok bo
 	return "mouse", p, true
 }
 
-// mouseDest is where a button press went.
 type mouseDest struct {
 	blockID string // "" when the press was outside any pane
 	program bool   // the program got the press; false: trex kept it
@@ -55,7 +54,6 @@ type mouseDest struct {
 	last    tide.Mouse
 }
 
-// owedKey names a program gesture that still needs its release.
 type owedKey struct {
 	blockID string
 	button  int
@@ -155,7 +153,6 @@ func (a *app) forgetMouseFor(blockID string) {
 	}
 }
 
-// beginOutage marks the control connection as down.
 func (a *app) beginOutage() {
 	a.reconnecting = true
 	a.dirty = true
@@ -200,7 +197,6 @@ func (a *app) releaseAll() {
 	}
 }
 
-// release returns a release of button at the position of m.
 func release(m tide.Mouse, button int) tide.Mouse {
 	m.Button, m.Press, m.Motion, m.Wheel, m.WheelX = button, false, false, 0, 0
 	return m
@@ -216,7 +212,6 @@ func (a *app) toDest(d mouseDest, m tide.Mouse) {
 	}
 }
 
-// paneAt returns the pane whose content area holds host cell x, y.
 func (a *app) paneAt(x, y int) (placed, bool) {
 	for _, pl := range a.layout {
 		r := pl.r

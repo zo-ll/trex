@@ -104,7 +104,6 @@ func snapshotEnd(b []byte) int {
 	return -1
 }
 
-// feed takes the next chunk of the block's stream.
 func (p *pane) feed(data []byte) error {
 	if !p.ready() {
 		p.snap = append(p.snap, data...)
