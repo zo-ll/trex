@@ -517,7 +517,9 @@ func (a *app) streamPane(blockID string) {
 		return s, nil
 	}
 
-	s, err := open()
+	// Retry the first open too: during a reconnect, data.connect fails
+	// until the control connection is back.
+	s, err := reopen(ctx, open)
 	for err == nil {
 		var b []byte
 		if b, err = s.Read(ctx); err == nil {
@@ -539,8 +541,8 @@ func (a *app) streamPane(blockID string) {
 	a.dataCh <- paneMsg{blockID: blockID, err: err}
 }
 
-// reopen retries open until it works, the block is gone, or ctx ends. It
-// waits through a control reconnect, during which data.connect fails.
+// reopen retries open until it works, the block is gone (404), or ctx ends.
+// It waits through a control reconnect, during which data.connect fails.
 func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.Stream, error) {
 	wait := 250 * time.Millisecond
 	for {
