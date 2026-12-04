@@ -468,3 +468,12 @@ func TestClickOnScrollbackStaysLocal(t *testing.T) {
 		t.Fatalf("back on the live screen: sent %v, want the press", got)
 	}
 }
+
+// New shells must carry DOTFILES_NO_AUTO_TMUX=1: the user's bashrc then
+// skips attaching tmux inside a Rex pane (see their Dotfiles).
+func TestNewBlockOptsOutOfAutoTmux(t *testing.T) {
+	opts := newBlock()["block"].(map[string]any)["options"].(map[string]any)
+	if env := opts["env"].(map[string]any); env["DOTFILES_NO_AUTO_TMUX"] != "1" {
+		t.Fatalf("env = %v", env)
+	}
+}

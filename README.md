@@ -5,11 +5,9 @@ It shows a Rex session's windows and split panes inside another terminal, the
 way `tmux attach` does. Rex has no Linux desktop client yet; trex fills that
 gap from the terminal.
 
-trex speaks the server's documented protocol (`/llms.txt` on the server): a
-control WebSocket for methods and events, and one data WebSocket per pane.
-Each pane runs its own [libghostty-vt](https://lib.ghostty.org/vt/) terminal,
-restored from the Ghostty snapshot at the start of the stream. The host
-terminal is driven with [tide](https://github.com/zo-ll/tide).
+It speaks the server's protocol (served at `/llms.txt`), draws each pane
+with [libghostty-vt](https://lib.ghostty.org/vt/), and drives the host
+terminal with [tide](https://github.com/zo-ll/tide).
 
 Status: spike. It works for daily-driver testing; see the issues for gaps.
 
@@ -55,7 +53,8 @@ After `M-q`:
 
 <!-- keys end -->
 
-## Developing with a local tide
+## Developing
 
-`go.mod` pins a tide commit. To work on both, create a workspace (ignored by
+`make check` runs what every change must pass; its integration tests need
+`rex server start`. `go.mod` pins a tide commit. To work on both, create a workspace (ignored by
 git): `go work init . ../tide`.
