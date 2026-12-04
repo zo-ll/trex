@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zo-ll/tide"
@@ -232,5 +233,40 @@ func TestPressOutsidePanesIsNotDraggedIn(t *testing.T) {
 	a.handleMouse(tide.Mouse{X: 2, Y: 2})
 	if got := buttons(*log); len(got) != 0 {
 		t.Fatalf("program got %v for a press on the status line", got)
+	}
+}
+
+func statusLine(a *app, cols int) string {
+	f := tide.NewFrame(cols, 3)
+	a.drawStatus(f)
+	var sb strings.Builder
+	for x := 0; x < cols; x++ {
+		c := f.At(x, 2)
+		switch {
+		case c.Cont:
+		case c.Ch == "":
+			sb.WriteByte(' ')
+		default:
+			sb.WriteString(c.Ch)
+		}
+	}
+	return sb.String()
+}
+
+// On a narrow screen a long window list must not hide the reconnect state.
+func TestStatusKeepsReconnectVisibleWhenNarrow(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.view.Label = "a-long-session-name"
+	for i := 0; i < 6; i++ {
+		a.view.Windows = append(a.view.Windows, rexapi.Window{WindowID: fmt.Sprint("x", i), Label: "window"})
+	}
+	a.reconnecting = true
+	a.table = "prefix"
+	got := statusLine(a, 32)
+	if !strings.Contains(got, "reconnecting… [M-q ]") {
+		t.Fatalf("status %q lost the reconnect state", got)
+	}
+	if n := len([]rune(got)); n != 32 {
+		t.Fatalf("status is %d cells, want 32", n)
 	}
 }
