@@ -45,7 +45,9 @@ func (a *app) handleEvent(ev rexapi.Event) {
 			a.forgetMouseFor(p.BlockID)
 		}
 		a.fetchView()
-	case ev.SessionID == a.sid && ev.Type != "block_event":
+	case ev.SessionID == a.sid && ev.Type == "block_event":
+		a.handleBlockEvent(ev.Payload)
+	case ev.SessionID == a.sid:
 		a.fetchView()
 	}
 }

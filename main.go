@@ -98,6 +98,7 @@ func run(sock, label string) error {
 		owned:    map[string]bool{},
 		dataCh:   make(chan paneMsg, 256),
 		viewCh:   make(chan *rexapi.View, 4),
+		clipCh:   make(chan string),
 	}
 	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
 		return err
@@ -160,6 +161,8 @@ func run(sock, label string) error {
 			}
 		case ev := <-a.c.Events:
 			a.handleEvent(ev)
+		case text := <-a.clipCh:
+			a.copyToHost(text)
 		case <-a.connDone():
 			a.startReconnect()
 		case res := <-a.reconnCh:

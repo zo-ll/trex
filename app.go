@@ -29,6 +29,7 @@ type app struct {
 	owned     map[string]bool
 	dataCh    chan paneMsg
 	viewCh    chan *rexapi.View
+	clipCh    chan string // large program copies, read off the main loop
 	fetchIn   bool
 	fetchMore bool
 
