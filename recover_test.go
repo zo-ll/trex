@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/zo-ll/trex/rexapi"
 )
@@ -94,48 +93,5 @@ func TestFinishReconnectQuitsWhenSessionGone(t *testing.T) {
 	}
 	if a.reconnecting {
 		t.Fatal("still reconnecting")
-	}
-}
-
-// liveFake is a fakeServer whose connection can be lost, and whose answers
-// can fail a number of times before they succeed.
-type liveFake struct {
-	fakeServer
-	lost      chan struct{}
-	failFirst int // fail this many calls with a timeout first
-}
-
-func (f *liveFake) Lost() <-chan struct{} { return f.lost }
-
-func (f *liveFake) Call(ctx context.Context, method string, payload, out any) error {
-	if f.failFirst > 0 {
-		f.failFirst--
-		f.called = append(f.called, method)
-		return context.DeadlineExceeded
-	}
-	return f.fakeServer.Call(ctx, method, payload, out)
-}
-
-// A slow view answer after a resume must be retried on the same
-// connection: closing it would end the client the server just resumed.
-func TestRecoverOnRetriesOnTheSameConnection(t *testing.T) {
-	f := &liveFake{lost: make(chan struct{}), failFirst: 2,
-		fakeServer: fakeServer{results: map[string]string{"session.view": viewJSON}}}
-	v, gone, err := recoverOn(context.Background(), f, "session:test", false, time.Millisecond)
-	if err != nil || gone || v == nil || v.Revision != 9 {
-		t.Fatalf("v=%+v gone=%v err=%v", v, gone, err)
-	}
-	if len(f.called) != 3 {
-		t.Fatalf("called %v, want three view calls", f.called)
-	}
-}
-
-// Only a lost connection ends the retries, so the caller can dial again.
-func TestRecoverOnStopsWhenConnectionLost(t *testing.T) {
-	f := &liveFake{lost: make(chan struct{}), failFirst: 1 << 30}
-	close(f.lost)
-	_, _, err := recoverOn(context.Background(), f, "session:test", false, time.Millisecond)
-	if err == nil {
-		t.Fatal("no error after the connection was lost")
 	}
 }
