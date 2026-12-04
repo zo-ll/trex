@@ -96,15 +96,28 @@ func TestReadCountsOnlyReturnedBytes(t *testing.T) {
 // Close must not wait the library's five seconds for a server that never
 // answers the close frame.
 func TestCloseBoundedWhenServerIsSilent(t *testing.T) {
+	// The handler never reads, so the close frame gets no answer. It waits
+	// on stop: the request context of a hijacked connection never ends.
+	stop := make(chan struct{})
+	handlerDone := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
-		<-r.Context().Done() // never read, so the close frame gets no answer
+		<-stop
 		ws.CloseNow()
 	}))
 	defer srv.Close()
+	defer func() {
+		close(stop)
+		select {
+		case <-handlerDone:
+		case <-time.After(2 * time.Second):
+			t.Error("server handler did not end")
+		}
+	}()
 	ctx := context.Background()
 	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	if err != nil {
