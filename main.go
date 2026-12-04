@@ -341,11 +341,12 @@ func (a *app) fetchView() {
 		return
 	}
 	a.fetchIn = true
+	c := a.c // read on the main loop, which is the only writer of a.c
 	go func() {
 		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 		defer cancel()
 		var v rexapi.View
-		if err := a.c.Call(ctx, "session.view", map[string]any{"session_id": a.sid}, &v); err != nil {
+		if err := c.Call(ctx, "session.view", map[string]any{"session_id": a.sid}, &v); err != nil {
 			a.viewCh <- nil
 			return
 		}
