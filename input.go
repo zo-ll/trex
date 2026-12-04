@@ -7,9 +7,12 @@ import (
 )
 
 func (a *app) handleInput(ev tide.Event) {
-	if a.modal != nil { // it takes the keys; the mouse and pastes wait
-		if ev.Kind == tide.EventKey {
+	if a.modal != nil { // it takes the keys; new gestures and pastes wait
+		switch m := ev.Mouse; {
+		case ev.Kind == tide.EventKey:
 			a.modalKey(ev.Key)
+		case ev.Kind == tide.EventMouse && a.held[m.Button].program && (m.Motion || !m.Press) && m.Wheel == 0 && m.WheelX == 0:
+			a.handleMouse(m) // a program still gets the drag and release of its press
 		}
 		return
 	}

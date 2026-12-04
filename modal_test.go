@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/zo-ll/tide"
@@ -20,6 +21,19 @@ func TestModalTakesKeysUntilDone(t *testing.T) {
 	typeKeys(a, "x")
 	if count(*log, "client.key") != 1 {
 		t.Fatal("a key after the modal did not reach the program")
+	}
+}
+
+// A program that got a press before a question opened gets its release.
+func TestModalLetsHeldGestureFinish(t *testing.T) {
+	a, log := mouseApp(t)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	press(a, "w k")
+	a.handleInput(tide.Event{Kind: tide.EventMouse, Mouse: tide.Mouse{X: 3, Y: 2}})
+	a.handleInput(tide.Event{Kind: tide.EventMouse, Mouse: tide.Mouse{Press: true, X: 3, Y: 2}})
+	typeKeys(a, "n")
+	if got := buttons(*log); !reflect.DeepEqual(got, []string{"press:left", "release:left"}) {
+		t.Fatalf("got %v", got)
 	}
 }
 
