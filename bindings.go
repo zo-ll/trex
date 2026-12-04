@@ -41,7 +41,10 @@ var directHelp = [][2]string{
 // binding; the start of a longer one waits for the next key; anything else,
 // and any named key such as Escape, cancels.
 func (a *app) prefixKey(ch string) {
-	seq := strings.TrimSpace(a.seq + " " + ch)
+	seq := ch
+	if a.seq != "" {
+		seq = a.seq + " " + ch
+	}
 	a.prefix, a.seq = false, ""
 	a.dirty = true
 	for _, b := range prefixBindings {
