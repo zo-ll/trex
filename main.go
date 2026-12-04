@@ -5,12 +5,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"math"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -51,6 +53,7 @@ type paneMsg struct {
 type app struct {
 	ctx  context.Context
 	c    *rexapi.Control
+	cmu  sync.Mutex // guards c, which reconnect replaces
 	tt   *tide.Terminal
 	out  io.Writer
 	sid  string
@@ -258,6 +261,14 @@ func pickSession(ctx context.Context, c *rexapi.Control, label string) (string, 
 	return created.SessionID, nil
 }
 
+// control returns the current control connection. Stream goroutines call
+// it, so it is safe to use off the main loop.
+func (a *app) control() *rexapi.Control {
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	return a.c
+}
+
 func (a *app) fetchView() {
 	if a.fetchIn {
 		a.fetchMore = true
@@ -385,42 +396,95 @@ func (a *app) relayout() {
 
 func (a *app) openPane(blockID string) {
 	a.opening[blockID] = true
-	go func() {
-		ctx, cancel := context.WithCancel(a.ctx)
+	go a.streamPane(blockID)
+}
+
+// streamPane opens a block's data stream and copies it to the main loop.
+// When the WebSocket drops, it resumes the stream; when the server can no
+// longer resume it, it opens a new stream, which starts with a new snapshot.
+func (a *app) streamPane(blockID string) {
+	ctx, cancel := context.WithCancel(a.ctx)
+	var mu sync.Mutex
+	var cur *rexapi.Stream
+	stop := func() {
+		cancel()
+		mu.Lock()
+		defer mu.Unlock()
+		if cur != nil {
+			cur.Close()
+		}
+	}
+	open := func() (*rexapi.Stream, error) {
+		cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+		defer ccancel()
 		var tk struct {
 			Ticket string `json:"ticket"`
 		}
-		cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
-		err := a.c.Call(cctx, "data.connect", map[string]any{
+		c := a.control()
+		if err := c.Call(cctx, "data.connect", map[string]any{
 			"session_id": a.sid, "block_id": blockID,
 			"data_ref_id": "terminal", "subprotocol": "rex.data.terminal.v1",
-		}, &tk)
-		var s *rexapi.Stream
-		if err == nil {
-			s, err = a.c.OpenTerminal(cctx, tk.Ticket)
+		}, &tk); err != nil {
+			return nil, err
 		}
-		ccancel()
+		s, err := c.OpenTerminal(cctx, tk.Ticket)
 		if err != nil {
-			cancel()
-			a.dataCh <- paneMsg{blockID: blockID, err: err}
-			return
+			return nil, err
 		}
-		stop := func() { cancel(); s.Close() }
+		mu.Lock()
+		cur = s
+		mu.Unlock()
 		a.dataCh <- paneMsg{blockID: blockID, stream: s, cancel: stop}
-		for {
-			b, err := s.Read(ctx)
-			if err != nil {
-				a.dataCh <- paneMsg{blockID: blockID, err: err}
-				return
-			}
+		return s, nil
+	}
+
+	s, err := open()
+	for err == nil {
+		var b []byte
+		if b, err = s.Read(ctx); err == nil {
 			a.dataCh <- paneMsg{blockID: blockID, data: b}
+			continue
 		}
-	}()
+		if ctx.Err() != nil || rexapi.Final(err) {
+			break
+		}
+		if err = resume(ctx, s); err != nil && ctx.Err() == nil {
+			s, err = open() // too late to resume: start over
+		}
+	}
+	cancel()
+	a.dataCh <- paneMsg{blockID: blockID, err: err}
+}
+
+// resume retries Stream.Resume while the server may still hold the stream,
+// which it does for 60 seconds after a drop.
+func resume(ctx context.Context, s *rexapi.Stream) error {
+	deadline := time.Now().Add(60 * time.Second)
+	wait := 250 * time.Millisecond
+	for {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := s.Resume(rctx)
+		cancel()
+		var rej *rexapi.RejectError
+		if err == nil || errors.As(err, &rej) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 2*time.Second)
+	}
 }
 
 func (a *app) handlePane(m paneMsg) {
 	if m.stream != nil {
 		delete(a.opening, m.blockID)
+		if old := a.panes[m.blockID]; old != nil {
+			old.cancel = nil // the stream goroutine lives on in the new pane
+			old.close()
+		}
 		p := newPane(m.blockID, m.stream.Nonce, m.cancel)
 		a.panes[m.blockID] = p
 		a.relayout() // send this pane's size now that it exists
