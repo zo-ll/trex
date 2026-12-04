@@ -394,6 +394,33 @@ func TestHeldAcrossOutageIsReleasedOnce(t *testing.T) {
 	}
 }
 
+// A resize during the outage moves the pane: the release still goes to the
+// last drag position in the pane, not to the old host position mapped into
+// the new layout.
+func TestOwedReleaseKeepsPositionAcrossResize(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "right")
+	tracking := testPane(t, "\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+	tracking.blockID = "right"
+	a.panes["right"] = tracking
+	a.relayout()
+	*log = nil
+	a.handleMouse(tide.Mouse{Press: true, X: 50, Y: 2})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 55, Y: 3})
+	drag := (*log)[len(*log)-1].payload["event"].(map[string]any)["payload"].(map[string]any)
+	outage(a, func() {
+		a.sizeHook = func() tide.Size { return tide.Size{Cols: 121, Rows: 25} }
+		a.relayout()
+	})
+	want := []string{"press:left", "motion:left", "release:left"}
+	if got := buttons(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	rel := (*log)[len(*log)-1].payload["event"].(map[string]any)["payload"].(map[string]any)
+	if rel["x"] != drag["x"] || rel["y"] != drag["y"] {
+		t.Fatalf("release at %v,%v, want the last drag at %v,%v", rel["x"], rel["y"], drag["x"], drag["y"])
+	}
+}
+
 // A block that leaves the view may only be detached, with its program
 // still running: its release must still reach it.
 func TestDetachedBlockStillGetsItsRelease(t *testing.T) {

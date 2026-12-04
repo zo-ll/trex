@@ -38,9 +38,9 @@ type app struct {
 	// held maps each held mouse button to where its press went; its drag
 	// and release go to the same place.
 	held map[int]mouseDest
-	// owed holds program gestures cut off by a control outage; each gets a
-	// release once the connection is back.
-	owed   map[owedKey]mouseDest
+	// owed holds the release, as a block.event, of each program gesture
+	// cut off by a control outage; it is sent once the connection is back.
+	owed   map[owedKey]map[string]any
 	prefix bool   // M-q was pressed; the key sequence in seq is open
 	seq    string // keys typed after M-q, separated by spaces
 	msg    string

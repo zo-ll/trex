@@ -162,17 +162,22 @@ func (a *app) beginOutage() {
 // oweReleases runs when the control connection drops. A gesture that went
 // to a program cannot go on: its drags and release would be lost. Move it
 // to the owed releases, which sendOwed sends once the connection is back.
-// Its physical release, if it comes during the outage, then goes nowhere,
+// The release is built now, in the pane's current place, so a resize
+// during the outage cannot move it away from the last drag position.
+// The physical release, if it comes during the outage, then goes nowhere,
 // and a new press of the same button stays with trex.
 func (a *app) oweReleases() {
 	if a.owed == nil {
-		a.owed = map[owedKey]mouseDest{}
+		a.owed = map[owedKey]map[string]any{}
 	}
 	for b, d := range a.held {
-		if d.program {
-			a.owed[owedKey{d.blockID, b}] = d
-			delete(a.held, b)
+		if !d.program {
+			continue
 		}
+		if req, ok := a.destRequest(d, release(d.last, b)); ok {
+			a.owed[owedKey{d.blockID, b}] = req
+		}
+		delete(a.held, b)
 	}
 }
 
@@ -181,8 +186,8 @@ func (a *app) oweReleases() {
 // before the drop may arrive twice; a repeated release is harmless, while
 // a missing one leaves the program in a drag until the next click.
 func (a *app) sendOwed() {
-	for k, d := range a.owed {
-		a.toDest(d, release(d.last, k.button))
+	for _, req := range a.owed {
+		a.send("block.event", req)
 	}
 	a.owed = nil
 }
