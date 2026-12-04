@@ -1153,15 +1153,23 @@ func (a *app) paneAt(x, y int) (placed, bool) {
 // event for the program's tracking mode. Positions outside the pane are
 // clamped to its edge.
 func (a *app) forwardMouse(pl placed, m tide.Mouse) {
+	if req, ok := mouseRequest(pl, m); ok {
+		a.send("block.event", req)
+	}
+}
+
+// mouseRequest builds the block.event arguments (without session_id) for
+// a mouse event, relative to the pane, clamped to its edge.
+func mouseRequest(pl placed, m tide.Mouse) (map[string]any, bool) {
 	x := min(max(m.X-pl.r.x, 0), pl.r.w-1)
 	y := min(max(m.Y-pl.r.y, 0), pl.r.h-1)
 	typ, payload, ok := rexMouse(m, x, y)
 	if !ok {
-		return
+		return nil, false
 	}
-	a.send("block.event", map[string]any{
+	return map[string]any{
 		"block_id": pl.blockID, "event": map[string]any{"type": typ, "payload": payload},
-	})
+	}, true
 }
 
 func (a *app) placedBlock(id string) (placed, bool) {
