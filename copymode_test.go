@@ -83,3 +83,25 @@ func TestCopyModeKeepsKeysFromTheProgram(t *testing.T) {
 		t.Fatal("a key after copy mode did not reach the program")
 	}
 }
+
+// dragLines drags with the left button over L58 and L59 of copyApp's pane.
+func dragLines(a *app, mods tide.Mods) {
+	y := a.layout[0].r.y + 21 // L58: the pane shows L37 to L59 and the prompt row
+	a.handleMouse(tide.Mouse{Press: true, X: 0, Y: y, Mods: mods})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 1, Y: y + 1, Mods: mods})
+	a.handleMouse(tide.Mouse{X: 2, Y: y + 1, Mods: mods})
+}
+
+func TestDragCopiesSelection(t *testing.T) {
+	a, out := copyApp(t)
+	dragLines(a, 0)
+	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("L58\nL59")) + "\x1b\\"
+	if out.String() != want || a.copy != nil {
+		t.Fatalf("host got %q, want %q; copy mode on: %v", out.String(), want, a.copy != nil)
+	}
+	a.handleMouse(tide.Mouse{Press: true, X: 3, Y: 3})
+	a.handleMouse(tide.Mouse{X: 3, Y: 3})
+	if out.String() != want || a.copy != nil {
+		t.Fatal("a click copied or started copy mode")
+	}
+}

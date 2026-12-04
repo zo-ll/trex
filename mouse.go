@@ -112,6 +112,9 @@ func (a *app) handleMouse(m tide.Mouse) {
 		if !m.Motion {
 			delete(a.held, m.Button)
 		}
+		if !d.program && d.blockID != "" && m.Button == 0 {
+			a.dragSelect(d, d.last, m)
+		}
 		d.last = m
 		d.at = a.place(d)
 		if m.Motion {

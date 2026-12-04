@@ -181,6 +181,14 @@ func TestDirectHelpMatchesBehavior(t *testing.T) {
 				t.Fatalf("sent %v, want everything local", got)
 			}
 		},
+		{"Left-button drag that trex keeps", "Select text; the release copies it"}: func(t *testing.T) {
+			a, out := copyApp(t)
+			a.panes["left"].term.VTWrite([]byte("\x1b[?1000h")) // the program tracks the mouse
+			dragLines(a, tide.ModShift)
+			if !strings.HasPrefix(out.String(), "\x1b]52;") {
+				t.Fatalf("Shift+drag did not copy: %q", out.String())
+			}
+		},
 	}
 	for _, h := range directHelp {
 		check, ok := checks[h]

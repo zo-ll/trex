@@ -37,6 +37,7 @@ var directHelp = [][2]string{
 	{"Click", "Focus a pane"},
 	{"Mouse in a program that asks for it (vim `mouse=a`, htop)", "Goes to the program"},
 	{"Wheel elsewhere, Shift+mouse, or a pane scrolled back", "Local scrollback; trex keeps the mouse"},
+	{"Left-button drag that trex keeps", "Select text; the release copies it"},
 }
 
 // prefixKey handles a key typed after M-q. A complete sequence runs its

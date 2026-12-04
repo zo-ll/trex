@@ -13,6 +13,7 @@ type copyMode struct {
 	x, y    int
 	sel     bool // v was pressed; the selection runs from ax, ay to x, y
 	ax, ay  int
+	mouse   bool // a drag started it, and the focus may still be on its way
 }
 
 // copyPane returns the pane in copy mode, and ends copy mode if that pane
@@ -22,7 +23,7 @@ func (a *app) copyPane() *pane {
 		return nil
 	}
 	p := a.panes[a.copy.blockID]
-	if p == nil || !p.ready() || a.copy.blockID != a.focusedBlock() {
+	if p == nil || !p.ready() || !a.copy.mouse && a.copy.blockID != a.focusedBlock() {
 		a.exitCopy()
 		return nil
 	}
@@ -133,6 +134,37 @@ func (a *app) moveCopy(p *pane, dx, dy int) {
 		}
 	}
 	a.dirty = true
+}
+
+// dragSelect handles a left-button drag or release that trex kept, in a
+// gesture that pressed at from: the drag selects text in the pane, as copy
+// mode does, and the release copies it and ends copy mode.
+func (a *app) dragSelect(d mouseDest, from, m tide.Mouse) {
+	p := a.panes[d.blockID]
+	if p == nil || !p.ready() {
+		return
+	}
+	sb, err := p.term.Scrollbar()
+	if err != nil {
+		return
+	}
+	r := a.place(d).r
+	cell := func(m tide.Mouse) (int, int) {
+		return min(max(m.X-r.x, 0), r.w-1), int(sb.Offset) + min(max(m.Y-r.y, 0), r.h-1)
+	}
+	if a.copy == nil || a.copy.blockID != d.blockID {
+		if !m.Motion {
+			return // a click, not a drag
+		}
+		x, y := cell(from)
+		a.copy = &copyMode{blockID: d.blockID, x: x, y: y, sel: true, ax: x, ay: y, mouse: true}
+	}
+	x, y := cell(m)
+	a.moveCopy(p, x-a.copy.x, y-a.copy.y)
+	if !m.Motion {
+		a.copySelection(p)
+		a.exitCopy()
+	}
 }
 
 // copySelection puts the selected text on the host clipboard. Lines that
