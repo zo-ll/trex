@@ -82,13 +82,15 @@ type app struct {
 	fetchIn   bool
 	fetchMore bool
 
-	layout    []placed
-	prev      *tide.Frame
-	dirty     bool
-	mouseGrab string // block that gets mouse events until the button is released
-	table     string // key table after the prefix: "", "prefix", "p", "w", "d"
-	msg       string
-	quit      string
+	layout []placed
+	prev   *tide.Frame
+	dirty  bool
+	// grab is where a button press went; the drag and the release that
+	// belong to it go to the same place.
+	grab  mouseGrab
+	table string // key table after the prefix: "", "prefix", "p", "w", "d"
+	msg   string
+	quit  string
 
 	// Tests replace these; by default they send on the control connection
 	// and read the host terminal's size.
@@ -909,42 +911,68 @@ func (a *app) handleTable(k tide.Key) {
 	}
 }
 
+// mouseGrab records the destination of a held button.
+type mouseGrab struct {
+	active  bool
+	blockID string
+	program bool // the program got the press; false: trex kept it
+}
+
+// handleMouse routes a mouse event. A press decides who gets the gesture:
+// the program in the pane, if it tracks the mouse and Shift is up, or trex.
+// The drag and release of that press follow it, even outside the pane. The
+// wheel is routed on its own, by position, so Shift+wheel always scrolls
+// locally, also during a drag.
 func (a *app) handleMouse(m tide.Mouse) {
-	// A press that went to a program grabs the mouse until the release, so
-	// drags and the release reach the same pane even outside its rect.
-	if a.mouseGrab != "" {
-		if pl, ok := a.placedBlock(a.mouseGrab); ok {
-			a.forwardMouse(pl, m)
+	shift := m.Mods&tide.ModShift != 0
+	if m.Wheel == 0 && a.grab.active {
+		if a.grab.program {
+			if pl, ok := a.placedBlock(a.grab.blockID); ok {
+				a.forwardMouse(pl, m)
+			}
 		}
-		if !m.Press {
-			a.mouseGrab = ""
+		if !m.Press { // the release ends the gesture
+			a.grab = mouseGrab{}
 		}
 		return
 	}
-	for _, pl := range a.layout {
-		r := pl.r
-		if m.X < r.x || m.Y < r.y || m.X >= r.x+r.w || m.Y >= r.y+r.h {
-			continue
+	pl, ok := a.paneAt(m.X, m.Y)
+	if !ok {
+		return
+	}
+	p := a.panes[pl.blockID]
+	toProgram := p != nil && p.mouseTracking() && !shift
+	switch {
+	case m.Wheel != 0:
+		if toProgram {
+			a.forwardMouse(pl, m)
+		} else if p != nil && p.ready() {
+			_ = p.term.ScrollViewportDelta(3 * m.Wheel)
+			a.dirty = true
 		}
-		if m.Press && !m.Motion && m.Wheel == 0 && m.Button == 0 && pl.blockID != a.focusedBlock() {
+	case m.Press && !m.Motion:
+		if m.Button == 0 && pl.blockID != a.focusedBlock() {
 			a.send("session.focus_block", map[string]any{"block_id": pl.blockID})
 		}
-		// Shift+mouse always stays with trex, as in tmux.
-		if p := a.panes[pl.blockID]; p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0 {
+		a.grab = mouseGrab{active: true, blockID: pl.blockID, program: toProgram}
+		if toProgram {
 			a.forwardMouse(pl, m)
-			if m.Press && !m.Motion && m.Wheel == 0 {
-				a.mouseGrab = pl.blockID
-			}
-			return
 		}
-		if m.Wheel != 0 {
-			if p := a.panes[pl.blockID]; p != nil && p.ready() {
-				_ = p.term.ScrollViewportDelta(3 * m.Wheel)
-				a.dirty = true
-			}
-		}
-		return
+	case m.Motion && toProgram:
+		a.forwardMouse(pl, m) // hover, for programs that track any motion
 	}
+	// A release without a press we saw goes nowhere.
+}
+
+// paneAt returns the pane whose content area holds host cell x, y.
+func (a *app) paneAt(x, y int) (placed, bool) {
+	for _, pl := range a.layout {
+		r := pl.r
+		if x >= r.x && y >= r.y && x < r.x+r.w && y < r.y+r.h {
+			return pl, true
+		}
+	}
+	return placed{}, false
 }
 
 // forwardMouse sends a mouse event to the program in a pane. block.event
