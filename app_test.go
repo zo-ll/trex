@@ -316,3 +316,55 @@ func TestReleaseReachesProgramAfterWindowSwitch(t *testing.T) {
 		t.Fatalf("release went to %v, want left", last["block_id"])
 	}
 }
+
+// Pressed before a control drop, released during it: the program must get
+// the release once the connection is back.
+func TestReleaseDuringOutageIsSentAfterRecovery(t *testing.T) {
+	a, log := mouseApp(t)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.reconnecting = true
+	a.handleMouse(tide.Mouse{X: 3, Y: 2})
+	if got := buttons(*log); !reflect.DeepEqual(got, []string{"press:left"}) {
+		t.Fatalf("sent during the outage: %v", got)
+	}
+	a.reconnecting = false
+	a.settleMouse() // what finishReconnect does
+	want := []string{"press:left", "release:left"}
+	if got := buttons(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// Pressed during the drop, released after it: the program never saw the
+// press, so it must not get the release.
+func TestPressDuringOutageNeverReachesProgram(t *testing.T) {
+	a, log := mouseApp(t)
+	a.reconnecting = true
+	a.handleMouse(tide.Mouse{Press: true, Button: 2, X: 2, Y: 2})
+	a.reconnecting = false
+	a.settleMouse()
+	a.handleMouse(tide.Mouse{Button: 2, X: 2, Y: 2})
+	if got := buttons(*log); len(got) != 0 {
+		t.Fatalf("program got %v for a press made during the outage", got)
+	}
+}
+
+// Still held when the connection comes back: the gesture is ended with a
+// release, and the real release later goes nowhere.
+func TestHeldAcrossOutageIsReleasedOnce(t *testing.T) {
+	a, log := mouseApp(t)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.reconnecting = true
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 4, Y: 2})
+	a.reconnecting = false
+	a.settleMouse()
+	a.handleMouse(tide.Mouse{X: 4, Y: 2})
+	want := []string{"press:left", "release:left"}
+	if got := buttons(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	last := (*log)[len(*log)-1].payload["event"].(map[string]any)["payload"].(map[string]any)
+	if last["x"] != 4 { // the drag's last position (the left pane starts at column 0)
+		t.Fatalf("release at x=%v, want 4 (last drag position)", last["x"])
+	}
+}
