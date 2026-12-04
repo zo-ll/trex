@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zo-ll/tide"
 	"github.com/zo-ll/trex/rexapi"
@@ -492,5 +493,101 @@ func TestDoubleClickNotHeldBackByConfirmation(t *testing.T) {
 	want := []string{"press:left", "release:left", "press:left", "release:left"}
 	if got := buttons(*log); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// controlledStarts lets a test answer each started request itself.
+func controlledStarts(a *app, log *[]sent) *[]chan error {
+	var answers []chan error
+	a.startHook = func(m string, p map[string]any) <-chan error {
+		*log = append(*log, sent{m, p})
+		ch := make(chan error, 1)
+		answers = append(answers, ch)
+		return ch
+	}
+	return &answers
+}
+
+func releaseX(t *testing.T, got []sent) any {
+	t.Helper()
+	if len(got) != 1 {
+		t.Fatalf("settled %d events, want 1", len(got))
+	}
+	return got[0].payload["event"].(map[string]any)["payload"].(map[string]any)["x"]
+}
+
+// settleLog is settle, but returns the full requests.
+func settleLog(t *testing.T, a *app) []sent {
+	t.Helper()
+	var out []sent
+	a.callHook = func(m string, p map[string]any) error {
+		out = append(out, sent{m, p})
+		return nil
+	}
+	a.settleMouse()
+	if a.settling {
+		a.handleSettled(<-a.settleCh)
+	}
+	return out
+}
+
+// An unconfirmed release must not replace a newer held gesture of the same
+// button: the recovery release goes where the newer gesture is.
+func TestNewerGestureWinsOverUnconfirmedRelease(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	controlledStarts(a, log) // the first release is never answered
+	a.handleMouse(tide.Mouse{Press: true, Button: 1, X: 30, Y: 7})
+	a.handleMouse(tide.Mouse{Button: 1, X: 30, Y: 7})
+	a.handleMouse(tide.Mouse{Press: true, Button: 1, X: 35, Y: 18})
+	a.beginOutage()
+	a.reconnecting = false
+	if x := releaseX(t, settleLog(t, a)); x != 35 {
+		t.Fatalf("recovery release at x=%v, want 35 (the newer press)", x)
+	}
+}
+
+// A confirmation that arrived before the outage was handled must keep the
+// release from being sent again.
+func TestQueuedConfirmationPreventsReplay(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	answers := controlledStarts(a, log)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	(*answers)[0] <- nil // the server confirms ...
+	for len(a.confirmCh) == 0 {
+		time.Sleep(time.Millisecond) // ... and the confirmation is queued
+	}
+	a.beginOutage() // the drop is handled first
+	a.reconnecting = false
+	if got := settleLog(t, a); len(got) != 0 {
+		t.Fatalf("replayed a confirmed release: %v", got)
+	}
+}
+
+// A confirmation that arrives after the drop moved its release to the
+// owed list clears it; one for an older release leaves a newer gesture.
+func TestLateConfirmationClearsOnlyItsRelease(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	answers := controlledStarts(a, log)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	a.beginOutage()
+	(*answers)[0] <- nil
+	a.handleConfirm(<-a.confirmCh)
+	if len(a.owed) != 0 {
+		t.Fatalf("late confirmation did not clear its release: %v", a.owed)
+	}
+
+	b, log2 := mouseAppWithSettle(t)
+	answers2 := controlledStarts(b, log2)
+	b.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	b.handleMouse(tide.Mouse{X: 2, Y: 2})
+	b.handleMouse(tide.Mouse{Press: true, X: 4, Y: 2}) // newer, still held
+	b.beginOutage()
+	(*answers2)[0] <- nil // confirms the older release only
+	b.handleConfirm(<-b.confirmCh)
+	b.reconnecting = false
+	if x := releaseX(t, settleLog(t, b)); x != 4 {
+		t.Fatalf("recovery release at x=%v, want 4 (the newer press)", x)
 	}
 }
