@@ -38,6 +38,24 @@ func newPane(blockID string, nonce uint64, cancel func()) *pane {
 
 func (p *pane) ready() bool { return p.term != nil }
 
+// mouseTracking reports whether the program in the pane asked for mouse
+// reports, such as vim with mouse=a. The local terminal replays the same
+// stream as the server's, so its modes match the program's.
+func (p *pane) mouseTracking() bool {
+	if !p.ready() {
+		return false
+	}
+	for _, m := range []libghostty.Mode{
+		libghostty.ModeMouseEventX10, libghostty.ModeMouseEventNormal,
+		libghostty.ModeMouseEventButton, libghostty.ModeMouseEventAny,
+	} {
+		if on, err := p.term.Mode(m); err == nil && on {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *pane) close() {
 	if p.cancel != nil {
 		p.cancel()
