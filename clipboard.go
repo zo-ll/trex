@@ -26,9 +26,11 @@ func (a *app) handleBlockEvent(payload json.RawMessage) {
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		text, err := c.ReadClipboard(ctx, sid, be.BlockID, cb.ID)
 		return func() {
-			if err == nil {
-				a.copyToHost(text)
+			if err != nil { // Rex keeps no copy of a block that closed
+				a.status("a program's copy was lost: " + err.Error())
+				return
 			}
+			a.copyToHost(text)
 		}
 	})
 }
