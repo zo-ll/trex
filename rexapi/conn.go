@@ -274,20 +274,20 @@ func (c *Control) Start(ctx context.Context, method string, payload any) <-chan 
 		return res
 	}
 	go func() {
-		defer forget()
+		var err error
 		select {
 		case m, ok := <-ch:
 			switch {
 			case !ok:
-				res <- fmt.Errorf("control connection closed: %v", c.Err)
+				err = fmt.Errorf("control connection closed: %v", c.Err)
 			case m.Error != nil:
-				res <- m.Error
-			default:
-				res <- nil
+				err = m.Error
 			}
 		case <-ctx.Done():
-			res <- ctx.Err()
+			err = ctx.Err()
 		}
+		forget() // before the result, so a caller never sees it pending
+		res <- err
 	}()
 	return res
 }
