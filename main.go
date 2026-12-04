@@ -91,7 +91,7 @@ type app struct {
 	// owed holds program gestures cut off by a control outage: each needs
 	// a release, confirmed by the server, before the program gets new
 	// mouse input. settling is true while those releases are on their way.
-	owed     map[owedKey]mouseDest
+	owed     map[owedKey]sentRelease
 	settling bool
 	settleCh chan settleResult
 	retryCh  chan struct{} // a failed settlement asks to be retried
@@ -1177,10 +1177,32 @@ func (a *app) sendRelease(button int, d mouseDest) {
 }
 
 // handleConfirm forgets a release the server confirmed. A failed one stays
-// unconfirmed until a control drop makes it owed.
+// unconfirmed until a control drop makes it owed. A confirmation can also
+// arrive after the drop moved its release to the owed list: it clears the
+// owed entry only if that is still the same release (same seq), not a
+// newer gesture of the same button.
 func (a *app) handleConfirm(rc releaseConfirm) {
-	if u, ok := a.unconfirmed[rc.key]; ok && u.seq == rc.seq && rc.err == nil {
+	if rc.err != nil {
+		return
+	}
+	if u, ok := a.unconfirmed[rc.key]; ok && u.seq == rc.seq {
 		delete(a.unconfirmed, rc.key)
+	}
+	if o, ok := a.owed[rc.key]; ok && o.seq != 0 && o.seq == rc.seq {
+		delete(a.owed, rc.key)
+	}
+}
+
+// drainConfirms applies the confirmations that have already arrived, so a
+// release the server got is not sent a second time.
+func (a *app) drainConfirms() {
+	for {
+		select {
+		case rc := <-a.confirmCh:
+			a.handleConfirm(rc)
+		default:
+			return
+		}
 	}
 }
 
@@ -1220,19 +1242,22 @@ func (a *app) beginOutage() {
 // back. Gestures pressed later stay with trex, so they cannot replace one.
 func (a *app) oweReleases() {
 	if a.owed == nil {
-		a.owed = map[owedKey]mouseDest{}
+		a.owed = map[owedKey]sentRelease{}
 	}
+	a.drainConfirms()
+	// A release sent before the drop may not have arrived: send it again.
+	for k, u := range a.unconfirmed {
+		a.owed[k] = u
+	}
+	a.unconfirmed = nil
+	// A gesture still held is newer than any release of the same button,
+	// so its position wins; seq 0 marks it as never sent.
 	for b, d := range a.held {
 		if d.program {
-			a.owed[owedKey{d.blockID, b}] = d
+			a.owed[owedKey{d.blockID, b}] = sentRelease{dest: d}
 			delete(a.held, b)
 		}
 	}
-	// A release sent before the drop may not have arrived: send it again.
-	for k, u := range a.unconfirmed {
-		a.owed[k] = u.dest
-	}
-	a.unconfirmed = nil
 }
 
 // settleMouse sends every owed release and waits, off the UI loop, for the
@@ -1240,6 +1265,7 @@ func (a *app) oweReleases() {
 // release that fails stays owed, and the next recovery sends it again. A
 // repeated release is harmless; a lost one leaves a program in a drag.
 func (a *app) settleMouse() {
+	a.drainConfirms()
 	if len(a.owed) == 0 || a.settling {
 		return
 	}
@@ -1248,7 +1274,8 @@ func (a *app) settleMouse() {
 		req map[string]any
 	}
 	var reqs []owedReq
-	for k, d := range a.owed {
+	for k, o := range a.owed {
+		d := o.dest
 		up := d.last
 		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = k.button, false, false, 0, 0
 		if req, ok := a.destRequest(d, up); ok { // fails if the block is gone
