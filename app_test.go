@@ -606,19 +606,37 @@ func TestReleaseForClosedBlockIsDropped(t *testing.T) {
 	}
 }
 
-// When a block leaves the view, its mouse state goes with it.
-func TestMouseStateDroppedWhenBlockLeaves(t *testing.T) {
+// A block that leaves the view may only be detached, with its program
+// still running: the release it is owed must still reach it.
+func TestDetachedBlockStillGetsItsRelease(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	a.handleMouse(tide.Mouse{Press: true, Button: 1, X: 25, Y: 7})
+	only := &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "right"}
+	v := *a.view
+	v.Windows = []rexapi.Window{{WindowID: "w", FocusedBlockID: "right",
+		Layers: []rexapi.Layer{{Kind: "tiled", Layout: only}}}}
+	a.applyView(&v) // "left" is detached: gone from the view, not closed
+	a.handleMouse(tide.Mouse{Button: 1, X: 26, Y: 7})
+	want := []string{"press:middle", "release:middle"}
+	if got := buttons(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := (*log)[len(*log)-1].payload["block_id"]; got != "left" {
+		t.Fatalf("release went to %v, want left", got)
+	}
+}
+
+// A closed block takes its mouse state with it.
+func TestClosedBlockDropsMouseState(t *testing.T) {
 	a, log := mouseAppWithSettle(t)
 	controlledStarts(a, log)
 	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
 	a.handleMouse(tide.Mouse{X: 2, Y: 2})                         // unconfirmed
 	a.handleMouse(tide.Mouse{Press: true, Button: 2, X: 2, Y: 2}) // held
-	only := &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "right"}
-	v := *a.view
-	v.Windows = []rexapi.Window{{WindowID: "w", FocusedBlockID: "right",
-		Layers: []rexapi.Layer{{Kind: "tiled", Layout: only}}}}
-	a.applyView(&v)
+	a.fetchIn = true // a view fetch is running, so none starts (no server here)
+	a.handleEvent(rexapi.Event{SessionID: a.sid, Type: "block_closed",
+		Payload: []byte(`{"block_id":"left"}`)})
 	if len(a.held) != 0 || len(a.unconfirmed) != 0 {
-		t.Fatalf("held=%v unconfirmed=%v after the block left", a.held, a.unconfirmed)
+		t.Fatalf("held=%v unconfirmed=%v after block_closed", a.held, a.unconfirmed)
 	}
 }
