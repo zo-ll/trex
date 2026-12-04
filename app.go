@@ -40,10 +40,11 @@ type app struct {
 	held map[int]mouseDest
 	// owed holds program gestures cut off by a control outage; each gets a
 	// release once the connection is back.
-	owed  map[owedKey]mouseDest
-	table string // key table after the prefix: "", "prefix", "p", "w", "d"
-	msg   string
-	quit  string
+	owed   map[owedKey]mouseDest
+	prefix bool   // M-q was pressed; the key sequence in seq is open
+	seq    string // keys typed after M-q, separated by spaces
+	msg    string
+	quit   string
 
 	// Tests replace these; by default they send on the control connection
 	// and read the host terminal's size.

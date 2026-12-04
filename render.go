@@ -209,7 +209,7 @@ func (a *app) render() {
 	tide.BeginSync(&sb)
 	tide.HideCursor(&sb)
 	f.Flush(&sb, a.prev)
-	if cur.visible && a.table == "" {
+	if cur.visible && !a.prefix {
 		fmt.Fprintf(&sb, "\x1b[%d;%dH\x1b[%d q", cur.y+1, cur.x+1, cur.shape)
 		tide.ShowCursor(&sb)
 	}
@@ -250,8 +250,8 @@ func (a *app) drawStatus(f *tide.Frame) {
 	// The right side (reconnect state, key table, messages) gets its space
 	// first, so a long window list cannot push it off a narrow screen.
 	right := a.msg
-	if a.table != "" {
-		right = "[M-q " + strings.TrimPrefix(a.table, "prefix") + "]"
+	if a.prefix {
+		right = "[M-q " + a.seq + "]"
 	}
 	if a.reconnecting { // from the state, so no key or table can hide it
 		right = strings.TrimSpace("reconnecting… " + right)

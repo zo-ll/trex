@@ -263,7 +263,7 @@ func TestStatusKeepsReconnectVisibleWhenNarrow(t *testing.T) {
 		a.view.Windows = append(a.view.Windows, rexapi.Window{WindowID: fmt.Sprint("x", i), Label: "window"})
 	}
 	a.reconnecting = true
-	a.table = "prefix"
+	a.prefix = true
 	got := statusLine(a, 32)
 	if !strings.Contains(got, "reconnecting… [M-q ]") {
 		t.Fatalf("status %q lost the reconnect state", got)

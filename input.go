@@ -23,8 +23,12 @@ func (a *app) handleInput(ev tide.Event) {
 		a.msg = ""
 		a.dirty = true
 	}
-	if a.table != "" {
-		a.handleTable(k)
+	if a.prefix {
+		if k.Name != "" {
+			a.prefix, a.seq, a.dirty = false, "", true // Escape cancels
+			return
+		}
+		a.prefixKey(string(unicode.ToLower(k.Rune)))
 		return
 	}
 	// Bindings match the typed character, so they follow the keyboard
@@ -38,7 +42,7 @@ func (a *app) handleInput(ev tide.Event) {
 		}
 		switch {
 		case k.Name == "" && r == 'q' && !shift:
-			a.table = "prefix"
+			a.prefix, a.seq = true, ""
 			a.dirty = true
 			return
 		case dir == "left" && shift:
@@ -60,58 +64,4 @@ func (a *app) handleInput(ev tide.Event) {
 		_ = p.term.ScrollViewportBottom()
 	}
 	a.send("client.key", map[string]any{"key": rk})
-}
-
-// handleTable runs the key after the M-q prefix, following the user's tmux
-// key tables.
-func (a *app) handleTable(k tide.Key) {
-	t := a.table
-	a.table = ""
-	a.dirty = true
-	if k.Name != "" {
-		return // escape or any other named key cancels
-	}
-	ch := string(unicode.ToLower(k.Rune))
-	focused := a.focusedBlock()
-	split := func(dir string, ratio float64) {
-		a.send("session.new_split", map[string]any{
-			"direction": dir, "side": "after", "ratio": ratio,
-			"layout": newBlock(), "focus": true,
-		})
-	}
-	switch t {
-	case "prefix":
-		switch ch {
-		case "p", "w", "d":
-			a.table = ch
-		}
-	case "p":
-		switch ch {
-		case "3":
-			split("horizontal", 0.7)
-		case "5":
-			split("horizontal", 0.5)
-		case "7":
-			split("horizontal", 0.3)
-		case "n":
-			split("vertical", 0.5)
-		case "k", "q":
-			if focused != "" {
-				a.send("block.close", map[string]any{"block_id": focused})
-			}
-		case "z":
-			a.send("session.zoom_block", map[string]any{})
-		}
-	case "w":
-		switch ch {
-		case "n":
-			a.send("session.new_window", map[string]any{"layout": newBlock()})
-		case "k", "q":
-			a.send("session.close_window", map[string]any{})
-		}
-	case "d":
-		if ch == "d" {
-			a.quit = "detached"
-		}
-	}
 }
