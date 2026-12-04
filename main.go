@@ -65,7 +65,7 @@ type app struct {
 	c            *rexapi.Control
 	cmu          sync.Mutex // guards c, which reconnect replaces
 	sock         string
-	reconnCh     chan *rexapi.Control
+	reconnCh     chan reconnResult
 	reconnecting bool
 	reconnWG     sync.WaitGroup // the reconnect goroutine, waited for on quit
 	tt           *tide.Terminal
@@ -164,7 +164,7 @@ func run(sock, label string) error {
 
 	a = &app{
 		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid, sock: sock,
-		reconnCh: make(chan *rexapi.Control),
+		reconnCh: make(chan reconnResult),
 		panes:    map[string]*pane{},
 		opening:  map[string]pendingOpen{},
 		owned:    map[string]bool{},
@@ -223,8 +223,8 @@ func run(sock, label string) error {
 			a.handleEvent(ev)
 		case <-a.connDone():
 			a.startReconnect()
-		case nc := <-a.reconnCh:
-			a.finishReconnect(nc)
+		case res := <-a.reconnCh:
+			a.finishReconnect(res)
 		case <-resize:
 			a.relayout()
 		case <-tick.C:
@@ -307,10 +307,56 @@ func (a *app) connDone() <-chan struct{} {
 	return a.c.Done
 }
 
+// reconnResult is a recovered connection, ready for the UI to take over.
+type reconnResult struct {
+	c    *rexapi.Control
+	view *rexapi.View // nil when gone
+	gone bool         // the session no longer exists
+	// newClient: the server started a new client, which must claim its
+	// panes again.
+	newClient bool
+}
+
+// caller is the part of rexapi.Control that recoverSession needs.
+type caller interface {
+	Call(ctx context.Context, method string, payload, out any) error
+}
+
+// recoverSession makes a reconnected client usable again. A client that is
+// not attached (attach is true) attaches to the session again. Every client then reads the view: the
+// server can resume a client whose session was destroyed meanwhile, and only
+// the view tells. gone reports a session that no longer exists; err is a
+// failure worth another reconnect, such as the connection dropping again.
+func recoverSession(ctx context.Context, c caller, sid string, attach bool) (v *rexapi.View, gone bool, err error) {
+	notFound := func(err error) bool {
+		var rerr *rexapi.Error
+		return errors.As(err, &rerr) && rerr.Code == "session_not_found"
+	}
+	if attach {
+		err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil)
+		if notFound(err) {
+			return nil, true, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	v = &rexapi.View{}
+	err = c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v)
+	if notFound(err) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return v, false, nil
+}
+
 // startReconnect dials again with the reconnect token, so the server can
-// continue this client with its attachment, until it succeeds or trex
-// quits. It does not start the server: someone may have stopped it on
-// purpose, and the user can still detach while trex waits.
+// continue this client with its attachment, and recovers the session, until
+// that works or trex quits. All of it runs here, off the UI loop, so the
+// user can still detach and the screen still redraws while it waits. It
+// does not start the server: someone may have stopped it on purpose.
 func (a *app) startReconnect() {
 	a.reconnecting = true
 	a.dirty = true
@@ -319,14 +365,25 @@ func (a *app) startReconnect() {
 	go func() {
 		defer a.reconnWG.Done()
 		wait := 250 * time.Millisecond
+		// newClient: an earlier try got a new client from the server. A
+		// later try may resume that client, which is still not attached.
+		newClient := false
 		for {
 			if c, err := dial(a.ctx, a.sock, token, false); err == nil {
-				select {
-				case a.reconnCh <- c:
-				case <-a.ctx.Done(): // trex is quitting
-					c.Close()
+				newClient = newClient || !c.Resumed
+				ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+				v, gone, err := recoverSession(ctx, c, a.sid, newClient)
+				cancel()
+				if err == nil {
+					select {
+					case a.reconnCh <- reconnResult{c: c, view: v, gone: gone, newClient: newClient}:
+					case <-a.ctx.Done(): // trex is quitting
+						c.Close()
+					}
+					return
 				}
-				return
+				token = c.Token // the newest token continues this client
+				c.Close()
 			}
 			select {
 			case <-a.ctx.Done():
@@ -338,34 +395,24 @@ func (a *app) startReconnect() {
 	}()
 }
 
-// finishReconnect switches to the new connection. A new client (the token
-// was not accepted, for example after a server restart) must attach again.
-func (a *app) finishReconnect(c *rexapi.Control) {
+// finishReconnect switches to a recovered connection.
+func (a *app) finishReconnect(res reconnResult) {
 	a.cmu.Lock()
-	a.c = c
+	a.c = res.c
 	a.cmu.Unlock()
 	a.reconnecting = false
 	a.dirty = true
-	if !c.Resumed {
-		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
-		err := c.Call(ctx, "session.attach", map[string]any{"session_id": a.sid}, nil)
-		cancel()
-		var rerr *rexapi.Error
-		switch {
-		case errors.As(err, &rerr) && rerr.Code == "session_not_found":
-			a.quit = "session closed while disconnected"
-			return
-		case err != nil: // for example the connection dropped again
-			c.Close()
-			a.startReconnect()
-			return
-		}
+	if res.gone {
+		a.quit = "session closed while disconnected"
+		return
+	}
+	if res.newClient {
 		a.owned = map[string]bool{} // claim panes again for the new client
 	}
 	// Sizes sent while the connection was down were lost, even when the
 	// server resumed this client, so send every pane size again.
 	a.forgetPaneSizes()
-	a.fetchView()
+	a.applyView(res.view)
 }
 
 // forgetPaneSizes makes the next relayout send every pane's size.
