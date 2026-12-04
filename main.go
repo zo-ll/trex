@@ -480,14 +480,10 @@ func (a *app) render() {
 		}
 	}
 	for _, pl := range a.layout {
-		if pl.blockID != focused {
-			drawBorder(pl, dimBorder)
-		}
+		drawBorder(pl, dimBorder)
 	}
-	for _, pl := range a.layout {
-		if pl.blockID == focused {
-			drawBorder(pl, hotBorder)
-		}
+	if pl, ok := a.placedBlock(focused); ok && len(a.layout) > 1 {
+		highlightRing(f, pl.r, hotBorder)
 	}
 	for _, pl := range a.layout {
 		p := a.panes[pl.blockID]
@@ -510,6 +506,29 @@ func (a *app) render() {
 	tide.EndSync(&sb)
 	io.WriteString(a.out, sb.String())
 	a.prev = f
+}
+
+// highlightRing colors the border cells around rect r, on every side, so
+// the focused pane stands out wherever it sits in the layout.
+func highlightRing(f *tide.Frame, r rect, sgr string) {
+	for y := r.y - 1; y <= r.y+r.h; y++ {
+		for x := r.x - 1; x <= r.x+r.w; x++ {
+			if x != r.x-1 && x != r.x+r.w && y != r.y-1 && y != r.y+r.h {
+				continue
+			}
+			if c := f.At(x, y); c != nil && isBorder(c.Ch) {
+				c.SGR = sgr
+			}
+		}
+	}
+}
+
+func isBorder(ch string) bool {
+	switch ch {
+	case "┃", "━", "┛":
+		return true
+	}
+	return false
 }
 
 func (a *app) drawStatus(f *tide.Frame) {
