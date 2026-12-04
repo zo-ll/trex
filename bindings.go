@@ -27,7 +27,8 @@ var prefixBindings = []binding{
 }
 
 // directHelp describes the keys and mouse actions that need no prefix. They
-// are matched in handleInput and handleMouse.
+// are matched in handleInput and handleMouse; TestDirectHelpMatchesBehavior
+// checks each row against them.
 var directHelp = [][2]string{
 	{"`M-h/j/k/l`, `M-arrows`", "Focus the pane in that direction"},
 	{"`M-H` / `M-L`", "Previous / next window"},

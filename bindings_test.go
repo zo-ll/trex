@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -95,6 +96,102 @@ func TestPrefixNoBreakSpaceCancels(t *testing.T) {
 	}
 	if len(*log) != 1 {
 		t.Fatalf("sent %d requests, want 1 client.key", len(*log))
+	}
+}
+
+// directHelp is prose, so each of its rows is checked here against what
+// handleInput and handleMouse do. A new row needs a check.
+func TestDirectHelpMatchesBehavior(t *testing.T) {
+	key := func(a *app, r rune, name string, mods tide.Mods) {
+		a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: r, Name: name, Mods: mods}})
+	}
+	methods := func(log []sent) []string {
+		var out []string
+		for _, s := range log {
+			out = append(out, s.method+" "+fmt.Sprint(s.payload["direction"]))
+		}
+		return out
+	}
+	checks := map[string]func(t *testing.T){
+		"`M-h/j/k/l`, `M-arrows`": func(t *testing.T) {
+			a, log := testApp(t, twoPanes(), "left")
+			for _, r := range "hjkl" {
+				key(a, r, "", tide.ModAlt)
+			}
+			for _, n := range []string{tide.KeyLeft, tide.KeyDown, tide.KeyUp, tide.KeyRight} {
+				key(a, 0, n, tide.ModAlt)
+			}
+			d := []string{"left", "down", "up", "right"}
+			var want []string
+			for _, dir := range append(d, d...) {
+				want = append(want, "session.focus_direction "+dir)
+			}
+			if got := methods(*log); !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		},
+		"`M-H` / `M-L`": func(t *testing.T) {
+			a, log := testApp(t, twoPanes(), "left")
+			key(a, 'H', "", tide.ModAlt)
+			key(a, 'l', "", tide.ModAlt|tide.ModShift)
+			want := []string{"session.focus_previous_window <nil>", "session.focus_next_window <nil>"}
+			if got := methods(*log); !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		},
+		"`M-q`": func(t *testing.T) {
+			a, log := testApp(t, twoPanes(), "left")
+			key(a, 'q', "", tide.ModAlt)
+			if !a.prefix || len(*log) != 0 {
+				t.Fatalf("prefix=%v sent=%v", a.prefix, *log)
+			}
+		},
+		"Click": func(t *testing.T) {
+			a, log := mouseApp(t)
+			a.handleMouse(tide.Mouse{Press: true, X: 50, Y: 2}) // "right", not focused
+			if count(*log, "session.focus_block") != 1 || (*log)[0].payload["block_id"] != "right" {
+				t.Fatalf("sent %v, want session.focus_block right", *log)
+			}
+		},
+		"Mouse in a program that asks for it (vim `mouse=a`, htop)": func(t *testing.T) {
+			a, log := mouseApp(t)
+			a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+			a.handleMouse(tide.Mouse{Press: true, Wheel: 1, X: 2, Y: 2})
+			if got := events(*log); !reflect.DeepEqual(got, []string{"mouse:press", "wheel:<nil>"}) {
+				t.Fatalf("got %v", got)
+			}
+		},
+		"Wheel elsewhere, Shift+mouse, or a pane scrolled back": func(t *testing.T) {
+			a, log := mouseApp(t)
+			a.handleMouse(tide.Mouse{Press: true, Wheel: 1, X: 50, Y: 2}) // "right" does not track
+			a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2, Mods: tide.ModShift})
+			a.handleMouse(tide.Mouse{X: 2, Y: 2})
+			p := a.panes["left"]
+			for i := 0; i < 80; i++ {
+				p.term.VTWrite([]byte("line\r\n"))
+			}
+			a.handleMouse(tide.Mouse{Press: true, Wheel: -1, X: 2, Y: 2, Mods: tide.ModShift})
+			if !p.showsHistory() {
+				t.Fatal("Shift+wheel did not scroll back locally")
+			}
+			a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+			a.handleMouse(tide.Mouse{X: 2, Y: 2})
+			if got := events(*log); len(got) != 0 {
+				t.Fatalf("sent %v, want everything local", got)
+			}
+		},
+	}
+	for _, h := range directHelp {
+		check, ok := checks[h[0]]
+		if !ok {
+			t.Errorf("README row %q has no check", h[0])
+			continue
+		}
+		delete(checks, h[0])
+		t.Run(h[0], check)
+	}
+	for k := range checks {
+		t.Errorf("check %q has no README row", k)
 	}
 }
 
