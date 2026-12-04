@@ -1,10 +1,6 @@
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
-github.com/zo-ll/tide v0.1.2-0.20261204154041-55a26e157dcc h1:96REXGpxzXj0sAyo4grnal3FaPEOvrxrHSaazeCBigU=
-github.com/zo-ll/tide v0.1.2-0.20261204154041-55a26e157dcc/go.mod h1:j1/ShQyIudu/noEWi65fOo3TWOFbhjUmzOsnzaz24SA=
-github.com/zo-ll/tide v0.1.2-0.20261204160000-236cd0204f27 h1:6pnQFyaCHt1zGdoyllVGls2gAn6vrXioVaW+rJVrfUY=
-github.com/zo-ll/tide v0.1.2-0.20261204160000-236cd0204f27/go.mod h1:j1/ShQyIudu/noEWi65fOo3TWOFbhjUmzOsnzaz24SA=
-github.com/zo-ll/tide v0.1.2-0.20261204164558-ba1cce36e0b6 h1:Kqhiht+fox6vwMGrNeG8+q0UAvwr+5b/IuUHTfd2hEo=
-github.com/zo-ll/tide v0.1.2-0.20261204164558-ba1cce36e0b6/go.mod h1:j1/ShQyIudu/noEWi65fOo3TWOFbhjUmzOsnzaz24SA=
+github.com/zo-ll/tide v0.1.2-0.20261204233043-714c8ef07fc0 h1:Efpde/l241/SFBzV67j5yM48vLdCpVbgg6RhZ10hCgs=
+github.com/zo-ll/tide v0.1.2-0.20261204233043-714c8ef07fc0/go.mod h1:j1/ShQyIudu/noEWi65fOo3TWOFbhjUmzOsnzaz24SA=
 go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990 h1:57SpZxDYJUkyNiNLLTMitUQ3mETo8dzYdDx/KTJao5c=
 go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990/go.mod h1:sx8yDvnDrQC/PzsrFfYx7ROmH8my91nz7lOxQb6sbo0=
