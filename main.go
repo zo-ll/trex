@@ -1055,10 +1055,10 @@ func (a *app) handleMouse(m tide.Mouse) {
 	toProgram := p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0
 
 	switch {
-	case m.Wheel != 0:
+	case m.Wheel != 0 || m.WheelX != 0:
 		if toProgram {
 			a.forwardMouse(pl, m)
-		} else if p != nil && p.ready() {
+		} else if p != nil && p.ready() && m.Wheel != 0 {
 			_ = p.term.ScrollViewportDelta(3 * m.Wheel)
 			a.dirty = true
 		}
@@ -1121,7 +1121,10 @@ func (a *app) paneAt(x, y int) (placed, bool) {
 func (a *app) forwardMouse(pl placed, m tide.Mouse) {
 	x := min(max(m.X-pl.r.x, 0), pl.r.w-1)
 	y := min(max(m.Y-pl.r.y, 0), pl.r.h-1)
-	typ, payload := rexMouse(m, x, y)
+	typ, payload, ok := rexMouse(m, x, y)
+	if !ok {
+		return
+	}
 	a.send("block.event", map[string]any{
 		"block_id": pl.blockID, "event": map[string]any{"type": typ, "payload": payload},
 	})

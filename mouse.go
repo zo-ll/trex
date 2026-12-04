@@ -2,26 +2,41 @@ package main
 
 import "github.com/zo-ll/tide"
 
+// rexButtons names the buttons Rex takes, by tide button number.
+var rexButtons = map[int]string{
+	0: "left", 1: "middle", 2: "right",
+	8: "eight", 9: "nine", 10: "ten", 11: "eleven",
+}
+
 // rexMouse converts a mouse event at pane cell x, y (0-based) to a Rex
 // block.event. The server encodes it for the program's own tracking mode
-// and format, and runs it in order with key events.
+// and format, and runs it in order with key events. ok is false for a
+// button Rex has no name for; such events are dropped, not guessed.
 //
 // The payloads are not in the server's API docs (revision 31). They were
 // found by sending events to a pane that echoes its input:
 //
 //	mouse: {"action": "press"|"release"|"motion", "button": "left"|"middle"|
-//	        "right"|"four"|"five", "x": col, "y": row, "mods": "ctrl+alt"}
-//	wheel: {"x": col, "y": row, "delta_y": -1 (up) | 1 (down), "mods": "ctrl"}
+//	        "right"|"four"|"five"|"eight"|"nine"…, "x": col, "y": row,
+//	        "mods": "ctrl+alt"}
+//	wheel: {"x": col, "y": row, "delta_y": -1 (up) | 1 (down),
+//	        "delta_x": -1 (left) | 1 (right), "mods": "ctrl"}
 //
 // A motion event leaves out "button" when no button is held.
-func rexMouse(m tide.Mouse, x, y int) (typ string, payload map[string]any) {
+func rexMouse(m tide.Mouse, x, y int) (typ string, payload map[string]any, ok bool) {
 	mods := m.Mods.String()
-	if m.Wheel != 0 {
-		p := map[string]any{"x": x, "y": y, "delta_y": m.Wheel}
+	if m.Wheel != 0 || m.WheelX != 0 {
+		p := map[string]any{"x": x, "y": y}
+		if m.Wheel != 0 {
+			p["delta_y"] = m.Wheel
+		}
+		if m.WheelX != 0 {
+			p["delta_x"] = m.WheelX
+		}
 		if mods != "" {
 			p["mods"] = mods
 		}
-		return "wheel", p
+		return "wheel", p, true
 	}
 	p := map[string]any{"x": x, "y": y, "action": "press"}
 	switch {
@@ -30,16 +45,13 @@ func rexMouse(m tide.Mouse, x, y int) (typ string, payload map[string]any) {
 	case !m.Press:
 		p["action"] = "release"
 	}
-	switch m.Button {
-	case 0:
-		p["button"] = "left"
-	case 1:
-		p["button"] = "middle"
-	case 2:
-		p["button"] = "right"
-	} // 3: motion with no button held
+	if name, known := rexButtons[m.Button]; known {
+		p["button"] = name
+	} else if !(m.Motion && m.Button == 3) { // 3 in motion: no button held
+		return "", nil, false
+	}
 	if mods != "" {
 		p["mods"] = mods
 	}
-	return "mouse", p
+	return "mouse", p, true
 }
