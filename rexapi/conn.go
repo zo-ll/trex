@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -257,7 +258,27 @@ func (c *Control) Send(ctx context.Context, method string, payload any) error {
 }
 
 // Close ends the connection with a normal close frame.
-func (c *Control) Close() error { return c.ws.Close(websocket.StatusNormalClosure, "") }
+func (c *Control) Close() error { return closeWithin(c.ws, closeWait) }
+
+// closeWait bounds how long Close waits for the server to answer the close
+// frame. The WebSocket library waits five seconds, which keeps a quitting
+// client hanging when the server does not answer.
+var closeWait = time.Second
+
+// closeWithin sends a normal close frame and waits up to d for the answer.
+// After that it returns and leaves the close running in the background: the
+// library cannot cut its own wait short (CloseNow waits for it too), and a
+// quitting process closes the socket anyway.
+func closeWithin(ws *websocket.Conn, d time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- ws.Close(websocket.StatusNormalClosure, "") }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		return errors.New("close: no answer from the server yet")
+	}
+}
 
 // Stream is an open data connection to one block's terminal. If its
 // WebSocket drops, Resume continues it on a new one without losing bytes.
@@ -407,5 +428,5 @@ func (s *Stream) Close() error {
 	if s.ws == nil {
 		return nil
 	}
-	return s.ws.Close(websocket.StatusNormalClosure, "")
+	return closeWithin(s.ws, closeWait)
 }

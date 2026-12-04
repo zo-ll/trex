@@ -89,3 +89,27 @@ func TestReadCountsOnlyReturnedBytes(t *testing.T) {
 		t.Fatalf("received = %d, but Read returned %d bytes (%q)", s.received, len(got), got)
 	}
 }
+
+// Close must not wait the library's five seconds for a server that never
+// answers the close frame.
+func TestCloseBoundedWhenServerIsSilent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		<-r.Context().Done() // never read, so the close frame gets no answer
+		ws.CloseNow()
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	(&Stream{ws: ws}).Close()
+	if d := time.Since(start); d > closeWait+time.Second {
+		t.Fatalf("Close took %v", d)
+	}
+}
