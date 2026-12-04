@@ -1,0 +1,94 @@
+package main
+
+import (
+	"unicode"
+
+	"github.com/zo-ll/tide"
+)
+
+// keyEvent is a key press in the shape client.key takes.
+type keyEvent struct {
+	Key         string `json:"key"`
+	Mods        string `json:"mods"`
+	ConsumedMod string `json:"consumed_mods"`
+	Text        string `json:"text"`
+	Unshifted   int    `json:"unshifted_codepoint"`
+	Composing   bool   `json:"composing"`
+	Action      string `json:"action"`
+}
+
+// Rex names physical keys after W3C KeyboardEvent codes in snake_case.
+var namedKeys = map[string]string{
+	tide.KeyEnter: "enter", tide.KeyTab: "tab", tide.KeyBackspace: "backspace",
+	tide.KeyEscape: "escape", tide.KeySpace: "space",
+	tide.KeyUp: "arrow_up", tide.KeyDown: "arrow_down", tide.KeyLeft: "arrow_left", tide.KeyRight: "arrow_right",
+	tide.KeyHome: "home", tide.KeyEnd: "end", tide.KeyInsert: "insert", tide.KeyDelete: "delete",
+	tide.KeyPageUp: "page_up", tide.KeyPageDown: "page_down",
+	"f1": "f1", "f2": "f2", "f3": "f3", "f4": "f4", "f5": "f5", "f6": "f6",
+	"f7": "f7", "f8": "f8", "f9": "f9", "f10": "f10", "f11": "f11", "f12": "f12",
+}
+
+// US layout: shifted punctuation and the key it is typed on.
+var shifted = map[rune]rune{
+	'~': '`', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7',
+	'*': '8', '(': '9', ')': '0', '_': '-', '+': '=', '{': '[', '}': ']', '|': '\\',
+	':': ';', '"': '\'', '<': ',', '>': '.', '?': '/',
+}
+
+var punctKey = map[rune]string{
+	'`': "backquote", '-': "minus", '=': "equal", '[': "bracket_left", ']': "bracket_right",
+	'\\': "backslash", ';': "semicolon", '\'': "quote", ',': "comma", '.': "period", '/': "slash",
+}
+
+// physicalKey maps a typed rune to its key on a US layout, the rune that key
+// types without shift, and whether shift produced r. Other runes are
+// "unidentified"; the server then uses the text.
+func physicalKey(r rune) (key string, base rune, shift bool) {
+	switch {
+	case r >= 'a' && r <= 'z':
+		return "key_" + string(r), r, false
+	case r >= 'A' && r <= 'Z':
+		lr := unicode.ToLower(r)
+		return "key_" + string(lr), lr, true
+	case r >= '0' && r <= '9':
+		return "digit_" + string(r), r, false
+	}
+	if k, ok := punctKey[r]; ok {
+		return k, r, false
+	}
+	if b, ok := shifted[r]; ok {
+		k, _, _ := physicalKey(b)
+		return k, b, true
+	}
+	return "unidentified", r, false
+}
+
+// rexKey converts a decoded key to a client.key event.
+func rexKey(k tide.Key) (*keyEvent, bool) {
+	ev := &keyEvent{Action: "press", Text: k.Text()}
+	mods := k.Mods
+	if k.Name != "" {
+		name, ok := namedKeys[k.Name]
+		if !ok {
+			return nil, false
+		}
+		ev.Key = name
+		switch k.Name {
+		case tide.KeyEnter:
+			ev.Unshifted = '\r'
+		case tide.KeyTab:
+			ev.Unshifted = '\t'
+		case tide.KeySpace:
+			ev.Unshifted = ' '
+		}
+	} else {
+		key, base, sh := physicalKey(k.Rune)
+		ev.Key, ev.Unshifted = key, int(base)
+		if sh {
+			mods |= tide.ModShift
+			ev.ConsumedMod = "shift"
+		}
+	}
+	ev.Mods = mods.String()
+	return ev, true
+}

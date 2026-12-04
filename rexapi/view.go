@@ -1,0 +1,88 @@
+package rexapi
+
+// View is the result of session.view: a session's windows and layouts.
+type View struct {
+	Revision       int64    `json:"revision"`
+	SessionID      string   `json:"session_id"`
+	Label          string   `json:"label"`
+	ActiveWindowID string   `json:"active_window_id"`
+	Windows        []Window `json:"windows"`
+}
+
+// Window is one tab of a session.
+type Window struct {
+	WindowID           string  `json:"window_id"`
+	Label              string  `json:"label"`
+	FocusedBlockID     string  `json:"focused_block_id"`
+	ZoomedBlockID      string  `json:"zoomed_block_id"`
+	TiledZoomedBlockID string  `json:"tiled_zoomed_block_id"`
+	Layers             []Layer `json:"layers"`
+}
+
+// Layer is the tiled layout or a floating layer of a window.
+type Layer struct {
+	LayerID string     `json:"layer_id"`
+	Kind    string     `json:"kind"`
+	Bounds  [4]float64 `json:"bounds"`
+	State   string     `json:"state"`
+	Layout  *Node      `json:"layout"`
+}
+
+// Node is a layout node: either a block or a split of two nodes.
+type Node struct {
+	Rect    [4]float64 `json:"rect"`
+	BlockID string     `json:"block_id"`
+	Split   *Split     `json:"split"`
+}
+
+// Split divides a node in two.
+type Split struct {
+	SplitID   string  `json:"split_id"`
+	Direction string  `json:"direction"`
+	Ratio     float64 `json:"ratio"`
+	Before    *Node   `json:"before"`
+	After     *Node   `json:"after"`
+}
+
+// Leaf is a block and its rect, as [x, y, w, h] fractions of the window.
+type Leaf struct {
+	BlockID string
+	Rect    [4]float64
+}
+
+// Leaves lists the blocks in a layout, in layout order.
+func (n *Node) Leaves() []Leaf {
+	if n == nil {
+		return nil
+	}
+	if n.Split != nil {
+		return append(n.Split.Before.Leaves(), n.Split.After.Leaves()...)
+	}
+	if n.BlockID == "" {
+		return nil
+	}
+	return []Leaf{{BlockID: n.BlockID, Rect: n.Rect}}
+}
+
+// Active returns the active window, or nil.
+func (v *View) Active() *Window {
+	for i := range v.Windows {
+		if v.Windows[i].WindowID == v.ActiveWindowID {
+			return &v.Windows[i]
+		}
+	}
+	if len(v.Windows) > 0 {
+		return &v.Windows[0]
+	}
+	return nil
+}
+
+// Tiled returns the window's tiled layer layout, or nil.
+func (w *Window) Tiled() *Node {
+	for _, l := range w.Layers {
+		if l.Kind == "tiled" {
+			return l.Layout
+		}
+	}
+	return nil
+}

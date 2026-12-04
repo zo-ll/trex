@@ -1,0 +1,6 @@
+.deps/
+/trex
+go.work
+go.work.sum
+.vscode/
+*.swp

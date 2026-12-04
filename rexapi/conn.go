@@ -1,0 +1,281 @@
+// Package rexapi speaks the Rex server's control and data protocols
+// (rex.control.v1 and rex.data.terminal.v1), as documented at /llms.txt on
+// the server.
+package rexapi
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+
+	"github.com/coder/websocket"
+)
+
+// APIRevision is the control API revision this client is written for.
+const APIRevision = 31
+
+// DefaultSocket returns the personal server socket path.
+func DefaultSocket() string {
+	if s := os.Getenv("REX_SERVER"); s != "" {
+		if len(s) > 7 && s[:7] == "unix://" {
+			return s[7:]
+		}
+		return s
+	}
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = fmt.Sprintf("/run/user/%d", os.Getuid())
+	}
+	return dir + "/rex/server.sock"
+}
+
+func unixClient(sock string) *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		},
+	}}
+}
+
+// Error is a failed method call.
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Status  int    `json:"status"`
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+type msg struct {
+	Type     string          `json:"type"`
+	ID       string          `json:"id,omitempty"`
+	Seq      int64           `json:"seq,omitempty"`
+	Method   string          `json:"method,omitempty"`
+	Payload  json.RawMessage `json:"payload,omitempty"`
+	Error    *Error          `json:"error,omitempty"`
+	Protocol string          `json:"protocol,omitempty"`
+}
+
+// Event is one server event, unwrapped from its envelope. For a
+// session_event, SessionID is set and Type/Payload are the inner event.
+type Event struct {
+	Seq       int64
+	SessionID string
+	Type      string
+	Payload   json.RawMessage
+}
+
+// Control is a control connection.
+type Control struct {
+	sock    string
+	ws      *websocket.Conn
+	ctx     context.Context
+	nextID  atomic.Int64
+	mu      sync.Mutex
+	pending map[string]chan msg
+	Events  chan Event
+	Done    chan struct{}
+	Err     error
+}
+
+// Dial opens a control connection and completes the hello/welcome exchange.
+func Dial(ctx context.Context, sock, name, version string) (*Control, error) {
+	ws, _, err := websocket.Dial(ctx, "ws://localhost/api/control", &websocket.DialOptions{
+		HTTPClient:   unixClient(sock),
+		Subprotocols: []string{"rex.control.v1"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	ws.SetReadLimit(16 << 20)
+	hello, _ := json.Marshal(map[string]any{
+		"type":         "hello",
+		"api_revision": APIRevision,
+		"client":       map[string]string{"kind": "app", "platform": "linux", "name": name, "version": version},
+	})
+	if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {
+		return nil, err
+	}
+	_, b, err := ws.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var w msg
+	if err := json.Unmarshal(b, &w); err != nil || w.Type != "welcome" || w.Protocol != "rex.control.v1" {
+		ws.Close(websocket.StatusProtocolError, "bad welcome")
+		return nil, fmt.Errorf("bad welcome: %s", b)
+	}
+	c := &Control{
+		sock: sock, ws: ws, ctx: context.Background(),
+		pending: map[string]chan msg{},
+		Events:  make(chan Event, 1024),
+		Done:    make(chan struct{}),
+	}
+	go c.readLoop()
+	return c, nil
+}
+
+func (c *Control) readLoop() {
+	defer close(c.Done)
+	for {
+		_, b, err := c.ws.Read(c.ctx)
+		if err != nil {
+			c.Err = err
+			c.mu.Lock()
+			for id, ch := range c.pending {
+				close(ch)
+				delete(c.pending, id)
+			}
+			c.mu.Unlock()
+			return
+		}
+		var m msg
+		if json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		switch m.Type {
+		case "response":
+			c.mu.Lock()
+			ch := c.pending[m.ID]
+			delete(c.pending, m.ID)
+			c.mu.Unlock()
+			if ch != nil {
+				ch <- m
+			}
+		case "event":
+			var outer struct {
+				Type    string          `json:"type"`
+				Payload json.RawMessage `json:"payload"`
+			}
+			if json.Unmarshal(m.Payload, &outer) != nil {
+				continue
+			}
+			ev := Event{Seq: m.Seq, Type: outer.Type, Payload: outer.Payload}
+			if outer.Type == "session_event" {
+				var se struct {
+					SessionID string `json:"session_id"`
+					Event     struct {
+						Type    string          `json:"type"`
+						Payload json.RawMessage `json:"payload"`
+					} `json:"event"`
+				}
+				if json.Unmarshal(outer.Payload, &se) == nil {
+					ev = Event{Seq: m.Seq, SessionID: se.SessionID, Type: se.Event.Type, Payload: se.Event.Payload}
+				}
+			}
+			select {
+			case c.Events <- ev:
+			default: // drop rather than block the reader; caller refreshes state
+			}
+		}
+	}
+}
+
+// Call invokes a method and decodes its result into out (which may be nil).
+func (c *Control) Call(ctx context.Context, method string, payload, out any) error {
+	id := strconv.FormatInt(c.nextID.Add(1), 10)
+	ch := make(chan msg, 1)
+	c.mu.Lock()
+	c.pending[id] = ch
+	c.mu.Unlock()
+	var raw json.RawMessage
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		raw = b
+	}
+	b, _ := json.Marshal(msg{Type: "request", ID: id, Method: method, Payload: raw})
+	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return err
+	}
+	select {
+	case m, ok := <-ch:
+		if !ok {
+			return fmt.Errorf("control connection closed: %v", c.Err)
+		}
+		if m.Error != nil {
+			return m.Error
+		}
+		if out != nil && len(m.Payload) > 0 {
+			return json.Unmarshal(m.Payload, out)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Send writes a request without waiting for its response. Requests from one
+// goroutine reach the server in order, so ordered methods such as client.key
+// run in the order sent. The response, and any error, is dropped.
+func (c *Control) Send(ctx context.Context, method string, payload any) error {
+	id := "s" + strconv.FormatInt(c.nextID.Add(1), 10)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	b, _ := json.Marshal(msg{Type: "request", ID: id, Method: method, Payload: raw})
+	return c.ws.Write(ctx, websocket.MessageText, b)
+}
+
+// Close ends the connection with a normal close frame.
+func (c *Control) Close() error { return c.ws.Close(websocket.StatusNormalClosure, "") }
+
+// Stream is an open data connection to one block's terminal.
+type Stream struct {
+	ws    *websocket.Conn
+	Nonce uint64
+}
+
+// OpenTerminal opens a rex.data.terminal.v1 data connection with a ticket.
+func (c *Control) OpenTerminal(ctx context.Context, ticket string) (*Stream, error) {
+	tb, err := base64.RawURLEncoding.DecodeString(ticket)
+	if err != nil || len(tb) != 16 {
+		return nil, fmt.Errorf("bad ticket %q", ticket)
+	}
+	ws, _, err := websocket.Dial(ctx, "ws://localhost/api/data", &websocket.DialOptions{
+		HTTPClient:   unixClient(c.sock),
+		Subprotocols: []string{"rex.data.terminal.v1"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	ws.SetReadLimit(1 << 20)
+	if err := ws.Write(ctx, websocket.MessageBinary, append([]byte{0x01}, tb...)); err != nil {
+		return nil, err
+	}
+	_, b, err := ws.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case len(b) == 2 && b[0] == 0x82:
+		return nil, fmt.Errorf("data connection rejected: reason 0x%02x", b[1])
+	case len(b) != 32 || b[0] != 0x81:
+		return nil, fmt.Errorf("bad data welcome (%d bytes)", len(b))
+	}
+	return &Stream{ws: ws, Nonce: binary.LittleEndian.Uint64(b[24:32])}, nil
+}
+
+// Read returns the next chunk of stream bytes.
+func (s *Stream) Read(ctx context.Context) ([]byte, error) {
+	_, b, err := s.ws.Read(ctx)
+	return b, err
+}
+
+// Close ends the stream.
+func (s *Stream) Close() error { return s.ws.Close(websocket.StatusNormalClosure, "") }

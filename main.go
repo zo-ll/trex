@@ -1,0 +1,655 @@
+// trex is a terminal (TUI) client for a Rex server: it shows a Rex session's
+// windows and panes inside another terminal, like tmux attach.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/zo-ll/tide"
+	"github.com/zo-ll/trex/rexapi"
+	"go.mitchellh.com/libghostty"
+)
+
+const version = "0.0.1-spike"
+
+const shellFlavor = "com.superlogical.terminal.shell"
+
+// newBlock is the layout node for a new shell. DOTFILES_NO_AUTO_TMUX stops
+// the user's bashrc from attaching the new shell to tmux.
+func newBlock() map[string]any {
+	return map[string]any{"block": map[string]any{
+		"flavor":  shellFlavor,
+		"options": map[string]any{"env": map[string]any{"DOTFILES_NO_AUTO_TMUX": "1"}},
+	}}
+}
+
+type rect struct{ x, y, w, h int }
+
+type placed struct {
+	blockID string
+	r       rect // the pane's content area
+	outer   rect // content plus the right and bottom border
+}
+
+type paneMsg struct {
+	blockID string
+	stream  *rexapi.Stream
+	cancel  func()
+	data    []byte
+	err     error
+}
+
+type app struct {
+	ctx  context.Context
+	c    *rexapi.Control
+	tt   *tide.Terminal
+	out  io.Writer
+	sid  string
+	view *rexapi.View
+
+	panes     map[string]*pane
+	opening   map[string]bool
+	owned     map[string]bool
+	dataCh    chan paneMsg
+	viewCh    chan *rexapi.View
+	fetchIn   bool
+	fetchMore bool
+
+	layout []placed
+	prev   *tide.Frame
+	dirty  bool
+	table  string // key table after the prefix: "", "prefix", "p", "w", "d"
+	msg    string
+	quit   string
+
+	ri *libghostty.RenderStateRowIterator
+	rc *libghostty.RenderStateRowCells
+}
+
+func main() {
+	sock := flag.String("S", rexapi.DefaultSocket(), "Rex server socket")
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "usage: trex [-S socket] [session-label]\n")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	if err := run(*sock, flag.Arg(0)); err != nil {
+		fmt.Fprintln(os.Stderr, "trex:", err)
+		os.Exit(1)
+	}
+}
+
+func run(sock, label string) error {
+	if !tide.IsTerminal(os.Stdin) {
+		return fmt.Errorf("stdin is not a terminal")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
+	c, err := rexapi.Dial(dctx, sock, "trex", version)
+	dcancel()
+	if err != nil {
+		return fmt.Errorf("connect to %s: %w (is the server running? try: rex server start)", sock, err)
+	}
+	defer c.Close()
+
+	sid, err := pickSession(ctx, c, label)
+	if err != nil {
+		return err
+	}
+	var att struct {
+		View rexapi.View `json:"view"`
+	}
+	if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &att); err != nil {
+		return fmt.Errorf("attach: %w", err)
+	}
+
+	tt, err := tide.Open(os.Stdin, os.Stdout)
+	if err != nil {
+		return err
+	}
+	if err := tt.EnterRaw(); err != nil {
+		return err
+	}
+	tt.EnterAltScreen()
+	tt.EnableMouse()
+	tt.EnableKittyKeys(tide.KittyDisambiguate)
+	defer func() {
+		io.WriteString(os.Stdout, "\x1b[0 q\x1b[0m")
+		tide.ShowCursor(os.Stdout)
+		tt.Close()
+	}()
+
+	a := &app{
+		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid,
+		panes:   map[string]*pane{},
+		opening: map[string]bool{},
+		owned:   map[string]bool{},
+		dataCh:  make(chan paneMsg, 256),
+		viewCh:  make(chan *rexapi.View, 4),
+	}
+	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
+		return err
+	}
+	defer a.ri.Close()
+	if a.rc, err = libghostty.NewRenderStateRowCells(); err != nil {
+		return err
+	}
+	defer a.rc.Close()
+	defer func() {
+		for _, p := range a.panes {
+			p.close()
+		}
+	}()
+
+	resize := make(chan struct{}, 1)
+	defer tt.WatchResize(func() {
+		select {
+		case resize <- struct{}{}:
+		default:
+		}
+	})()
+
+	in := tide.NewInput(os.Stdin)
+	events := in.Events()
+
+	a.applyView(&att.View)
+	tick := time.NewTicker(16 * time.Millisecond)
+	defer tick.Stop()
+
+	for a.quit == "" {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				a.quit = "input closed"
+				break
+			}
+			a.handleInput(ev)
+		case m := <-a.dataCh:
+			a.handlePane(m)
+		case v := <-a.viewCh:
+			a.fetchIn = false
+			if a.fetchMore {
+				a.fetchMore = false
+				a.fetchView()
+			}
+			if v != nil && (a.view == nil || v.Revision >= a.view.Revision) {
+				a.applyView(v)
+			}
+		case ev := <-c.Events:
+			a.handleEvent(ev)
+		case <-c.Done:
+			a.quit = "server connection closed"
+		case <-resize:
+			a.relayout()
+		case <-tick.C:
+			if a.dirty {
+				a.render()
+			}
+		}
+	}
+	tt.Close()
+	io.WriteString(os.Stdout, "\x1b[0 q")
+	fmt.Fprintf(os.Stderr, "[%s]\n", a.quit)
+	return nil
+}
+
+// pickSession finds the session named label, or the first session, creating
+// one if there is none.
+func pickSession(ctx context.Context, c *rexapi.Control, label string) (string, error) {
+	var list struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+			Label     string `json:"label"`
+		} `json:"sessions"`
+	}
+	if err := c.Call(ctx, "session.list", map[string]any{}, &list); err != nil {
+		return "", err
+	}
+	for _, s := range list.Sessions {
+		if label == "" || s.Label == label || s.SessionID == label {
+			return s.SessionID, nil
+		}
+	}
+	req := map[string]any{"initial_windows": []any{map[string]any{"layout": newBlock()}}}
+	if label != "" {
+		req["label"] = label
+	}
+	var created struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := c.Call(ctx, "session.create", req, &created); err != nil {
+		return "", fmt.Errorf("create session: %w", err)
+	}
+	return created.SessionID, nil
+}
+
+func (a *app) fetchView() {
+	if a.fetchIn {
+		a.fetchMore = true
+		return
+	}
+	a.fetchIn = true
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+		defer cancel()
+		var v rexapi.View
+		if err := a.c.Call(ctx, "session.view", map[string]any{"session_id": a.sid}, &v); err != nil {
+			a.viewCh <- nil
+			return
+		}
+		a.viewCh <- &v
+	}()
+}
+
+func (a *app) handleEvent(ev rexapi.Event) {
+	switch {
+	case ev.Type == "session_destroyed":
+		var p struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = jsonUnmarshal(ev.Payload, &p)
+		if p.SessionID == a.sid || ev.SessionID == a.sid {
+			a.quit = "session closed"
+		}
+	case ev.SessionID == a.sid && ev.Type != "block_event":
+		a.fetchView()
+	}
+}
+
+func (a *app) applyView(v *rexapi.View) {
+	a.view = v
+	if len(v.Windows) == 0 {
+		a.quit = "session has no windows"
+		return
+	}
+	// Close panes whose block left every window.
+	inView := map[string]bool{}
+	for _, w := range v.Windows {
+		for _, l := range w.Layers {
+			for _, lf := range l.Layout.Leaves() {
+				inView[lf.BlockID] = true
+			}
+		}
+	}
+	for id, p := range a.panes {
+		if !inView[id] {
+			p.close()
+			delete(a.panes, id)
+			delete(a.owned, id)
+		}
+	}
+	a.relayout()
+}
+
+// relayout maps the active window's layout to host cells, opens streams for
+// new panes and asks the server to size each pane to its rect.
+func (a *app) relayout() {
+	if a.view == nil {
+		return
+	}
+	size := a.tt.Size()
+	W, H := size.Cols, size.Rows-1 // last row is the status line
+	if W < 2 || H < 2 {
+		return
+	}
+	w := a.view.Active()
+	a.layout = a.layout[:0]
+	if w == nil {
+		return
+	}
+	var leaves []rexapi.Leaf
+	if w.TiledZoomedBlockID != "" {
+		leaves = []rexapi.Leaf{{BlockID: w.TiledZoomedBlockID, Rect: [4]float64{0, 0, 1, 1}}}
+	} else {
+		leaves = w.Tiled().Leaves()
+	}
+	var claim []string
+	for _, lf := range leaves {
+		c0 := int(math.Round(lf.Rect[0] * float64(W)))
+		c1 := int(math.Round((lf.Rect[0] + lf.Rect[2]) * float64(W)))
+		r0 := int(math.Round(lf.Rect[1] * float64(H)))
+		r1 := int(math.Round((lf.Rect[1] + lf.Rect[3]) * float64(H)))
+		outer := rect{c0, r0, c1 - c0, r1 - r0}
+		cw, ch := outer.w, outer.h
+		if c1 < W {
+			cw--
+		}
+		if r1 < H {
+			ch--
+		}
+		cw, ch = max(cw, 1), max(ch, 1)
+		a.layout = append(a.layout, placed{blockID: lf.BlockID, r: rect{c0, r0, cw, ch}, outer: outer})
+
+		if !a.owned[lf.BlockID] {
+			a.owned[lf.BlockID] = true
+			claim = append(claim, lf.BlockID)
+		}
+		if _, ok := a.panes[lf.BlockID]; !ok && !a.opening[lf.BlockID] {
+			a.openPane(lf.BlockID)
+		}
+	}
+	if len(claim) > 0 {
+		a.c.Send(a.ctx, "session.own_block", map[string]any{"session_id": a.sid, "block_ids": claim, "mode": "take"})
+	}
+	for _, pl := range a.layout {
+		p := a.panes[pl.blockID]
+		if p != nil && p.reqCols == pl.r.w && p.reqRows == pl.r.h {
+			continue
+		}
+		if p != nil {
+			p.reqCols, p.reqRows = pl.r.w, pl.r.h
+		}
+		a.c.Send(a.ctx, "com.superlogical.terminal.resize", map[string]any{
+			"session_id": a.sid, "block_id": pl.blockID,
+			"args": map[string]any{"columns": pl.r.w, "rows": pl.r.h},
+		})
+	}
+	a.prev = nil // full redraw
+	a.dirty = true
+}
+
+func (a *app) openPane(blockID string) {
+	a.opening[blockID] = true
+	go func() {
+		ctx, cancel := context.WithCancel(a.ctx)
+		var tk struct {
+			Ticket string `json:"ticket"`
+		}
+		cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+		err := a.c.Call(cctx, "data.connect", map[string]any{
+			"session_id": a.sid, "block_id": blockID,
+			"data_ref_id": "terminal", "subprotocol": "rex.data.terminal.v1",
+		}, &tk)
+		var s *rexapi.Stream
+		if err == nil {
+			s, err = a.c.OpenTerminal(cctx, tk.Ticket)
+		}
+		ccancel()
+		if err != nil {
+			cancel()
+			a.dataCh <- paneMsg{blockID: blockID, err: err}
+			return
+		}
+		stop := func() { cancel(); s.Close() }
+		a.dataCh <- paneMsg{blockID: blockID, stream: s, cancel: stop}
+		for {
+			b, err := s.Read(ctx)
+			if err != nil {
+				a.dataCh <- paneMsg{blockID: blockID, err: err}
+				return
+			}
+			a.dataCh <- paneMsg{blockID: blockID, data: b}
+		}
+	}()
+}
+
+func (a *app) handlePane(m paneMsg) {
+	if m.stream != nil {
+		delete(a.opening, m.blockID)
+		p := newPane(m.blockID, m.stream.Nonce, m.cancel)
+		a.panes[m.blockID] = p
+		a.relayout() // send this pane's size now that it exists
+		return
+	}
+	p := a.panes[m.blockID]
+	if m.err != nil {
+		delete(a.opening, m.blockID)
+		if p == nil && a.ctx.Err() == nil {
+			a.msg = "stream: " + m.err.Error()
+			a.dirty = true
+		}
+		return
+	}
+	if p == nil {
+		return
+	}
+	if err := p.feed(m.data); err != nil {
+		a.msg = "snapshot: " + err.Error()
+	}
+	a.dirty = true
+}
+
+func (a *app) focusedBlock() string {
+	if a.view == nil {
+		return ""
+	}
+	if w := a.view.Active(); w != nil {
+		return w.FocusedBlockID
+	}
+	return ""
+}
+
+func (a *app) render() {
+	a.dirty = false
+	size := a.tt.Size()
+	f := tide.NewFrame(size.Cols, size.Rows)
+	focused := a.focusedBlock()
+	cur := cursorState{}
+
+	const dimBorder, hotBorder = "\x1b[38;5;238m", "\x1b[32m"
+	drawBorder := func(pl placed, sgr string) {
+		o := pl.outer
+		if pl.r.w < o.w { // right border
+			for y := o.y; y < o.y+o.h; y++ {
+				f.Set(o.x+o.w-1, y, tide.Cell{Ch: "┃", SGR: sgr})
+			}
+		}
+		if pl.r.h < o.h { // bottom border
+			for x := o.x; x < o.x+o.w; x++ {
+				ch := "━"
+				if x == o.x+o.w-1 && pl.r.w < o.w {
+					ch = "┛"
+				}
+				f.Set(x, o.y+o.h-1, tide.Cell{Ch: ch, SGR: sgr})
+			}
+		}
+	}
+	for _, pl := range a.layout {
+		if pl.blockID != focused {
+			drawBorder(pl, dimBorder)
+		}
+	}
+	for _, pl := range a.layout {
+		if pl.blockID == focused {
+			drawBorder(pl, hotBorder)
+		}
+	}
+	for _, pl := range a.layout {
+		p := a.panes[pl.blockID]
+		if p == nil {
+			f.Text(pl.r.x, pl.r.y, "connecting…", "\x1b[2m")
+			continue
+		}
+		drawPane(f, p, pl.r, a.ri, a.rc, pl.blockID == focused, &cur)
+	}
+	a.drawStatus(f)
+
+	var sb strings.Builder
+	tide.BeginSync(&sb)
+	tide.HideCursor(&sb)
+	f.Flush(&sb, a.prev)
+	if cur.visible && a.table == "" {
+		fmt.Fprintf(&sb, "\x1b[%d;%dH\x1b[%d q", cur.y+1, cur.x+1, cur.shape)
+		tide.ShowCursor(&sb)
+	}
+	tide.EndSync(&sb)
+	io.WriteString(a.out, sb.String())
+	a.prev = f
+}
+
+func (a *app) drawStatus(f *tide.Frame) {
+	y := f.Rows - 1
+	base := "\x1b[38;5;245m"
+	for x := 0; x < f.Cols; x++ {
+		f.Set(x, y, tide.Cell{SGR: base})
+	}
+	x := f.Text(0, y, " "+a.view.Label+" ", "\x1b[30;42m")
+	x = f.Text(x, y, "│ ", base)
+	for i, w := range a.view.Windows {
+		label := w.Label
+		if label == "" {
+			label = "win"
+		}
+		if w.WindowID == a.view.ActiveWindowID {
+			x = f.Text(x, y, fmt.Sprintf(" • %d:%s ", i+1, label), "\x1b[1;37m")
+		} else {
+			x = f.Text(x, y, fmt.Sprintf(" %d:%s ", i+1, label), base)
+		}
+	}
+	right := a.msg
+	if a.table != "" {
+		right = "[M-q " + strings.TrimPrefix(a.table, "prefix") + "]"
+	}
+	if right != "" {
+		n := len([]rune(right)) + 1
+		f.Text(max(x+1, f.Cols-n), y, right, "\x1b[33m")
+	}
+}
+
+func (a *app) send(method string, payload map[string]any) {
+	payload["session_id"] = a.sid
+	a.c.Send(a.ctx, method, payload)
+}
+
+func (a *app) handleInput(ev tide.Event) {
+	switch ev.Kind {
+	case tide.EventMouse:
+		a.handleMouse(ev.Mouse)
+		return
+	case tide.EventPaste:
+		if b := a.focusedBlock(); b != "" && ev.Paste != "" {
+			a.send("block.event", map[string]any{"block_id": b,
+				"event": map[string]any{"type": "paste", "payload": map[string]any{"text": ev.Paste}}})
+		}
+		return
+	}
+	k := ev.Key
+	if a.msg != "" {
+		a.msg = ""
+		a.dirty = true
+	}
+	if a.table != "" {
+		a.handleTable(k)
+		return
+	}
+	// Bindings match the typed character, so they follow the keyboard
+	// layout. Legacy terminals send alt+H as 'H'; kitty sends 'h' + shift.
+	if k.Mods&(tide.ModCtrl|tide.ModSuper) == 0 && k.Mods&tide.ModAlt != 0 {
+		r := unicode.ToLower(k.Rune)
+		shift := k.Mods&tide.ModShift != 0 || unicode.IsUpper(k.Rune)
+		dir := map[string]string{tide.KeyLeft: "left", tide.KeyDown: "down", tide.KeyUp: "up", tide.KeyRight: "right"}[k.Name]
+		if k.Name == "" {
+			dir = map[rune]string{'h': "left", 'j': "down", 'k': "up", 'l': "right"}[r]
+		}
+		switch {
+		case k.Name == "" && r == 'q' && !shift:
+			a.table = "prefix"
+			a.dirty = true
+			return
+		case dir == "left" && shift:
+			a.send("session.focus_previous_window", map[string]any{"wrap": true})
+			return
+		case dir == "right" && shift:
+			a.send("session.focus_next_window", map[string]any{"wrap": true})
+			return
+		case dir != "" && !shift:
+			a.send("session.focus_direction", map[string]any{"direction": dir})
+			return
+		}
+	}
+	rk, ok := rexKey(k)
+	if !ok {
+		return
+	}
+	if p := a.panes[a.focusedBlock()]; p != nil && p.ready() {
+		_ = p.term.ScrollViewportBottom()
+	}
+	a.send("client.key", map[string]any{"key": rk})
+}
+
+// handleTable runs the key after the M-q prefix, following the user's tmux
+// key tables.
+func (a *app) handleTable(k tide.Key) {
+	t := a.table
+	a.table = ""
+	a.dirty = true
+	if k.Name != "" {
+		return // escape or any other named key cancels
+	}
+	ch := string(unicode.ToLower(k.Rune))
+	focused := a.focusedBlock()
+	split := func(dir string, ratio float64) {
+		a.send("session.new_split", map[string]any{
+			"direction": dir, "side": "after", "ratio": ratio,
+			"layout": newBlock(), "focus": true,
+		})
+	}
+	switch t {
+	case "prefix":
+		switch ch {
+		case "p", "w", "d":
+			a.table = ch
+		}
+	case "p":
+		switch ch {
+		case "3":
+			split("horizontal", 0.7)
+		case "5":
+			split("horizontal", 0.5)
+		case "7":
+			split("horizontal", 0.3)
+		case "n":
+			split("vertical", 0.5)
+		case "k", "q":
+			if focused != "" {
+				a.send("block.close", map[string]any{"block_id": focused})
+			}
+		case "z":
+			a.send("session.zoom_block", map[string]any{})
+		}
+	case "w":
+		switch ch {
+		case "n":
+			a.send("session.new_window", map[string]any{"layout": newBlock()})
+		case "k", "q":
+			a.send("session.close_window", map[string]any{})
+		}
+	case "d":
+		if ch == "d" {
+			a.quit = "detached"
+		}
+	}
+}
+
+func (a *app) handleMouse(m tide.Mouse) {
+	for _, pl := range a.layout {
+		r := pl.r
+		if m.X < r.x || m.Y < r.y || m.X >= r.x+r.w || m.Y >= r.y+r.h {
+			continue
+		}
+		if m.Wheel != 0 {
+			if p := a.panes[pl.blockID]; p != nil && p.ready() {
+				_ = p.term.ScrollViewportDelta(3 * m.Wheel)
+				a.dirty = true
+			}
+			return
+		}
+		if m.Press && !m.Motion && m.Button == 0 && pl.blockID != a.focusedBlock() {
+			a.send("session.focus_block", map[string]any{"block_id": pl.blockID})
+		}
+		return
+	}
+}
+
+func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
