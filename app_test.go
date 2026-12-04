@@ -725,3 +725,28 @@ func TestQuitSendsOneReleasePerButton(t *testing.T) {
 		t.Fatalf("quit release at x=%v, want 35 (the newer press)", x)
 	}
 }
+
+// A click on local scrollback must not reach the program: the program
+// would act at that cell of its live screen, which the user cannot see.
+func TestClickOnScrollbackStaysLocal(t *testing.T) {
+	a, log := mouseApp(t)
+	p := a.panes["left"]
+	for i := 0; i < 80; i++ {
+		p.term.VTWrite([]byte(fmt.Sprintf("HISTORY_%03d\r\n", i)))
+	}
+	a.handleMouse(tide.Mouse{Press: true, Wheel: -1, X: 2, Y: 2, Mods: tide.ModShift}) // into history
+	if !p.showsHistory() {
+		t.Fatal("test setup: the pane does not show history")
+	}
+	a.handleMouse(tide.Mouse{Press: true, X: 5, Y: 11})
+	a.handleMouse(tide.Mouse{X: 5, Y: 11})
+	a.handleMouse(tide.Mouse{Press: true, Wheel: 1, X: 2, Y: 2}) // scrolls history, too
+	if got := events(*log); len(got) != 0 {
+		t.Fatalf("sent %v while the pane showed history", got)
+	}
+	_ = p.term.ScrollViewportBottom()
+	a.handleMouse(tide.Mouse{Press: true, X: 5, Y: 11})
+	if got := buttons(*log); !reflect.DeepEqual(got, []string{"press:left"}) {
+		t.Fatalf("back on the live screen: sent %v, want the press", got)
+	}
+}
