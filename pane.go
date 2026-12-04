@@ -13,6 +13,7 @@ import (
 // the main loop goroutine, because libghostty objects are not thread safe.
 type pane struct {
 	blockID string
+	worker  int // the stream worker that feeds this pane
 	nonce   uint64
 	marker  []byte // "\x1b_rex1;<nonce>;"
 

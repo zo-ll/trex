@@ -42,8 +42,17 @@ type placed struct {
 	outer   rect // content plus the right and bottom border
 }
 
+// pendingOpen is a stream worker whose first stream is not open yet.
+type pendingOpen struct {
+	worker int
+	cancel func()
+}
+
+// paneMsg comes from a stream worker. worker tells messages from a worker
+// that was cancelled apart from those of the one that serves the pane now.
 type paneMsg struct {
 	blockID string
+	worker  int
 	opened  bool   // a new stream started; nonce is its channel nonce
 	nonce   uint64 // copied by the stream goroutine, which owns the Stream
 	cancel  func()
@@ -65,7 +74,8 @@ type app struct {
 	view         *rexapi.View
 
 	panes     map[string]*pane
-	opening   map[string]bool
+	opening   map[string]pendingOpen // streams being opened, by block
+	workers   int                    // last stream worker ID handed out
 	owned     map[string]bool
 	dataCh    chan paneMsg
 	viewCh    chan *rexapi.View
@@ -154,7 +164,7 @@ func run(sock, label string) error {
 		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid, sock: sock,
 		reconnCh: make(chan *rexapi.Control),
 		panes:    map[string]*pane{},
-		opening:  map[string]bool{},
+		opening:  map[string]pendingOpen{},
 		owned:    map[string]bool{},
 		dataCh:   make(chan paneMsg, 256),
 		viewCh:   make(chan *rexapi.View, 4),
@@ -427,6 +437,12 @@ func (a *app) applyView(v *rexapi.View) {
 			delete(a.owned, id)
 		}
 	}
+	for id, po := range a.opening { // also stop opens that are still pending
+		if !inView[id] {
+			po.cancel()
+			delete(a.opening, id)
+		}
+	}
 	a.relayout()
 }
 
@@ -473,7 +489,8 @@ func (a *app) relayout() {
 			a.owned[lf.BlockID] = true
 			claim = append(claim, lf.BlockID)
 		}
-		if _, ok := a.panes[lf.BlockID]; !ok && !a.opening[lf.BlockID] {
+		_, pending := a.opening[lf.BlockID]
+		if _, ok := a.panes[lf.BlockID]; !ok && !pending {
 			a.openPane(lf.BlockID)
 		}
 	}
@@ -498,15 +515,16 @@ func (a *app) relayout() {
 }
 
 func (a *app) openPane(blockID string) {
-	a.opening[blockID] = true
-	go a.streamPane(blockID)
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.workers++
+	a.opening[blockID] = pendingOpen{worker: a.workers, cancel: cancel}
+	go a.streamPane(ctx, cancel, blockID, a.workers)
 }
 
 // streamPane opens a block's data stream and copies it to the main loop.
 // When the WebSocket drops, it resumes the stream; when the server can no
 // longer resume it, it opens a new stream, which starts with a new snapshot.
-func (a *app) streamPane(blockID string) {
-	ctx, cancel := context.WithCancel(a.ctx)
+func (a *app) streamPane(ctx context.Context, cancel func(), blockID string, worker int) {
 	var mu sync.Mutex
 	var cur *rexapi.Stream
 	stop := func() {
@@ -537,7 +555,7 @@ func (a *app) streamPane(blockID string) {
 		mu.Lock()
 		cur = s
 		mu.Unlock()
-		a.dataCh <- paneMsg{blockID: blockID, opened: true, nonce: s.Nonce, cancel: stop}
+		a.dataCh <- paneMsg{blockID: blockID, worker: worker, opened: true, nonce: s.Nonce, cancel: stop}
 		return s, nil
 	}
 
@@ -547,7 +565,7 @@ func (a *app) streamPane(blockID string) {
 	for err == nil {
 		var b []byte
 		if b, err = s.Read(ctx); err == nil {
-			a.dataCh <- paneMsg{blockID: blockID, data: b}
+			a.dataCh <- paneMsg{blockID: blockID, worker: worker, data: b}
 			continue
 		}
 		if ctx.Err() != nil || rexapi.Final(err) {
@@ -562,7 +580,7 @@ func (a *app) streamPane(blockID string) {
 		}
 	}
 	cancel()
-	a.dataCh <- paneMsg{blockID: blockID, err: err}
+	a.dataCh <- paneMsg{blockID: blockID, worker: worker, err: err}
 }
 
 // reopen retries open until it works, the block is gone (404), or ctx ends.
@@ -607,28 +625,38 @@ func resume(ctx context.Context, s *rexapi.Stream) error {
 }
 
 func (a *app) handlePane(m paneMsg) {
+	po, pending := a.opening[m.blockID]
+	pendingHere := pending && po.worker == m.worker
+	p := a.panes[m.blockID]
+	current := p != nil && p.worker == m.worker
 	if m.opened {
-		delete(a.opening, m.blockID)
-		if old := a.panes[m.blockID]; old != nil {
-			old.cancel = nil // the stream goroutine lives on in the new pane
-			old.close()
+		if !pendingHere && !current {
+			m.cancel() // its block left the view: close the new stream
+			return
 		}
-		p := newPane(m.blockID, m.nonce, m.cancel)
-		a.panes[m.blockID] = p
+		delete(a.opening, m.blockID)
+		if p != nil { // a reopen: the new stream replaces the terminal
+			p.cancel = nil // the worker lives on in the new pane
+			p.close()
+		}
+		np := newPane(m.blockID, m.nonce, m.cancel)
+		np.worker = m.worker
+		a.panes[m.blockID] = np
 		a.relayout() // send this pane's size now that it exists
 		return
 	}
-	p := a.panes[m.blockID]
 	if m.err != nil {
-		delete(a.opening, m.blockID)
-		if p == nil && a.ctx.Err() == nil {
-			a.msg = "stream: " + m.err.Error()
-			a.dirty = true
+		if pendingHere {
+			delete(a.opening, m.blockID)
+			if a.ctx.Err() == nil {
+				a.msg = "stream: " + m.err.Error()
+				a.dirty = true
+			}
 		}
 		return
 	}
-	if p == nil {
-		return
+	if !current {
+		return // data from a cancelled worker
 	}
 	if err := p.feed(m.data); err != nil {
 		a.msg = "snapshot: " + err.Error()
