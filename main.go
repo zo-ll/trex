@@ -44,7 +44,8 @@ type placed struct {
 
 type paneMsg struct {
 	blockID string
-	stream  *rexapi.Stream
+	opened  bool   // a new stream started; nonce is its channel nonce
+	nonce   uint64 // copied by the stream goroutine, which owns the Stream
 	cancel  func()
 	data    []byte
 	err     error
@@ -512,7 +513,7 @@ func (a *app) streamPane(blockID string) {
 		mu.Lock()
 		cur = s
 		mu.Unlock()
-		a.dataCh <- paneMsg{blockID: blockID, stream: s, cancel: stop}
+		a.dataCh <- paneMsg{blockID: blockID, opened: true, nonce: s.Nonce, cancel: stop}
 		return s, nil
 	}
 
@@ -580,13 +581,13 @@ func resume(ctx context.Context, s *rexapi.Stream) error {
 }
 
 func (a *app) handlePane(m paneMsg) {
-	if m.stream != nil {
+	if m.opened {
 		delete(a.opening, m.blockID)
 		if old := a.panes[m.blockID]; old != nil {
 			old.cancel = nil // the stream goroutine lives on in the new pane
 			old.close()
 		}
-		p := newPane(m.blockID, m.stream.Nonce, m.cancel)
+		p := newPane(m.blockID, m.nonce, m.cancel)
 		a.panes[m.blockID] = p
 		a.relayout() // send this pane's size now that it exists
 		return
