@@ -1,0 +1,171 @@
+package main
+
+import (
+	"github.com/zo-ll/tide"
+	"go.mitchellh.com/libghostty"
+)
+
+// copyMode is a vi-style cursor over a pane's screen and scrollback that
+// selects text and copies it to the host clipboard. Positions are screen
+// coordinates: rows count from the top of the scrollback.
+type copyMode struct {
+	blockID string
+	x, y    int
+	sel     bool // v was pressed; the selection runs from ax, ay to x, y
+	ax, ay  int
+}
+
+// copyPane returns the pane in copy mode, and ends copy mode if that pane
+// lost the focus or went away.
+func (a *app) copyPane() *pane {
+	if a.copy == nil {
+		return nil
+	}
+	p := a.panes[a.copy.blockID]
+	if p == nil || !p.ready() || a.copy.blockID != a.focusedBlock() {
+		a.exitCopy()
+		return nil
+	}
+	return p
+}
+
+func (a *app) enterCopy() {
+	p := a.panes[a.focusedBlock()]
+	if p == nil || !p.ready() {
+		return
+	}
+	sb, err := p.term.Scrollbar()
+	if err != nil {
+		return
+	}
+	rows, _ := p.term.Rows()
+	cx, _ := p.term.CursorX()
+	cy, _ := p.term.CursorY()
+	a.copy = &copyMode{blockID: p.blockID, x: int(cx), y: int(sb.Total) - int(rows) + int(cy)}
+	a.dirty = true
+	a.moveCopy(p, 0, 0)
+}
+
+func (a *app) exitCopy() {
+	if p := a.panes[a.copy.blockID]; p != nil && p.ready() {
+		_ = p.term.SetSelection(nil)
+		_ = p.term.ScrollViewportBottom()
+	}
+	a.copy = nil
+	a.dirty = true
+}
+
+// copyKey handles a key in copy mode. Keys that mean nothing here are
+// ignored, so they never reach the program by accident.
+func (a *app) copyKey(k tide.Key) {
+	p := a.copyPane()
+	if p == nil {
+		return
+	}
+	rows, _ := p.term.Rows()
+	page := int(rows)
+	c := a.copy
+	ctrl := k.Mods&tide.ModCtrl != 0
+	switch {
+	case k.Name == tide.KeyEscape && c.sel:
+		c.sel = false
+		_ = p.term.SetSelection(nil)
+		a.dirty = true
+	case k.Name == tide.KeyEscape || k.Rune == 'q' && !ctrl:
+		a.exitCopy()
+	case k.Name == tide.KeyEnter || k.Rune == 'y' && !ctrl:
+		a.copySelection(p)
+		a.exitCopy()
+	case k.Rune == 'v' && !ctrl:
+		c.sel, c.ax, c.ay = !c.sel, c.x, c.y
+		a.moveCopy(p, 0, 0)
+	case k.Name == tide.KeyLeft || k.Rune == 'h' && !ctrl:
+		a.moveCopy(p, -1, 0)
+	case k.Name == tide.KeyRight || k.Rune == 'l' && !ctrl:
+		a.moveCopy(p, 1, 0)
+	case k.Name == tide.KeyUp || k.Rune == 'k' && !ctrl:
+		a.moveCopy(p, 0, -1)
+	case k.Name == tide.KeyDown || k.Rune == 'j' && !ctrl:
+		a.moveCopy(p, 0, 1)
+	case k.Rune == '0' || k.Name == tide.KeyHome:
+		a.moveCopy(p, -c.x, 0)
+	case k.Rune == '$' || k.Name == tide.KeyEnd:
+		cols, _ := p.term.Cols()
+		a.moveCopy(p, int(cols), 0)
+	case k.Rune == 'g' && !ctrl:
+		a.moveCopy(p, 0, -c.y)
+	case k.Rune == 'G':
+		sb, _ := p.term.Scrollbar()
+		a.moveCopy(p, 0, int(sb.Total))
+	case ctrl && k.Rune == 'u':
+		a.moveCopy(p, 0, -page/2)
+	case ctrl && k.Rune == 'd':
+		a.moveCopy(p, 0, page/2)
+	case ctrl && k.Rune == 'b' || k.Name == tide.KeyPageUp:
+		a.moveCopy(p, 0, -page)
+	case ctrl && k.Rune == 'f' || k.Name == tide.KeyPageDown:
+		a.moveCopy(p, 0, page)
+	}
+}
+
+// moveCopy moves the cursor, clamped to the screen, scrolls the viewport
+// to keep it in view, and updates the selection.
+func (a *app) moveCopy(p *pane, dx, dy int) {
+	c := a.copy
+	cols, _ := p.term.Cols()
+	sb, err := p.term.Scrollbar()
+	if err != nil {
+		return
+	}
+	c.x = min(max(c.x+dx, 0), int(cols)-1)
+	c.y = min(max(c.y+dy, 0), int(sb.Total)-1)
+	switch top := int(sb.Offset); {
+	case c.y < top:
+		_ = p.term.ScrollViewportRow(uint(c.y))
+	case c.y >= top+int(sb.Len):
+		_ = p.term.ScrollViewportRow(uint(c.y - int(sb.Len) + 1))
+	}
+	if c.sel {
+		start, err1 := p.term.GridRef(screenPoint(c.ax, c.ay))
+		end, err2 := p.term.GridRef(screenPoint(c.x, c.y))
+		if err1 == nil && err2 == nil {
+			_ = p.term.SetSelection(&libghostty.Selection{Start: *start, End: *end})
+		}
+	}
+	a.dirty = true
+}
+
+// copySelection puts the selected text on the host clipboard. Lines that
+// the terminal wrapped are joined.
+func (a *app) copySelection(p *pane) {
+	sel, err := p.term.Selection()
+	if err != nil || sel == nil {
+		return
+	}
+	f, err := libghostty.NewFormatter(p.term, libghostty.WithFormatterUnwrap(true), libghostty.WithFormatterSelection(sel))
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if text, err := f.FormatString(); err == nil && text != "" {
+		a.copyToHost(text)
+	}
+}
+
+// copyCursor returns where the copy mode cursor shows inside the pane at
+// r, if it is in view.
+func (a *app) copyCursor(p *pane, r rect) (tide.Cursor, bool) {
+	sb, err := p.term.Scrollbar()
+	if err != nil {
+		return tide.Cursor{}, false
+	}
+	vy := a.copy.y - int(sb.Offset)
+	if vy < 0 || vy >= r.h || a.copy.x >= r.w {
+		return tide.Cursor{}, false
+	}
+	return tide.Cursor{Visible: true, X: r.x + a.copy.x, Y: r.y + vy, Shape: tide.CursorBlock}, true
+}
+
+func screenPoint(x, y int) libghostty.Point {
+	return libghostty.Point{Tag: libghostty.PointTagScreen, X: uint16(x), Y: uint32(y)}
+}

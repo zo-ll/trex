@@ -42,8 +42,9 @@ type app struct {
 	// owed holds the release, as a block.event, of each program gesture
 	// cut off by a control outage; it is sent once the connection is back.
 	owed   map[owedKey]map[string]any
-	prefix bool   // M-q was pressed; the key sequence in seq is open
-	seq    string // keys typed after M-q, separated by spaces
+	copy   *copyMode // copy mode in the focused pane, or nil
+	prefix bool      // M-q was pressed; the key sequence in seq is open
+	seq    string    // keys typed after M-q, separated by spaces
 	msg    string
 	quit   string
 

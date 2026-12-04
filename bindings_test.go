@@ -29,7 +29,7 @@ func TestPrefixBindingsSendTheirRequests(t *testing.T) {
 		"w q": "session.close_window",
 	}
 	for _, b := range prefixBindings {
-		if b.keys == "d d" {
+		if b.keys == "d d" || b.keys == "[" { // no request; tested on their own
 			continue
 		}
 		t.Run(b.keys, func(t *testing.T) {

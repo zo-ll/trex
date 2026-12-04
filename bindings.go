@@ -23,6 +23,7 @@ var prefixBindings = []binding{
 	{"w n", "New window", func(a *app) { a.send("session.new_window", map[string]any{"layout": newBlock()}) }},
 	{"w k", "Close the window", (*app).closeWindow},
 	{"w q", "Close the window", (*app).closeWindow},
+	{"[", "Copy mode: move with vi keys, `v` selects, `y` or Enter copies, `q` quits", (*app).enterCopy},
 	{"d d", "Detach", func(a *app) { a.quit = "detached" }},
 }
 

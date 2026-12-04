@@ -1,0 +1,85 @@
+package main
+
+import (
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/zo-ll/tide"
+)
+
+// copyApp has a focused pane with 60 numbered lines, so the first ones are
+// in the scrollback.
+func copyApp(t *testing.T) (*app, *strings.Builder) {
+	t.Helper()
+	a, _ := testApp(t, twoPanes(), "left")
+	p := testPane(t, "")
+	p.blockID = "left"
+	for i := range 60 {
+		p.term.VTWrite([]byte(fmt.Sprintf("L%02d\r\n", i)))
+	}
+	a.panes["left"] = p
+	a.relayout()
+	var out strings.Builder
+	a.out = &out
+	return a, &out
+}
+
+func typeKeys(a *app, keys string) {
+	for _, r := range keys {
+		k := tide.Key{Rune: r}
+		if r == '\x1b' {
+			k = tide.Key{Name: tide.KeyEscape}
+		}
+		a.handleInput(tide.Event{Kind: tide.EventKey, Key: k})
+	}
+}
+
+func TestCopyModeCopiesSelection(t *testing.T) {
+	a, out := copyApp(t)
+	press(a, "[")
+	if a.copy == nil {
+		t.Fatal("M-q [ did not start copy mode")
+	}
+	typeKeys(a, "kk0vj$y") // from the start of L58 to the end of L59
+	if a.copy != nil {
+		t.Fatal("y did not end copy mode")
+	}
+	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("L58\nL59")) + "\x1b\\"
+	if out.String() != want {
+		t.Fatalf("host got %q, want %q", out.String(), want)
+	}
+}
+
+func TestCopyModeScrollsToTheCursor(t *testing.T) {
+	a, _ := copyApp(t)
+	p := a.panes["left"]
+	press(a, "[")
+	typeKeys(a, "g")
+	if !p.showsHistory() {
+		t.Fatal("g did not scroll to the top of the scrollback")
+	}
+	if c, ok := a.copyCursor(p, a.layout[0].r); !ok || c.Y != a.layout[0].r.y {
+		t.Fatalf("cursor %+v, want it on the first row of the pane", c)
+	}
+	typeKeys(a, "q")
+	if a.copy != nil || p.showsHistory() {
+		t.Fatal("q did not end copy mode and return to the live screen")
+	}
+}
+
+func TestCopyModeKeepsKeysFromTheProgram(t *testing.T) {
+	a, _ := copyApp(t)
+	var log []sent
+	a.sendHook = func(m string, p map[string]any) { log = append(log, sent{m, p}) }
+	press(a, "[")
+	typeKeys(a, "jvkxz\x1b\x1b") // the first Escape clears the selection
+	if a.copy != nil || len(log) != 0 {
+		t.Fatalf("copy=%v sent %v", a.copy != nil, log)
+	}
+	typeKeys(a, "x")
+	if count(log, "client.key") != 1 {
+		t.Fatal("a key after copy mode did not reach the program")
+	}
+}

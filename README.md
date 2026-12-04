@@ -49,6 +49,7 @@ After `M-q`:
 | `w n` | New window |
 | `w k` | Close the window |
 | `w q` | Close the window |
+| `[` | Copy mode: move with vi keys, `v` selects, `y` or Enter copies, `q` quits |
 | `d d` | Detach |
 
 <!-- keys end -->

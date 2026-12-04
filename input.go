@@ -56,6 +56,10 @@ func (a *app) handleInput(ev tide.Event) {
 			return
 		}
 	}
+	if a.copy != nil {
+		a.copyKey(k)
+		return
+	}
 	rk, ok := rexKey(k)
 	if !ok {
 		return
