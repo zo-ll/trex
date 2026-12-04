@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide"
+	"github.com/zo-ll/trex/rexapi"
 )
 
 func TestModalTakesKeysUntilDone(t *testing.T) {
@@ -28,5 +29,20 @@ func TestCloseWindowAsksFirst(t *testing.T) {
 	typeKeys(a, "n")
 	if a.modal != nil || len(*log) != 0 {
 		t.Fatalf("open=%v sent=%v after no", a.modal != nil, *log)
+	}
+}
+
+// Another client switches windows while the question is open: the window
+// the question named closes, not the new active one.
+func TestCloseWindowClosesTheNamedWindow(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	press(a, "w k")
+	v := *a.view
+	v.Windows = append(append([]rexapi.Window(nil), v.Windows...), rexapi.Window{WindowID: "w2"})
+	v.ActiveWindowID = "w2"
+	a.view = &v
+	typeKeys(a, "y")
+	if len(*log) != 1 || (*log)[0].payload["window_id"] != "w" {
+		t.Fatalf("sent %v, want session.close_window for w", *log)
 	}
 }

@@ -80,12 +80,15 @@ func (a *app) closePane() {
 	}
 }
 
+// closeWindow asks, then closes the window that was active when it asked,
+// even if another client switched windows meanwhile.
 func (a *app) closeWindow() {
-	label := ""
-	if w := a.view.Active(); w != nil {
-		label = " " + w.Label
+	w := a.view.Active()
+	if w == nil {
+		return
 	}
-	a.confirm("Close window"+label+"? Its programs end.", func() {
-		a.send("session.close_window", map[string]any{})
+	id := w.WindowID
+	a.confirm("Close window "+w.Label+"? Its programs end.", func() {
+		a.send("session.close_window", map[string]any{"window_id": id})
 	})
 }
