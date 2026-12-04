@@ -344,14 +344,21 @@ func (s *Stream) Read(ctx context.Context) ([]byte, error) {
 }
 
 // Final reports whether a Read error ends the stream for good, so that
-// Resume would not help: the stream ended, the block closed, or the server
-// asks for a new stream.
+// neither Resume nor a new stream helps: the stream ended (1000), the block
+// closed (4000), the block has no such data (1008), or it failed (1011).
 func Final(err error) bool {
 	switch websocket.CloseStatus(err) {
-	case websocket.StatusNormalClosure, 4000, 1013, websocket.StatusPolicyViolation, websocket.StatusInternalError:
+	case websocket.StatusNormalClosure, 4000, websocket.StatusPolicyViolation, websocket.StatusInternalError:
 		return true
 	}
 	return false
+}
+
+// NewStreamRequired reports whether the server asks for a new stream with a
+// new ticket instead of a Resume (1013 "data reconnect required"), as it
+// does when too much output piled up while the client was away.
+func NewStreamRequired(err error) bool {
+	return websocket.CloseStatus(err) == websocket.StatusTryAgainLater
 }
 
 // Close ends the stream.
