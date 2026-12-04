@@ -22,7 +22,17 @@ type modal struct {
 
 // open shows a widget over the panes. It takes every key until the user
 // confirms or cancels; then done runs.
+// A mouse selection ends, and the press that trex kept is forgotten, so
+// its release over the modal does not leave trex in copy mode.
 func (a *app) open(w widget, done func(ok bool)) {
+	if a.copy != nil && a.copy.mouse {
+		a.exitCopy()
+	}
+	for b, d := range a.held {
+		if !d.program {
+			delete(a.held, b)
+		}
+	}
 	a.modal = &modal{w, done}
 	a.dirty = true
 }

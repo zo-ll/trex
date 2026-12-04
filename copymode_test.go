@@ -136,3 +136,34 @@ func TestDragCopiesSelection(t *testing.T) {
 		t.Fatal("a click copied or started copy mode")
 	}
 }
+
+// A drag whose selection a resize ended does not start again on the next
+// motion: it would select from another position on the reflowed lines.
+func TestResizedDragStaysEnded(t *testing.T) {
+	a, out := copyApp(t)
+	y := a.layout[0].r.y + 21
+	a.handleMouse(tide.Mouse{Press: true, X: 0, Y: y})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 1, Y: y})
+	_ = a.panes["left"].term.Resize(20, 24, 8, 16)
+	a.copyPane() // render notices the resize
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 2, Y: y})
+	a.handleMouse(tide.Mouse{X: 2, Y: y})
+	if a.copy != nil || out.Len() != 0 {
+		t.Fatalf("copy mode on: %v; copied %q", a.copy != nil, out.String())
+	}
+}
+
+// A local drag released over a modal leaves no copy mode behind.
+func TestModalEndsLocalDrag(t *testing.T) {
+	a, _ := copyApp(t)
+	y := a.layout[0].r.y + 21
+	a.handleMouse(tide.Mouse{Press: true, X: 0, Y: y})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 1, Y: y})
+	press(a, "w k")
+	a.handleInput(tide.Event{Kind: tide.EventMouse, Mouse: tide.Mouse{X: 1, Y: y}})
+	typeKeys(a, "n")
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 2, Y: y})
+	if a.copy != nil {
+		t.Fatal("still in copy mode after the modal")
+	}
+}
