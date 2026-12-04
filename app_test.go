@@ -31,7 +31,15 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 		sendHook: func(m string, p map[string]any) {
 			log = append(log, sent{m, p})
 		},
-		sizeHook: func() tide.Size { return tide.Size{Cols: 81, Rows: 25} },
+		// Requests sent with start are logged too, and confirmed at once.
+		startHook: func(m string, p map[string]any) <-chan error {
+			log = append(log, sent{m, p})
+			res := make(chan error, 1)
+			res <- nil
+			return res
+		},
+		confirmCh: make(chan releaseConfirm, 64),
+		sizeHook:  func() tide.Size { return tide.Size{Cols: 81, Rows: 25} },
 	}
 	for _, lf := range layout.Leaves() {
 		a.panes[lf.BlockID] = &pane{blockID: lf.BlockID}
@@ -429,5 +437,58 @@ func TestNoNewProgramInputWhileSettling(t *testing.T) {
 	a.handleMouse(tide.Mouse{X: 2, Y: 2})
 	if got := buttons(*log); len(got) != 0 {
 		t.Fatalf("sent %v while settling", got)
+	}
+}
+
+// pendingStarts makes start requests wait for an answer that never comes,
+// as when the connection drops while they are on their way.
+func pendingStarts(a *app, log *[]sent) {
+	a.startHook = func(m string, p map[string]any) <-chan error {
+		*log = append(*log, sent{m, p})
+		return make(chan error) // never answered
+	}
+}
+
+// A release on its way when the connection drops must be sent again after
+// recovery; the program may never have got it.
+func TestReleaseInFlightIsResentAfterDrop(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	pendingStarts(a, log)
+	a.handleMouse(tide.Mouse{Press: true, Button: 1, X: 20, Y: 5})
+	a.handleMouse(tide.Mouse{Button: 1, X: 21, Y: 5}) // sent, never confirmed
+	a.beginOutage()
+	a.reconnecting = false
+	fail := 0
+	if got := settle(t, a, &fail); !reflect.DeepEqual(got, []string{"release:middle"}) {
+		t.Fatalf("settled %v, want [release:middle]", got)
+	}
+}
+
+// A release the server confirmed is not sent again after a drop.
+func TestConfirmedReleaseIsNotResent(t *testing.T) {
+	a, _ := mouseAppWithSettle(t)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	a.handleConfirm(<-a.confirmCh)
+	a.beginOutage()
+	a.reconnecting = false
+	fail := 0
+	if got := settle(t, a, &fail); len(got) != 0 {
+		t.Fatalf("resent %v after it was confirmed", got)
+	}
+}
+
+// Waiting for a release's confirmation must not hold back the next click,
+// or a fast double-click would lose its second click.
+func TestDoubleClickNotHeldBackByConfirmation(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	pendingStarts(a, log)
+	for i := 0; i < 2; i++ {
+		a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+		a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	}
+	want := []string{"press:left", "release:left", "press:left", "release:left"}
+	if got := buttons(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
