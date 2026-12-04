@@ -50,7 +50,7 @@ func rexMouse(m tide.Mouse, x, y int) (typ string, payload map[string]any, ok bo
 type mouseDest struct {
 	blockID string // "" when the press was outside any pane
 	program bool   // the program got the press; false: trex kept it
-	at      placed // where the pane was at the press
+	at      placed // where the pane was at the last event sent to it
 	last    tide.Mouse
 }
 
@@ -113,6 +113,7 @@ func (a *app) handleMouse(m tide.Mouse) {
 			delete(a.held, m.Button)
 		}
 		d.last = m
+		d.at = a.place(d)
 		if m.Motion {
 			a.held[m.Button] = d
 		}
@@ -120,8 +121,17 @@ func (a *app) handleMouse(m tide.Mouse) {
 	}
 }
 
+// place returns where a gesture's pane is now, or, if it is hidden, where
+// it was at the gesture's last event.
+func (a *app) place(d mouseDest) placed {
+	if pl, ok := a.placedBlock(d.blockID); ok {
+		return pl
+	}
+	return d.at
+}
+
 // destRequest builds the block.event for a gesture's event, at the pane's
-// current position, or at its position from the press if it is hidden.
+// current position, or at its last known position if it is hidden.
 // It fails if the program did not get the press. A block that left the
 // view may only be detached, with its program still running, so the event
 // goes out even without a pane; a closed block answers not_found, and
@@ -130,11 +140,7 @@ func (a *app) destRequest(d mouseDest, m tide.Mouse) (map[string]any, bool) {
 	if !d.program {
 		return nil, false
 	}
-	pl, ok := a.placedBlock(d.blockID)
-	if !ok {
-		pl = d.at
-	}
-	return mouseRequest(pl, m)
+	return mouseRequest(a.place(d), m)
 }
 
 // forgetMouseFor drops the mouse state of a block that closed: its program
@@ -162,8 +168,9 @@ func (a *app) beginOutage() {
 // oweReleases runs when the control connection drops. A gesture that went
 // to a program cannot go on: its drags and release would be lost. Move it
 // to the owed releases, which sendOwed sends once the connection is back.
-// The release is built now, in the pane's current place, so a resize
-// during the outage cannot move it away from the last drag position.
+// The release is built in the pane's place at the last event the program
+// got, so a resize before or during the outage cannot move the release
+// away from the last drag position.
 // The physical release, if it comes during the outage, then goes nowhere,
 // and a new press of the same button stays with trex.
 func (a *app) oweReleases() {
@@ -174,7 +181,7 @@ func (a *app) oweReleases() {
 		if !d.program {
 			continue
 		}
-		if req, ok := a.destRequest(d, release(d.last, b)); ok {
+		if req, ok := mouseRequest(d.at, release(d.last, b)); ok {
 			a.owed[owedKey{d.blockID, b}] = req
 		}
 		delete(a.held, b)

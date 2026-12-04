@@ -394,11 +394,20 @@ func TestHeldAcrossOutageIsReleasedOnce(t *testing.T) {
 	}
 }
 
-// A resize during the outage moves the pane: the release still goes to the
-// last drag position in the pane, not to the old host position mapped into
-// the new layout.
+// A resize before or during the outage moves the pane: the release still
+// goes to the last drag position in the pane, not to the old host position
+// mapped into the new layout.
 func TestOwedReleaseKeepsPositionAcrossResize(t *testing.T) {
+	t.Run("during", func(t *testing.T) { testOwedReleaseAcrossResize(t, false) })
+	t.Run("before", func(t *testing.T) { testOwedReleaseAcrossResize(t, true) })
+}
+
+func testOwedReleaseAcrossResize(t *testing.T, before bool) {
 	a, log := testApp(t, twoPanes(), "right")
+	resize := func() {
+		a.sizeHook = func() tide.Size { return tide.Size{Cols: 121, Rows: 25} }
+		a.relayout()
+	}
 	tracking := testPane(t, "\x1b[?1000h\x1b[?1002h\x1b[?1006h")
 	tracking.blockID = "right"
 	a.panes["right"] = tracking
@@ -407,10 +416,12 @@ func TestOwedReleaseKeepsPositionAcrossResize(t *testing.T) {
 	a.handleMouse(tide.Mouse{Press: true, X: 50, Y: 2})
 	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 55, Y: 3})
 	drag := (*log)[len(*log)-1].payload["event"].(map[string]any)["payload"].(map[string]any)
-	outage(a, func() {
-		a.sizeHook = func() tide.Size { return tide.Size{Cols: 121, Rows: 25} }
-		a.relayout()
-	})
+	if before {
+		resize()
+		outage(a, nil)
+	} else {
+		outage(a, resize)
+	}
 	want := []string{"press:left", "motion:left", "release:left"}
 	if got := buttons(*log); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
