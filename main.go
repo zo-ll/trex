@@ -51,13 +51,16 @@ type paneMsg struct {
 }
 
 type app struct {
-	ctx  context.Context
-	c    *rexapi.Control
-	cmu  sync.Mutex // guards c, which reconnect replaces
-	tt   *tide.Terminal
-	out  io.Writer
-	sid  string
-	view *rexapi.View
+	ctx          context.Context
+	c            *rexapi.Control
+	cmu          sync.Mutex // guards c, which reconnect replaces
+	sock         string
+	reconnCh     chan *rexapi.Control
+	reconnecting bool
+	tt           *tide.Terminal
+	out          io.Writer
+	sid          string
+	view         *rexapi.View
 
 	panes     map[string]*pane
 	opening   map[string]bool
@@ -99,7 +102,7 @@ func run(sock, label string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	c, err := dial(ctx, sock)
+	c, err := dial(ctx, sock, "", true)
 	if err != nil {
 		return err
 	}
@@ -133,12 +136,13 @@ func run(sock, label string) error {
 	}()
 
 	a := &app{
-		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid,
-		panes:   map[string]*pane{},
-		opening: map[string]bool{},
-		owned:   map[string]bool{},
-		dataCh:  make(chan paneMsg, 256),
-		viewCh:  make(chan *rexapi.View, 4),
+		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid, sock: sock,
+		reconnCh: make(chan *rexapi.Control, 1),
+		panes:    map[string]*pane{},
+		opening:  map[string]bool{},
+		owned:    map[string]bool{},
+		dataCh:   make(chan paneMsg, 256),
+		viewCh:   make(chan *rexapi.View, 4),
 	}
 	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
 		return err
@@ -188,10 +192,12 @@ func run(sock, label string) error {
 			if v != nil && (a.view == nil || v.Revision >= a.view.Revision) {
 				a.applyView(v)
 			}
-		case ev := <-c.Events:
+		case ev := <-a.c.Events:
 			a.handleEvent(ev)
-		case <-c.Done:
-			a.quit = "server connection closed"
+		case <-a.connDone():
+			a.startReconnect()
+		case nc := <-a.reconnCh:
+			a.finishReconnect(nc)
 		case <-resize:
 			a.relayout()
 		case <-tick.C:
@@ -206,20 +212,20 @@ func run(sock, label string) error {
 	return nil
 }
 
-// dial connects to the server. If the personal server is not running, it
-// starts it first, as the rex CLI does, because the server exits on its own
-// once it has no sessions.
-func dial(ctx context.Context, sock string) (*rexapi.Control, error) {
+// dial connects to the server. With autostart, if the personal server is
+// not running, it starts it first, as the rex CLI does, because the server
+// exits on its own once it has no sessions.
+func dial(ctx context.Context, sock, token string, autostart bool) (*rexapi.Control, error) {
 	try := func() (*rexapi.Control, error) {
 		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return rexapi.Dial(dctx, sock, "trex", version, "")
+		return rexapi.Dial(dctx, sock, "trex", version, token)
 	}
 	c, err := try()
 	if err == nil {
 		return c, nil
 	}
-	if sock != rexapi.DefaultSocket() || !rexapi.AutostartAllowed() {
+	if !autostart || sock != rexapi.DefaultSocket() || !rexapi.AutostartAllowed() {
 		return nil, fmt.Errorf("connect to %s: %w", sock, err)
 	}
 	if serr := rexapi.StartServer(); serr != nil {
@@ -259,6 +265,66 @@ func pickSession(ctx context.Context, c *rexapi.Control, label string) (string, 
 		return "", fmt.Errorf("create session: %w", err)
 	}
 	return created.SessionID, nil
+}
+
+// connDone is the current connection's Done channel, or nil while a
+// reconnect is running, so the main loop does not see it twice.
+func (a *app) connDone() <-chan struct{} {
+	if a.reconnecting {
+		return nil
+	}
+	return a.c.Done
+}
+
+// startReconnect dials again with the reconnect token, so the server can
+// continue this client with its attachment, until it succeeds or trex
+// quits. It does not start the server: someone may have stopped it on
+// purpose, and the user can still detach while trex waits.
+func (a *app) startReconnect() {
+	a.reconnecting = true
+	a.msg = "reconnecting…"
+	a.dirty = true
+	token := a.c.Token
+	go func() {
+		wait := 250 * time.Millisecond
+		for {
+			if c, err := dial(a.ctx, a.sock, token, false); err == nil {
+				a.reconnCh <- c
+				return
+			}
+			select {
+			case <-a.ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = min(2*wait, 5*time.Second)
+		}
+	}()
+}
+
+// finishReconnect switches to the new connection. A new client (the token
+// was not accepted, for example after a server restart) must attach again.
+func (a *app) finishReconnect(c *rexapi.Control) {
+	a.cmu.Lock()
+	a.c = c
+	a.cmu.Unlock()
+	a.reconnecting = false
+	a.msg = ""
+	a.dirty = true
+	if !c.Resumed {
+		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+		err := c.Call(ctx, "session.attach", map[string]any{"session_id": a.sid}, nil)
+		cancel()
+		if err != nil {
+			a.quit = "session lost after reconnect: " + err.Error()
+			return
+		}
+		a.owned = map[string]bool{} // claim panes again for the new client
+		for _, p := range a.panes {
+			p.reqCols, p.reqRows = 0, 0 // and send their sizes again
+		}
+	}
+	a.fetchView()
 }
 
 // control returns the current control connection. Stream goroutines call
