@@ -64,12 +64,13 @@ type app struct {
 	fetchIn   bool
 	fetchMore bool
 
-	layout []placed
-	prev   *tide.Frame
-	dirty  bool
-	table  string // key table after the prefix: "", "prefix", "p", "w", "d"
-	msg    string
-	quit   string
+	layout    []placed
+	prev      *tide.Frame
+	dirty     bool
+	mouseGrab string // block that gets mouse events until the button is released
+	table     string // key table after the prefix: "", "prefix", "p", "w", "d"
+	msg       string
+	quit      string
 
 	ri *libghostty.RenderStateRowIterator
 	rc *libghostty.RenderStateRowCells
@@ -656,23 +657,69 @@ func (a *app) handleTable(k tide.Key) {
 }
 
 func (a *app) handleMouse(m tide.Mouse) {
+	// A press that went to a program grabs the mouse until the release, so
+	// drags and the release reach the same pane even outside its rect.
+	if a.mouseGrab != "" {
+		if pl, ok := a.placedBlock(a.mouseGrab); ok {
+			a.forwardMouse(pl, m)
+		}
+		if !m.Press {
+			a.mouseGrab = ""
+		}
+		return
+	}
 	for _, pl := range a.layout {
 		r := pl.r
 		if m.X < r.x || m.Y < r.y || m.X >= r.x+r.w || m.Y >= r.y+r.h {
 			continue
+		}
+		if m.Press && !m.Motion && m.Wheel == 0 && m.Button == 0 && pl.blockID != a.focusedBlock() {
+			a.send("session.focus_block", map[string]any{"block_id": pl.blockID})
+		}
+		// Shift+mouse always stays with trex, as in tmux.
+		if p := a.panes[pl.blockID]; p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0 {
+			a.forwardMouse(pl, m)
+			if m.Press && !m.Motion && m.Wheel == 0 {
+				a.mouseGrab = pl.blockID
+			}
+			return
 		}
 		if m.Wheel != 0 {
 			if p := a.panes[pl.blockID]; p != nil && p.ready() {
 				_ = p.term.ScrollViewportDelta(3 * m.Wheel)
 				a.dirty = true
 			}
-			return
-		}
-		if m.Press && !m.Motion && m.Button == 0 && pl.blockID != a.focusedBlock() {
-			a.send("session.focus_block", map[string]any{"block_id": pl.blockID})
 		}
 		return
 	}
+}
+
+// forwardMouse sends a mouse event to the program in a pane, in the
+// encoding that program asked for. Positions outside the pane are clamped
+// to its edge.
+func (a *app) forwardMouse(pl placed, m tide.Mouse) {
+	p := a.panes[pl.blockID]
+	if p == nil {
+		return
+	}
+	x := min(max(m.X-pl.r.x, 0), pl.r.w-1)
+	y := min(max(m.Y-pl.r.y, 0), pl.r.h-1)
+	b, err := p.encodeMouse(m, x, y)
+	if err != nil || len(b) == 0 {
+		return
+	}
+	a.send("com.superlogical.terminal.write", map[string]any{
+		"block_id": pl.blockID, "args": map[string]any{"data": string(b)},
+	})
+}
+
+func (a *app) placedBlock(id string) (placed, bool) {
+	for _, pl := range a.layout {
+		if pl.blockID == id {
+			return pl, true
+		}
+	}
+	return placed{}, false
 }
 
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
