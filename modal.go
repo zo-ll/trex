@@ -55,6 +55,21 @@ func (a *app) prompt(title, initial string, then func(text string)) {
 	})
 }
 
+// call sends a request for the current session off the main loop, and
+// then runs then with its error on the main loop. Tests see it as a send.
+func (a *app) call(method string, payload map[string]any, then func(error)) {
+	payload["session_id"] = a.sid
+	if a.sendHook != nil {
+		a.sendHook(method, payload)
+		then(nil)
+		return
+	}
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		err := c.Call(ctx, method, payload, nil)
+		return func() { then(err) }
+	})
+}
+
 // later runs work off the main loop, where it may wait for the server, and
 // then runs the func it returns on the main loop.
 func (a *app) later(work func(ctx context.Context, c *rexapi.Control) func()) {

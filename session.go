@@ -194,18 +194,31 @@ func (a *app) enterSession(sid string, v *rexapi.View) {
 }
 
 func (a *app) renameSession() {
-	a.prompt("Rename session", a.view.Label, func(label string) {
-		a.send("session.set_label", map[string]any{"label": label})
-	})
+	a.rename("Rename session", a.view.Label, "session.set_label", map[string]any{})
 }
 
 func (a *app) renameWindow() {
-	w := a.view.Active()
-	if w == nil {
-		return
+	if w := a.view.Active(); w != nil {
+		a.rename("Rename window", w.Label, "session.set_window_label", map[string]any{"window_id": w.WindowID})
 	}
-	a.prompt("Rename window", w.Label, func(label string) {
-		a.send("session.set_window_label", map[string]any{"window_id": w.WindowID, "label": label})
+}
+
+// rename asks for a label and sends it with method. If the server rejects
+// it, for example because it is too long, the status line shows why and
+// the prompt opens again with the text, so the user can correct it.
+func (a *app) rename(title, label, method string, args map[string]any) {
+	a.prompt(title, label, func(text string) {
+		req := map[string]any{"label": text}
+		for k, v := range args {
+			req[k] = v
+		}
+		sid := a.sid
+		a.call(method, req, func(err error) {
+			if err != nil && sid == a.sid {
+				a.status(err.Error())
+				a.rename(title, text, method, args)
+			}
+		})
 	})
 }
 
