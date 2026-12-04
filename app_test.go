@@ -329,22 +329,25 @@ func TestReleaseReachesProgramAfterWindowSwitch(t *testing.T) {
 	}
 }
 
-// settle runs settleMouse with calls that fail while failCalls > 0, and
-// applies the result as the main loop would. It returns the releases
-// confirmed in this round.
+// settle runs settleMouse with sends that fail while failCalls > 0, and
+// applies each answer as the main loop would, until settling stops. It
+// returns the releases confirmed in this round.
 func settle(t *testing.T, a *app, failCalls *int) []string {
 	t.Helper()
 	var confirmed []string
-	a.callHook = func(method string, p map[string]any) error {
+	a.startHook = func(method string, p map[string]any) <-chan error {
+		res := make(chan error, 1)
 		if *failCalls > 0 {
 			*failCalls--
-			return errors.New("control connection closed")
+			res <- errors.New("control connection closed")
+		} else {
+			confirmed = append(confirmed, buttons([]sent{{method, p}})...)
+			res <- nil
 		}
-		confirmed = append(confirmed, buttons([]sent{{method, p}})...)
-		return nil
+		return res
 	}
 	a.settleMouse()
-	if a.settling {
+	for a.settling {
 		a.handleSettled(<-a.settleCh)
 	}
 	return confirmed
@@ -520,12 +523,14 @@ func releaseX(t *testing.T, got []sent) any {
 func settleLog(t *testing.T, a *app) []sent {
 	t.Helper()
 	var out []sent
-	a.callHook = func(m string, p map[string]any) error {
+	a.startHook = func(m string, p map[string]any) <-chan error {
 		out = append(out, sent{m, p})
-		return nil
+		res := make(chan error, 1)
+		res <- nil
+		return res
 	}
 	a.settleMouse()
-	if a.settling {
+	for a.settling {
 		a.handleSettled(<-a.settleCh)
 	}
 	return out
@@ -554,8 +559,12 @@ func TestQueuedConfirmationPreventsReplay(t *testing.T) {
 	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
 	a.handleMouse(tide.Mouse{X: 2, Y: 2})
 	(*answers)[0] <- nil // the server confirms ...
-	for len(a.confirmCh) == 0 {
-		time.Sleep(time.Millisecond) // ... and the confirmation is queued
+	deadline := time.Now().Add(2 * time.Second)
+	for len(a.confirmCh) == 0 { // ... and the confirmation is queued
+		if time.Now().After(deadline) {
+			t.Fatal("the confirmation of the first release never arrived")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	a.beginOutage() // the drop is handled first
 	a.reconnecting = false
@@ -633,10 +642,38 @@ func TestClosedBlockDropsMouseState(t *testing.T) {
 	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
 	a.handleMouse(tide.Mouse{X: 2, Y: 2})                         // unconfirmed
 	a.handleMouse(tide.Mouse{Press: true, Button: 2, X: 2, Y: 2}) // held
-	a.fetchIn = true // a view fetch is running, so none starts (no server here)
+	a.fetchIn = true                                              // a view fetch is running, so none starts (no server here)
 	a.handleEvent(rexapi.Event{SessionID: a.sid, Type: "block_closed",
 		Payload: []byte(`{"block_id":"left"}`)})
 	if len(a.held) != 0 || len(a.unconfirmed) != 0 {
 		t.Fatalf("held=%v unconfirmed=%v after block_closed", a.held, a.unconfirmed)
+	}
+}
+
+// A confirmation processed while an earlier replay waits for its answer
+// must stop the replay of its own release.
+func TestConfirmationStopsQueuedReplay(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	answers := controlledStarts(a, log)
+	for _, b := range []int{0, 1} { // two releases, both on their way
+		a.handleMouse(tide.Mouse{Press: true, Button: b, X: 2, Y: 2})
+		a.handleMouse(tide.Mouse{Button: b, X: 2, Y: 2})
+	}
+	a.beginOutage()
+	a.reconnecting = false
+	before := len(*log)
+	a.settleMouse() // replays the left release first; it waits
+	if got := buttons((*log)[before:]); !reflect.DeepEqual(got, []string{"release:left"}) {
+		t.Fatalf("first replay: %v", got)
+	}
+	(*answers)[1] <- nil // the original middle release is confirmed ...
+	a.handleConfirm(<-a.confirmCh)
+	(*answers)[len(*answers)-1] <- nil // ... then the left replay's answer
+	a.handleSettled(<-a.settleCh)
+	if got := buttons((*log)[before:]); !reflect.DeepEqual(got, []string{"release:left"}) {
+		t.Fatalf("replays %v, want only the left one", got)
+	}
+	if a.settling || len(a.owed) != 0 {
+		t.Fatalf("settling=%v owed=%v", a.settling, a.owed)
 	}
 }
