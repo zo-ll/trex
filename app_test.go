@@ -677,3 +677,19 @@ func TestConfirmationStopsQueuedReplay(t *testing.T) {
 		t.Fatalf("settling=%v owed=%v", a.settling, a.owed)
 	}
 }
+
+// When trex quits, a program still holding a button gets its release, for
+// example after detaching the last pane closed the last window.
+func TestQuitReleasesHeldButtons(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	a.handleMouse(tide.Mouse{Press: true, Button: 1, X: 25, Y: 7})
+	a.applyView(&rexapi.View{SessionID: a.sid}) // the last window closed
+	if a.quit == "" {
+		t.Fatal("trex did not quit with no windows")
+	}
+	a.releaseAll(time.Second)
+	want := []string{"press:middle", "release:middle"}
+	if got := buttons(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
