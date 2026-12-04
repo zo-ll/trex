@@ -180,8 +180,19 @@ func run(sock, label string) error {
 	}
 	defer a.rc.Close()
 	defer func() {
+		// Close the pane streams together: each close may wait up to a
+		// second for the server. The terminal is restored by now.
+		var wg sync.WaitGroup
 		for _, p := range a.panes {
-			p.close()
+			if stop := p.cancel; stop != nil {
+				p.cancel = nil
+				wg.Add(1)
+				go func() { defer wg.Done(); stop() }()
+			}
+		}
+		wg.Wait()
+		for _, p := range a.panes {
+			p.close() // frees the libghostty state
 		}
 	}()
 
@@ -233,13 +244,17 @@ func run(sock, label string) error {
 			}
 		}
 	}
-	cancel() // stop a running reconnect before the deferred close
+	// Give the terminal back first: the network cleanup below can wait
+	// for the server, and the user should not sit in raw mode meanwhile.
+	io.WriteString(os.Stdout, "\x1b[0 q\x1b[0m")
+	tide.ShowCursor(os.Stdout)
+	tt.Close()
+	fmt.Fprintf(os.Stderr, "[%s]\n", a.quit)
+
+	cancel() // stop a running reconnect before the deferred closes
 	// Wait for it: a dial that succeeded meanwhile closes its connection
 	// with a close frame, so the server ends that client at once.
 	a.reconnWG.Wait()
-	tt.Close()
-	io.WriteString(os.Stdout, "\x1b[0 q")
-	fmt.Fprintf(os.Stderr, "[%s]\n", a.quit)
 	return nil
 }
 
