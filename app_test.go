@@ -197,3 +197,40 @@ func TestNoTrackingKeepsMouseLocal(t *testing.T) {
 		t.Fatalf("got %v, want nothing sent", got)
 	}
 }
+
+// buttons returns "action:button" for each mouse block.event sent.
+func buttons(log []sent) []string {
+	var out []string
+	for _, s := range log {
+		if s.method != "block.event" {
+			continue
+		}
+		p := s.payload["event"].(map[string]any)["payload"].(map[string]any)
+		out = append(out, fmt.Sprint(p["action"], ":", p["button"]))
+	}
+	return out
+}
+
+func TestOverlappingButtonsEachGetTheirRelease(t *testing.T) {
+	a, log := mouseApp(t)
+	a.handleMouse(tide.Mouse{Press: true, Button: 0, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{Press: true, Button: 2, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{Button: 2, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, Button: 0, X: 3, Y: 2})
+	a.handleMouse(tide.Mouse{Button: 0, X: 3, Y: 2})
+	want := []string{"press:left", "press:right", "release:right", "motion:left", "release:left"}
+	if got := buttons(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestPressOutsidePanesIsNotDraggedIn(t *testing.T) {
+	a, log := mouseApp(t)
+	status := a.hostSize().Rows - 1
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: status})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 2, Y: 2}) // drag into the pane
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	if got := buttons(*log); len(got) != 0 {
+		t.Fatalf("program got %v for a press on the status line", got)
+	}
+}
