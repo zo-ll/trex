@@ -513,7 +513,7 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		var p struct {
 			SessionID string `json:"session_id"`
 		}
-		_ = jsonUnmarshal(ev.Payload, &p)
+		_ = json.Unmarshal(ev.Payload, &p)
 		if p.SessionID == a.sid || ev.SessionID == a.sid {
 			a.quit = "session closed"
 		}
@@ -521,7 +521,7 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		var p struct {
 			BlockID string `json:"block_id"`
 		}
-		if jsonUnmarshal(ev.Payload, &p) == nil {
+		if json.Unmarshal(ev.Payload, &p) == nil {
 			a.forgetMouseFor(p.BlockID)
 		}
 		a.fetchView()
@@ -1259,5 +1259,3 @@ func (a *app) placedBlock(id string) (placed, bool) {
 	}
 	return placed{}, false
 }
-
-func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
