@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/zo-ll/tide"
 	"github.com/zo-ll/trex/rexapi"
@@ -23,17 +22,15 @@ func (a *app) handleBlockEvent(payload json.RawMessage) {
 		a.copyToHost(*cb.Text)
 		return
 	}
-	c, sid := a.c, a.sid
-	go func() {
-		ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
-		defer cancel()
-		if text, err := c.ReadClipboard(ctx, sid, be.BlockID, cb.ID); err == nil {
-			select {
-			case a.clipCh <- text:
-			case <-a.ctx.Done():
+	sid := a.sid
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		text, err := c.ReadClipboard(ctx, sid, be.BlockID, cb.ID)
+		return func() {
+			if err == nil {
+				a.copyToHost(text)
 			}
 		}
-	}()
+	})
 }
 
 func (a *app) copyToHost(text string) {

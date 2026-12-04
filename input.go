@@ -7,6 +7,12 @@ import (
 )
 
 func (a *app) handleInput(ev tide.Event) {
+	if a.modal != nil { // it takes the keys; the mouse and pastes wait
+		if ev.Kind == tide.EventKey {
+			a.modalKey(ev.Key)
+		}
+		return
+	}
 	switch ev.Kind {
 	case tide.EventMouse:
 		a.handleMouse(ev.Mouse)

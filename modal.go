@@ -1,0 +1,71 @@
+package main
+
+import (
+	"context"
+	"time"
+
+	"github.com/zo-ll/tide"
+	"github.com/zo-ll/trex/rexapi"
+)
+
+// widget is a tide modal: Picker, Prompt or Confirm.
+type widget interface {
+	Key(tide.Key) (done, ok bool)
+	Draw(*tide.Frame)
+}
+
+// modal is the open widget and what to do when the user is done with it.
+type modal struct {
+	w    widget
+	done func(ok bool)
+}
+
+// open shows a widget over the panes. It takes every key until the user
+// confirms or cancels; then done runs.
+func (a *app) open(w widget, done func(ok bool)) {
+	a.modal = &modal{w, done}
+	a.dirty = true
+}
+
+func (a *app) modalKey(k tide.Key) {
+	m := a.modal
+	if done, ok := m.w.Key(k); done {
+		a.modal = nil
+		m.done(ok)
+	}
+	a.dirty = true
+}
+
+// confirm asks a yes/no question and runs yes only on yes.
+func (a *app) confirm(question string, yes func()) {
+	a.open(&tide.Confirm{Question: question}, func(ok bool) {
+		if ok {
+			yes()
+		}
+	})
+}
+
+// prompt asks for one line of text, with initial filled in.
+func (a *app) prompt(title, initial string, then func(text string)) {
+	p := tide.NewPrompt(title, "", initial)
+	a.open(p, func(ok bool) {
+		if ok {
+			then(p.Text())
+		}
+	})
+}
+
+// later runs work off the main loop, where it may wait for the server, and
+// then runs the func it returns on the main loop.
+func (a *app) later(work func(ctx context.Context, c *rexapi.Control) func()) {
+	c := a.c // read on the main loop, which is the only writer of a.c
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+		defer cancel()
+		then := work(ctx, c)
+		select {
+		case a.laterCh <- then:
+		case <-a.ctx.Done():
+		}
+	}()
+}

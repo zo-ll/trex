@@ -203,8 +203,11 @@ func (a *app) render() {
 		}
 	}
 	a.drawStatus(f)
-	if a.prefix {
+	if a.prefix || a.modal != nil {
 		f.Cursor.Visible = false
+	}
+	if a.modal != nil {
+		a.modal.w.Draw(f) // a prompt shows its own cursor
 	}
 
 	var sb strings.Builder

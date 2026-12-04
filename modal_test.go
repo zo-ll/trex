@@ -1,0 +1,23 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/zo-ll/tide"
+)
+
+func TestModalTakesKeysUntilDone(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	answer := ""
+	a.prompt("Rename", "ab", func(text string) { answer = text })
+	typeKeys(a, "c")
+	a.handleInput(tide.Event{Kind: tide.EventMouse, Mouse: tide.Mouse{Press: true, X: 2, Y: 2}})
+	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Name: tide.KeyEnter}})
+	if answer != "abc" || a.modal != nil || len(*log) != 0 {
+		t.Fatalf("answer=%q open=%v sent=%v", answer, a.modal != nil, *log)
+	}
+	typeKeys(a, "x")
+	if count(*log, "client.key") != 1 {
+		t.Fatal("a key after the modal did not reach the program")
+	}
+}

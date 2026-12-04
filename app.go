@@ -29,7 +29,7 @@ type app struct {
 	owned     map[string]bool
 	dataCh    chan paneMsg
 	viewCh    chan *rexapi.View
-	clipCh    chan string // large program copies, read off the main loop
+	laterCh   chan func() // the main loop part of work started with later
 	fetchIn   bool
 	fetchMore bool
 
@@ -43,6 +43,7 @@ type app struct {
 	// cut off by a control outage; it is sent once the connection is back.
 	owed   map[owedKey]map[string]any
 	copy   *copyMode // copy mode in the focused pane, or nil
+	modal  *modal    // an open picker, prompt or question, or nil
 	prefix bool      // M-q was pressed; the key sequence in seq is open
 	seq    string    // keys typed after M-q, separated by spaces
 	msg    string
