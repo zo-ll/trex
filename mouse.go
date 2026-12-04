@@ -2,10 +2,12 @@ package main
 
 import "github.com/zo-ll/tide"
 
-// rexButtons names the buttons Rex takes, by tide button number.
+// rexButtons names the buttons Rex encodes, by tide button number. Rex
+// 1.0.1 also accepts "ten" and "eleven" but sends nothing to the program
+// for them, so buttons 10 and 11 are dropped like unknown ones.
 var rexButtons = map[int]string{
 	0: "left", 1: "middle", 2: "right",
-	8: "eight", 9: "nine", 10: "ten", 11: "eleven",
+	8: "eight", 9: "nine",
 }
 
 // rexMouse converts a mouse event at pane cell x, y (0-based) to a Rex
@@ -17,7 +19,7 @@ var rexButtons = map[int]string{
 // found by sending events to a pane that echoes its input:
 //
 //	mouse: {"action": "press"|"release"|"motion", "button": "left"|"middle"|
-//	        "right"|"four"|"five"|"eight"|"nine"…, "x": col, "y": row,
+//	        "right"|"four"|"five"|"eight"|"nine", "x": col, "y": row,
 //	        "mods": "ctrl+alt"}
 //	wheel: {"x": col, "y": row, "delta_y": -1 (up) | 1 (down),
 //	        "delta_x": -1 (left) | 1 (right), "mods": "ctrl"}

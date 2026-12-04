@@ -37,7 +37,7 @@ func TestRexMouse(t *testing.T) {
 
 // A button Rex has no name for is dropped, never sent as a left click.
 func TestRexMouseDropsUnknownButtons(t *testing.T) {
-	for _, b := range []int{3, 4, 7, 12} {
+	for _, b := range []int{3, 4, 7, 10, 11, 12} {
 		if _, _, ok := rexMouse(tide.Mouse{Press: true, Button: b}, 0, 0); ok {
 			t.Errorf("button %d was sent", b)
 		}
