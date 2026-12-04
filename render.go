@@ -81,13 +81,7 @@ func styleSGR(s *libghostty.Style) string {
 	return "\x1b[" + strings.Join(ps, ";") + "m"
 }
 
-type cursorState struct {
-	visible bool
-	x, y    int
-	shape   int // DECSCUSR value
-}
-
-func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowIterator, rc *libghostty.RenderStateRowCells, focused bool, cur *cursorState) {
+func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowIterator, rc *libghostty.RenderStateRowCells, focused bool, cur *tide.Cursor) {
 	if !p.ready() {
 		f.Text(r.x, r.y, "connecting…", "\x1b[2m")
 		return
@@ -136,7 +130,7 @@ func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowItera
 	if !focused {
 		return
 	}
-	cur.visible = false
+	cur.Visible = false
 	vis, _ := p.rs.CursorVisible()
 	has, _ := p.rs.CursorViewportHasValue()
 	if !vis || !has {
@@ -149,17 +143,17 @@ func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowItera
 	}
 	blink, _ := p.rs.CursorBlinking()
 	style, _ := p.rs.CursorVisualStyle()
-	shape := 2
+	shape := tide.CursorBlock
 	switch style {
 	case libghostty.CursorStyleBar:
-		shape = 6
+		shape = tide.CursorBar
 	case libghostty.CursorStyleUnderline:
-		shape = 4
+		shape = tide.CursorUnderline
 	}
 	if blink {
-		shape--
+		shape-- // each blinking shape comes just before its steady one
 	}
-	*cur = cursorState{visible: true, x: r.x + int(cx), y: r.y + int(cy), shape: shape}
+	*cur = tide.Cursor{Visible: true, X: r.x + int(cx), Y: r.y + int(cy), Shape: shape}
 }
 
 func (a *app) render() {
@@ -167,7 +161,6 @@ func (a *app) render() {
 	size := a.hostSize()
 	f := tide.NewFrame(size.Cols, size.Rows)
 	focused := a.focusedBlock()
-	cur := cursorState{}
 
 	const dimBorder, hotBorder = "\x1b[38;5;238m", "\x1b[32m"
 	drawBorder := func(pl placed, sgr string) {
@@ -199,18 +192,16 @@ func (a *app) render() {
 			f.Text(pl.r.x, pl.r.y, "connecting…", "\x1b[2m")
 			continue
 		}
-		drawPane(f, p, pl.r, a.ri, a.rc, pl.blockID == focused, &cur)
+		drawPane(f, p, pl.r, a.ri, a.rc, pl.blockID == focused, &f.Cursor)
 	}
 	a.drawStatus(f)
+	if a.prefix {
+		f.Cursor.Visible = false
+	}
 
 	var sb strings.Builder
 	tide.BeginSync(&sb)
-	tide.HideCursor(&sb)
 	f.Flush(&sb, a.prev)
-	if cur.visible && !a.prefix {
-		fmt.Fprintf(&sb, "\x1b[%d;%dH\x1b[%d q", cur.y+1, cur.x+1, cur.shape)
-		tide.ShowCursor(&sb)
-	}
 	tide.EndSync(&sb)
 	io.WriteString(a.out, sb.String())
 	a.prev = f
