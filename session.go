@@ -204,21 +204,32 @@ func (a *app) renameWindow() {
 
 // rename asks for a label and sends it with method. If the server rejects
 // it, for example because it is too long, the status line shows why and
-// the prompt opens again with the text, so the user can correct it.
+// the prompt opens again with the text, so the user can correct it. A
+// later success removes that notice, unless another one replaced it.
 func (a *app) rename(title, label, method string, args map[string]any) {
-	a.prompt(title, label, func(text string) {
-		req := map[string]any{"label": text}
-		for k, v := range args {
-			req[k] = v
-		}
-		sid := a.sid
-		a.call(method, req, func(err error) {
-			if err != nil && sid == a.sid {
-				a.status(err.Error())
-				a.rename(title, text, method, args)
+	shown := "" // the rejection on the status line
+	var ask func(text string)
+	ask = func(text string) {
+		a.prompt(title, text, func(text string) {
+			req := map[string]any{"label": text}
+			for k, v := range args {
+				req[k] = v
 			}
+			sid := a.sid
+			a.call(method, req, func(err error) {
+				switch {
+				case sid != a.sid:
+				case err != nil:
+					shown = err.Error()
+					a.status(shown)
+					ask(text)
+				case shown != "" && a.msg == shown:
+					a.status("")
+				}
+			})
 		})
-	})
+	}
+	ask(label)
 }
 
 func (a *app) destroySession() {
