@@ -88,27 +88,17 @@ type app struct {
 	// held maps each held mouse button to where its press went; its drag
 	// and release go to the same place.
 	held map[int]mouseDest
-	// owed holds program gestures cut off by a control outage: each needs
-	// a release, confirmed by the server, before the program gets new
-	// mouse input. settling is true while those releases are on their way.
-	owed     map[owedKey]sentRelease
-	settling bool
-	settleCh chan settleResult
-	retryCh  chan struct{} // a failed settlement asks to be retried
-	// unconfirmed holds releases sent to programs that the server has not
-	// confirmed yet; a control drop turns them into owed releases.
-	unconfirmed map[owedKey]sentRelease
-	releases    int // sequence number of the last release sent
-	confirmCh   chan releaseConfirm
-	table       string // key table after the prefix: "", "prefix", "p", "w", "d"
-	msg         string
-	quit        string
+	// owed holds program gestures cut off by a control outage; each gets a
+	// release once the connection is back.
+	owed  map[owedKey]mouseDest
+	table string // key table after the prefix: "", "prefix", "p", "w", "d"
+	msg   string
+	quit  string
 
 	// Tests replace these; by default they send on the control connection
 	// and read the host terminal's size.
-	sendHook  func(method string, payload map[string]any)
-	startHook func(method string, payload map[string]any) <-chan error
-	sizeHook  func() tide.Size
+	sendHook func(method string, payload map[string]any)
+	sizeHook func() tide.Size
 
 	ri *libghostty.RenderStateRowIterator
 	rc *libghostty.RenderStateRowCells
@@ -177,15 +167,12 @@ func run(sock, label string) error {
 
 	a = &app{
 		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid, sock: sock,
-		reconnCh:  make(chan reconnResult),
-		settleCh:  make(chan settleResult, 1),
-		retryCh:   make(chan struct{}, 1),
-		confirmCh: make(chan releaseConfirm, 16),
-		panes:     map[string]*pane{},
-		opening:   map[string]pendingOpen{},
-		owned:     map[string]bool{},
-		dataCh:    make(chan paneMsg, 256),
-		viewCh:    make(chan *rexapi.View, 4),
+		reconnCh: make(chan reconnResult),
+		panes:    map[string]*pane{},
+		opening:  map[string]pendingOpen{},
+		owned:    map[string]bool{},
+		dataCh:   make(chan paneMsg, 256),
+		viewCh:   make(chan *rexapi.View, 4),
 	}
 	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
 		return err
@@ -252,14 +239,6 @@ func run(sock, label string) error {
 			a.startReconnect()
 		case res := <-a.reconnCh:
 			a.finishReconnect(res)
-		case res := <-a.settleCh:
-			a.handleSettled(res)
-		case rc := <-a.confirmCh:
-			a.handleConfirm(rc)
-		case <-a.retryCh:
-			if !a.reconnecting {
-				a.settleMouse()
-			}
 		case <-resize:
 			a.relayout()
 		case <-tick.C:
@@ -278,7 +257,7 @@ func run(sock, label string) error {
 	// Programs may still run after trex quits, for example when detaching
 	// the last pane closed the last window. Give them their releases.
 	if !a.reconnecting {
-		a.releaseAll(time.Second)
+		a.releaseAll()
 	}
 
 	cancel() // stop a running reconnect before the deferred closes
@@ -490,7 +469,7 @@ func (a *app) finishReconnect(res reconnResult) {
 	// Sizes sent while the connection was down were lost, even when the
 	// server resumed this client, so send every pane size again.
 	a.forgetPaneSizes()
-	a.settleMouse()
+	a.sendOwed()
 	a.applyView(res.view)
 }
 
@@ -1082,13 +1061,6 @@ type owedKey struct {
 	button  int
 }
 
-// settleResult is the server's answer to one owed release sent again.
-type settleResult struct {
-	key owedKey
-	seq int // the owed entry's seq when it was sent
-	err error
-}
-
 // handleMouse routes a mouse event. A press decides where that button's
 // gesture goes: to the program in the pane, if it tracks the mouse and
 // Shift is up, or to trex. Each button's drag and release follow its own
@@ -1108,10 +1080,8 @@ func (a *app) handleMouse(m tide.Mouse) {
 	// the program would act at the same cell of its live screen, which the
 	// user cannot see. The wheel then scrolls the scrollback, also back down.
 	toProgram := p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0 && !p.showsHistory()
-	if a.reconnecting || a.settling || len(a.owed) > 0 {
-		// Nothing new reaches a program while the connection is down or
-		// releases are still owed: those must arrive first.
-		toProgram = false
+	if a.reconnecting {
+		toProgram = false // nothing reaches a program while the connection is down
 	}
 
 	switch {
@@ -1141,144 +1111,24 @@ func (a *app) handleMouse(m tide.Mouse) {
 		if !ok {
 			return
 		}
-		if m.Motion {
-			d.last = m
-			a.held[m.Button] = d
-			a.toDest(d, m)
-			return
+		if !m.Motion {
+			delete(a.held, m.Button)
 		}
-		delete(a.held, m.Button)
 		d.last = m
-		a.sendRelease(m.Button, d)
-	}
-}
-
-// sentRelease is a release on its way to a program.
-type sentRelease struct {
-	dest mouseDest // last is the release itself
-	seq  int
-}
-
-type releaseConfirm struct {
-	key owedKey
-	seq int
-	err error
-}
-
-// sendRelease sends a program's button release in order with its other
-// mouse events, and keeps it as unconfirmed until the server answers. If
-// the connection drops first, oweReleases sends it again after recovery: a
-// repeated release is harmless, a lost one leaves the program in a drag.
-func (a *app) sendRelease(button int, d mouseDest) {
-	req, ok := a.destRequest(d, d.last)
-	if !ok {
-		return
-	}
-	if a.unconfirmed == nil {
-		a.unconfirmed = map[owedKey]sentRelease{}
-	}
-	a.releases++
-	key, seq := owedKey{d.blockID, button}, a.releases
-	a.unconfirmed[key] = sentRelease{dest: d, seq: seq}
-	res := a.start("block.event", req, releaseWait)
-	go func() {
-		select {
-		case err := <-res:
-			select {
-			case a.confirmCh <- releaseConfirm{key: key, seq: seq, err: err}:
-			case <-a.ctx.Done(): // the UI loop has ended
-			}
-		case <-a.ctx.Done():
+		if m.Motion {
+			a.held[m.Button] = d
 		}
-	}()
-}
-
-// handleConfirm forgets a release the server confirmed. A failed one stays
-// unconfirmed until a control drop makes it owed. A confirmation can also
-// arrive after the drop moved its release to the owed list: it clears the
-// owed entry only if that is still the same release (same seq), not a
-// newer gesture of the same button.
-func (a *app) handleConfirm(rc releaseConfirm) {
-	var rerr *rexapi.Error
-	if rc.err != nil && !(errors.As(rc.err, &rerr) && rerr.Status == 404) {
-		return // not delivered; a control drop will make it owed
+		a.toDest(d, m)
 	}
-	// Delivered, or its block is gone (404): either way it is done.
-	if u, ok := a.unconfirmed[rc.key]; ok && u.seq == rc.seq {
-		delete(a.unconfirmed, rc.key)
-	}
-	if o, ok := a.owed[rc.key]; ok && o.seq != 0 && o.seq == rc.seq {
-		delete(a.owed, rc.key)
-	}
-}
-
-// forgetMouseFor drops held, unconfirmed and owed mouse state for a block
-// that closed: its program is gone. A block that only left the view keeps
-// its state, because it may be detached, with its program still running.
-func (a *app) forgetMouseFor(blockID string) {
-	for b, d := range a.held {
-		if d.blockID == blockID {
-			delete(a.held, b)
-		}
-	}
-	for k := range a.unconfirmed {
-		if k.blockID == blockID {
-			delete(a.unconfirmed, k)
-		}
-	}
-	for k := range a.owed {
-		if k.blockID == blockID {
-			delete(a.owed, k)
-		}
-	}
-}
-
-// drainConfirms applies the confirmations that have already arrived, so a
-// release the server got is not sent a second time.
-func (a *app) drainConfirms() {
-	for {
-		select {
-		case rc := <-a.confirmCh:
-			a.handleConfirm(rc)
-		default:
-			return
-		}
-	}
-}
-
-// Time limits for the answer to a started request. Without an answer, a
-// replay would keep the settlement, and with it the program's mouse input,
-// stuck for as long as the connection stays open.
-const (
-	releaseWait = 10 * time.Second
-	replayWait  = 3 * time.Second
-)
-
-// start sends a request in order and returns its later result, which is an
-// error if no answer comes within wait.
-func (a *app) start(method string, payload map[string]any, wait time.Duration) <-chan error {
-	payload["session_id"] = a.sid
-	if a.startHook != nil {
-		return a.startHook(method, payload)
-	}
-	ctx, cancel := context.WithTimeout(a.ctx, wait)
-	res := a.c.Start(ctx, method, payload)
-	out := make(chan error, 1)
-	go func() {
-		err := <-res
-		cancel()
-		out <- err
-	}()
-	return out
 }
 
 // destRequest builds the block.event for a gesture's event, at the pane's
 // current position, or at its position from the press if it is hidden.
-// It fails if the program did not get the press or its block is gone.
+// It fails if the program did not get the press. A block that left the
+// view may only be detached, with its program still running, so the event
+// goes out even without a pane; a closed block answers not_found, and
+// block_closed clears its state.
 func (a *app) destRequest(d mouseDest, m tide.Mouse) (map[string]any, bool) {
-	// A block that left the view may only be detached, with its program
-	// still running, so the event goes out even without a pane; a closed
-	// block answers not_found, and block_closed clears its state.
 	if !d.program {
 		return nil, false
 	}
@@ -1289,40 +1139,18 @@ func (a *app) destRequest(d mouseDest, m tide.Mouse) (map[string]any, bool) {
 	return mouseRequest(pl, m)
 }
 
-// releaseAll sends a release for every gesture whose program has not
-// surely got one: held ones, unconfirmed ones and owed ones. It waits up to
-// wait for the answers. It runs when trex quits.
-func (a *app) releaseAll(wait time.Duration) {
-	a.drainConfirms()
-	// One release per block and button. The newest gesture wins: a held
-	// one over an unconfirmed or owed release, so an older release cannot
-	// follow the current one.
-	last := map[owedKey]mouseDest{}
-	for k, o := range a.owed {
-		last[k] = o.dest
-	}
-	for k, u := range a.unconfirmed {
-		last[k] = u.dest
-	}
+// forgetMouseFor drops the mouse state of a block that closed: its program
+// is gone. A block that only left the view keeps its state, because it may
+// be detached, with its program still running.
+func (a *app) forgetMouseFor(blockID string) {
 	for b, d := range a.held {
-		if d.program {
-			last[owedKey{d.blockID, b}] = d
+		if d.blockID == blockID {
+			delete(a.held, b)
 		}
 	}
-	var results []<-chan error
-	for k, d := range last {
-		up := d.last
-		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = k.button, false, false, 0, 0
-		if req, ok := a.destRequest(d, up); ok {
-			results = append(results, a.start("block.event", req, wait))
-		}
-	}
-	deadline := time.After(wait)
-	for _, res := range results {
-		select {
-		case <-res:
-		case <-deadline:
-			return
+	for k := range a.owed {
+		if k.blockID == blockID {
+			delete(a.owed, k)
 		}
 	}
 }
@@ -1336,103 +1164,46 @@ func (a *app) beginOutage() {
 
 // oweReleases runs when the control connection drops. A gesture that went
 // to a program cannot go on: its drags and release would be lost. Move it
-// to the owed releases, which the program gets once the connection is
-// back. Gestures pressed later stay with trex, so they cannot replace one.
+// to the owed releases, which sendOwed sends once the connection is back.
+// Its physical release, if it comes during the outage, then goes nowhere,
+// and a new press of the same button stays with trex.
 func (a *app) oweReleases() {
 	if a.owed == nil {
-		a.owed = map[owedKey]sentRelease{}
+		a.owed = map[owedKey]mouseDest{}
 	}
-	a.drainConfirms()
-	// A release sent before the drop may not have arrived: send it again.
-	for k, u := range a.unconfirmed {
-		a.owed[k] = u
-	}
-	a.unconfirmed = nil
-	// A gesture still held is newer than any release of the same button,
-	// so its position wins; seq 0 marks it as never sent.
 	for b, d := range a.held {
 		if d.program {
-			a.owed[owedKey{d.blockID, b}] = sentRelease{dest: d}
+			a.owed[owedKey{d.blockID, b}] = d
 			delete(a.held, b)
 		}
 	}
 }
 
-// settleMouse sends the owed releases one at a time, from the UI loop. It
-// checks each against the current owed list right before sending it, so a
-// confirmation that arrives meanwhile stops a needless replay, and it sends
-// with start, in order with other requests. Only the wait for the answer
-// runs off the UI loop; handleSettled forgets a confirmed release and sends
-// the next. A release that fails stays owed for a retry or the next
-// recovery. A repeated release is harmless; a lost one leaves a program in
-// a drag.
-func (a *app) settleMouse() {
-	a.drainConfirms()
-	if a.settling {
-		return
+// sendOwed sends one release for each gesture cut off by an outage, at its
+// last position, and forgets them. A release that was already on its way
+// before the drop may arrive twice; a repeated release is harmless, while
+// a missing one leaves the program in a drag until the next click.
+func (a *app) sendOwed() {
+	for k, d := range a.owed {
+		a.toDest(d, release(d.last, k.button))
 	}
-	for len(a.owed) > 0 {
-		k := a.nextOwed()
-		o := a.owed[k]
-		up := o.dest.last
-		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = k.button, false, false, 0, 0
-		req, ok := a.destRequest(o.dest, up)
-		if !ok {
-			delete(a.owed, k)
-			continue
-		}
-		a.settling = true
-		res := a.start("block.event", req, replayWait)
-		go func() {
-			select {
-			case err := <-res:
-				select {
-				case a.settleCh <- settleResult{key: k, seq: o.seq, err: err}:
-				case <-a.ctx.Done():
-				}
-			case <-a.ctx.Done():
-			}
-		}()
-		return
+	a.owed = nil
+}
+
+// releaseAll runs when trex quits, while the connection is up. Programs
+// may keep running, for example when detaching the last pane closed the
+// last window: give every held or owed gesture its release.
+func (a *app) releaseAll() {
+	a.sendOwed()
+	for b, d := range a.held {
+		a.toDest(d, release(d.last, b))
 	}
 }
 
-// nextOwed picks the owed release to send next, in a fixed order.
-func (a *app) nextOwed() owedKey {
-	var best owedKey
-	first := true
-	for k := range a.owed {
-		if first || k.blockID < best.blockID || (k.blockID == best.blockID && k.button < best.button) {
-			best, first = k, false
-		}
-	}
-	return best
-}
-
-func (a *app) handleSettled(res settleResult) {
-	a.settling = false
-	var rerr *rexapi.Error
-	if res.err == nil || (errors.As(res.err, &rerr) && rerr.Status == 404) {
-		// Delivered, or the block is gone. Forget the entry only if it is
-		// still the release that was sent.
-		if o, ok := a.owed[res.key]; ok && o.seq == res.seq {
-			delete(a.owed, res.key)
-		}
-		a.settleMouse() // the next one
-		return
-	}
-	// If the connection dropped, the reconnect that follows settles the
-	// rest. If it only timed out, try again in a second; retrying at once
-	// would spin on a dead connection until the reconnect starts.
-	if a.retryCh != nil {
-		go func() {
-			time.Sleep(time.Second)
-			select {
-			case a.retryCh <- struct{}{}:
-			default:
-			}
-		}()
-	}
+// release returns a release of button at the position of m.
+func release(m tide.Mouse, button int) tide.Mouse {
+	m.Button, m.Press, m.Motion, m.Wheel, m.WheelX = button, false, false, 0, 0
+	return m
 }
 
 // toDest forwards m to the program a press went to, if it went to one. The
