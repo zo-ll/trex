@@ -591,3 +591,34 @@ func TestLateConfirmationClearsOnlyItsRelease(t *testing.T) {
 		t.Fatalf("recovery release at x=%v, want 4 (the newer press)", x)
 	}
 }
+
+// A release for a block that was closed meanwhile is answered with
+// not_found: that ends it, it must not wait for the next outage.
+func TestReleaseForClosedBlockIsDropped(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	answers := controlledStarts(a, log)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	(*answers)[0] <- &rexapi.Error{Code: "not_found", Status: 404}
+	a.handleConfirm(<-a.confirmCh)
+	if len(a.unconfirmed) != 0 {
+		t.Fatalf("release for a closed block kept: %v", a.unconfirmed)
+	}
+}
+
+// When a block leaves the view, its mouse state goes with it.
+func TestMouseStateDroppedWhenBlockLeaves(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	controlledStarts(a, log)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})                         // unconfirmed
+	a.handleMouse(tide.Mouse{Press: true, Button: 2, X: 2, Y: 2}) // held
+	only := &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "right"}
+	v := *a.view
+	v.Windows = []rexapi.Window{{WindowID: "w", FocusedBlockID: "right",
+		Layers: []rexapi.Layer{{Kind: "tiled", Layout: only}}}}
+	a.applyView(&v)
+	if len(a.held) != 0 || len(a.unconfirmed) != 0 {
+		t.Fatalf("held=%v unconfirmed=%v after the block left", a.held, a.unconfirmed)
+	}
+}
