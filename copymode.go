@@ -68,10 +68,6 @@ func (a *app) copyKey(k tide.Key) {
 	c := a.copy
 	ctrl := k.Mods&tide.ModCtrl != 0
 	switch {
-	case k.Name == tide.KeyEscape && c.sel:
-		c.sel = false
-		_ = p.term.SetSelection(nil)
-		a.dirty = true
 	case k.Name == tide.KeyEscape || k.Rune == 'q' && !ctrl:
 		a.exitCopy()
 	case k.Name == tide.KeyEnter || k.Rune == 'y' && !ctrl:

@@ -74,7 +74,7 @@ func TestCopyModeKeepsKeysFromTheProgram(t *testing.T) {
 	var log []sent
 	a.sendHook = func(m string, p map[string]any) { log = append(log, sent{m, p}) }
 	press(a, "[")
-	typeKeys(a, "jvkxz\x1b\x1b") // the first Escape clears the selection
+	typeKeys(a, "jvkxz\x1b") // Escape quits, also with a selection
 	if a.copy != nil || len(log) != 0 {
 		t.Fatalf("copy=%v sent %v", a.copy != nil, log)
 	}
