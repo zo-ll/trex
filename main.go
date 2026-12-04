@@ -985,6 +985,7 @@ func (a *app) handleTable(k tide.Key) {
 type mouseDest struct {
 	blockID string // "" when the press was outside any pane
 	program bool   // the program got the press; false: trex kept it
+	at      placed // where the pane was at the press
 }
 
 // handleMouse routes a mouse event. A press decides where that button's
@@ -1015,7 +1016,7 @@ func (a *app) handleMouse(m tide.Mouse) {
 	case m.Press && !m.Motion:
 		d := mouseDest{}
 		if inPane {
-			d = mouseDest{blockID: pl.blockID, program: toProgram}
+			d = mouseDest{blockID: pl.blockID, program: toProgram, at: pl}
 			if m.Button == 0 && pl.blockID != a.focusedBlock() {
 				a.send("session.focus_block", map[string]any{"block_id": pl.blockID})
 			}
@@ -1038,14 +1039,19 @@ func (a *app) handleMouse(m tide.Mouse) {
 	}
 }
 
-// toDest forwards m to the program a press went to, if it went to one.
+// toDest forwards m to the program a press went to, if it went to one. The
+// pane may be hidden by now, after a window switch or a zoom: its block
+// still gets the event, at the pane's position from the press, so a
+// program never keeps a button down that was released.
 func (a *app) toDest(d mouseDest, m tide.Mouse) {
-	if !d.program {
+	if !d.program || a.panes[d.blockID] == nil { // the block was closed
 		return
 	}
-	if pl, ok := a.placedBlock(d.blockID); ok {
-		a.forwardMouse(pl, m)
+	pl, ok := a.placedBlock(d.blockID)
+	if !ok {
+		pl = d.at
 	}
+	a.forwardMouse(pl, m)
 }
 
 // paneAt returns the pane whose content area holds host cell x, y.
