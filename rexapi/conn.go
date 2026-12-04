@@ -336,11 +336,16 @@ func (s *Stream) handshake(ctx context.Context, first []byte) error {
 	return nil
 }
 
-// Read returns the next chunk of stream bytes.
+// Read returns the next chunk of stream bytes. On an error it returns no
+// bytes, even when the WebSocket delivered part of a message: Resume counts
+// only bytes that Read returned, so the server sends that part again.
 func (s *Stream) Read(ctx context.Context) ([]byte, error) {
 	_, b, err := s.ws.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s.received += uint64(len(b))
-	return b, err
+	return b, nil
 }
 
 // Final reports whether a Read error ends the stream for good, so that
