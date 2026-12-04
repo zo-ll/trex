@@ -99,8 +99,9 @@ func TestPrefixNoBreakSpaceCancels(t *testing.T) {
 	}
 }
 
-// directHelp is prose, so each of its rows is checked here against what
-// handleInput and handleMouse do. A new row needs a check.
+// directHelp is prose, so each of its rows, keys and action text, is the
+// key of a check here that does what the row says through handleInput or
+// handleMouse. A changed or new row needs its check changed or added.
 func TestDirectHelpMatchesBehavior(t *testing.T) {
 	key := func(a *app, r rune, name string, mods tide.Mods) {
 		a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: r, Name: name, Mods: mods}})
@@ -112,8 +113,8 @@ func TestDirectHelpMatchesBehavior(t *testing.T) {
 		}
 		return out
 	}
-	checks := map[string]func(t *testing.T){
-		"`M-h/j/k/l`, `M-arrows`": func(t *testing.T) {
+	checks := map[[2]string]func(t *testing.T){
+		{"`M-h/j/k/l`, `M-arrows`", "Focus the pane in that direction"}: func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
 			for _, r := range "hjkl" {
 				key(a, r, "", tide.ModAlt)
@@ -130,7 +131,7 @@ func TestDirectHelpMatchesBehavior(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, want)
 			}
 		},
-		"`M-H` / `M-L`": func(t *testing.T) {
+		{"`M-H` / `M-L`", "Previous / next window"}: func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
 			key(a, 'H', "", tide.ModAlt)
 			key(a, 'l', "", tide.ModAlt|tide.ModShift)
@@ -139,21 +140,21 @@ func TestDirectHelpMatchesBehavior(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, want)
 			}
 		},
-		"`M-q`": func(t *testing.T) {
+		{"`M-q`", "Start a key sequence from the table below"}: func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
 			key(a, 'q', "", tide.ModAlt)
 			if !a.prefix || len(*log) != 0 {
 				t.Fatalf("prefix=%v sent=%v", a.prefix, *log)
 			}
 		},
-		"Click": func(t *testing.T) {
+		{"Click", "Focus a pane"}: func(t *testing.T) {
 			a, log := mouseApp(t)
 			a.handleMouse(tide.Mouse{Press: true, X: 50, Y: 2}) // "right", not focused
 			if count(*log, "session.focus_block") != 1 || (*log)[0].payload["block_id"] != "right" {
 				t.Fatalf("sent %v, want session.focus_block right", *log)
 			}
 		},
-		"Mouse in a program that asks for it (vim `mouse=a`, htop)": func(t *testing.T) {
+		{"Mouse in a program that asks for it (vim `mouse=a`, htop)", "Goes to the program"}: func(t *testing.T) {
 			a, log := mouseApp(t)
 			a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
 			a.handleMouse(tide.Mouse{Press: true, Wheel: 1, X: 2, Y: 2})
@@ -161,7 +162,7 @@ func TestDirectHelpMatchesBehavior(t *testing.T) {
 				t.Fatalf("got %v", got)
 			}
 		},
-		"Wheel elsewhere, Shift+mouse, or a pane scrolled back": func(t *testing.T) {
+		{"Wheel elsewhere, Shift+mouse, or a pane scrolled back", "Local scrollback; trex keeps the mouse"}: func(t *testing.T) {
 			a, log := mouseApp(t)
 			a.handleMouse(tide.Mouse{Press: true, Wheel: 1, X: 50, Y: 2}) // "right" does not track
 			a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2, Mods: tide.ModShift})
@@ -182,12 +183,12 @@ func TestDirectHelpMatchesBehavior(t *testing.T) {
 		},
 	}
 	for _, h := range directHelp {
-		check, ok := checks[h[0]]
+		check, ok := checks[h]
 		if !ok {
-			t.Errorf("README row %q has no check", h[0])
+			t.Errorf("README row %q has no check", h)
 			continue
 		}
-		delete(checks, h[0])
+		delete(checks, h)
 		t.Run(h[0], check)
 	}
 	for k := range checks {
