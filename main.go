@@ -611,8 +611,8 @@ func (a *app) openPane(blockID string) {
 }
 
 // streamPane opens a block's data stream and copies it to the main loop.
-// When the WebSocket drops, it resumes the stream; when the server can no
-// longer resume it, it opens a new stream, which starts with a new snapshot.
+// When the stream drops, it opens a new one, which starts with a fresh
+// snapshot; it stops when the stream ends for good or the pane goes away.
 func (a *app) streamPane(ctx context.Context, cancel func(), blockID string, worker int) {
 	var mu sync.Mutex
 	var cur *rexapi.Stream
@@ -660,13 +660,7 @@ func (a *app) streamPane(ctx context.Context, cancel func(), blockID string, wor
 		if ctx.Err() != nil || rexapi.Final(err) {
 			break
 		}
-		if rexapi.NewStreamRequired(err) {
-			s, err = reopen(ctx, open) // the server asks for a new stream
-			continue
-		}
-		if err = resume(ctx, s); err != nil && ctx.Err() == nil {
-			s, err = reopen(ctx, open) // too late to resume: start over
-		}
+		s, err = reopen(ctx, open) // a new stream, with a fresh snapshot
 	}
 	cancel()
 	a.dataCh <- paneMsg{blockID: blockID, worker: worker, err: err}
@@ -688,28 +682,6 @@ func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.S
 		case <-time.After(wait):
 		}
 		wait = min(2*wait, 5*time.Second)
-	}
-}
-
-// resume retries Stream.Resume while the server may still hold the stream,
-// which it does for 60 seconds after a drop.
-func resume(ctx context.Context, s *rexapi.Stream) error {
-	deadline := time.Now().Add(60 * time.Second)
-	wait := 250 * time.Millisecond
-	for {
-		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := s.Resume(rctx)
-		cancel()
-		var rej *rexapi.RejectError
-		if err == nil || errors.As(err, &rej) || time.Now().After(deadline) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
-		}
-		wait = min(2*wait, 2*time.Second)
 	}
 }
 

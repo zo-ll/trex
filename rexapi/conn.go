@@ -288,30 +288,16 @@ func closeWithin(ws *websocket.Conn, d time.Duration) error {
 	}
 }
 
-// Stream is an open data connection to one block's terminal. If its
-// WebSocket drops, Resume continues it on a new one without losing bytes.
+// Stream is an open data connection to one block's terminal. Read belongs
+// to one goroutine; Close may be called from any goroutine.
 //
-// Read and Resume belong to one goroutine. Close may be called from any
-// goroutine, also while a Resume runs.
+// When a stream drops, open a new one with a new ticket; it starts with a
+// fresh snapshot. (Rex can also resume a dropped stream with a RESUME and a
+// byte count, but on a local socket a stream drops in practice only when
+// the server restarts, and then there is nothing left to resume.)
 type Stream struct {
-	mu     sync.Mutex
-	ws     *websocket.Conn // replaced by Resume
-	closed bool
-
-	sock     string
-	token    [16]byte // reconnect token from the latest WELCOME
-	received uint64   // stream bytes returned by Read, across connections
-	Nonce    uint64   // set by the handshake; the same after a Resume
-}
-
-// ErrStreamClosed is returned by Resume after Close.
-var ErrStreamClosed = errors.New("stream closed")
-
-// RejectError is a REJECT answer to a data handshake.
-type RejectError struct{ Reason byte }
-
-func (e *RejectError) Error() string {
-	return fmt.Sprintf("data connection rejected: reason 0x%02x", e.Reason)
+	ws    *websocket.Conn
+	Nonce uint64 // marks Rex's own messages in the stream
 }
 
 // OpenTerminal opens a rex.data.terminal.v1 data connection with a ticket.
@@ -320,95 +306,46 @@ func (c *Control) OpenTerminal(ctx context.Context, ticket string) (*Stream, err
 	if err != nil || len(tb) != 16 {
 		return nil, fmt.Errorf("bad ticket %q", ticket)
 	}
-	s := &Stream{sock: c.sock}
-	if err := s.handshake(ctx, append([]byte{0x01}, tb...)); err != nil {
-		return nil, err
-	}
-	return s, nil
-}
-
-// Resume continues the stream on a new WebSocket after the old one dropped,
-// from the first byte Read has not returned. The server keeps a dropped
-// stream for a limited time; after that, or on a RejectError, open a new
-// stream with a new ticket.
-func (s *Stream) Resume(ctx context.Context) error {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return ErrStreamClosed
-	}
-	if s.ws != nil {
-		s.ws.CloseNow()
-		s.ws = nil // a Close during the handshake leaves the stream to it
-	}
-	s.mu.Unlock()
-	msg := make([]byte, 25)
-	msg[0] = 0x02
-	copy(msg[1:17], s.token[:])
-	binary.LittleEndian.PutUint64(msg[17:], s.received)
-	return s.handshake(ctx, msg)
-}
-
-// handshake dials /api/data, sends a HELLO or RESUME and reads the answer.
-func (s *Stream) handshake(ctx context.Context, first []byte) error {
 	ws, _, err := websocket.Dial(ctx, "ws://localhost/api/data", &websocket.DialOptions{
-		HTTPClient:   unixClient(s.sock),
+		HTTPClient:   unixClient(c.sock),
 		Subprotocols: []string{"rex.data.terminal.v1"},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ws.SetReadLimit(1 << 20)
-	if err := ws.Write(ctx, websocket.MessageBinary, first); err != nil {
+	if err := ws.Write(ctx, websocket.MessageBinary, append([]byte{0x01}, tb...)); err != nil {
 		ws.CloseNow()
-		return err
+		return nil, err
 	}
 	_, b, err := ws.Read(ctx)
 	if err != nil {
 		ws.CloseNow()
-		return err
+		return nil, err
 	}
 	switch {
 	case len(b) == 2 && b[0] == 0x82:
 		ws.CloseNow()
-		return &RejectError{Reason: b[1]}
+		return nil, fmt.Errorf("data connection rejected: reason 0x%02x", b[1])
 	case len(b) != 32 || b[0] != 0x81:
 		ws.CloseNow()
-		return fmt.Errorf("bad data welcome (%d bytes)", len(b))
+		return nil, fmt.Errorf("bad data welcome (%d bytes)", len(b))
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed { // Close ran during the handshake: end the stream here
-		ws.Close(websocket.StatusNormalClosure, "")
-		return ErrStreamClosed
-	}
-	copy(s.token[:], b[1:17])
-	s.Nonce = binary.LittleEndian.Uint64(b[24:32])
-	s.ws = ws
-	return nil
+	return &Stream{ws: ws, Nonce: binary.LittleEndian.Uint64(b[24:32])}, nil
 }
 
-// Read returns the next chunk of stream bytes. On an error it returns no
-// bytes, even when the WebSocket delivered part of a message: Resume counts
-// only bytes that Read returned, so the server sends that part again.
+// Read returns the next chunk of stream bytes.
 func (s *Stream) Read(ctx context.Context) ([]byte, error) {
-	s.mu.Lock()
-	ws := s.ws
-	s.mu.Unlock()
-	if ws == nil { // a Resume failed, or Close ran
-		return nil, ErrStreamClosed
-	}
-	_, b, err := ws.Read(ctx)
+	_, b, err := s.ws.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
-	s.received += uint64(len(b))
 	return b, nil
 }
 
-// Final reports whether a Read error ends the stream for good, so that
-// neither Resume nor a new stream helps: the stream ended (1000), the block
-// closed (4000), the block has no such data (1008), or it failed (1011).
+// Final reports whether a Read error ends the stream for good, so that a
+// new stream would not help: the stream ended (1000), the block closed
+// (4000), the block has no such data (1008), or it failed (1011).
 func Final(err error) bool {
 	switch websocket.CloseStatus(err) {
 	case websocket.StatusNormalClosure, 4000, websocket.StatusPolicyViolation, websocket.StatusInternalError:
@@ -417,24 +354,5 @@ func Final(err error) bool {
 	return false
 }
 
-// NewStreamRequired reports whether the server asks for a new stream with a
-// new ticket instead of a Resume (1013 "data reconnect required"), as it
-// does when too much output piled up while the client was away.
-func NewStreamRequired(err error) bool {
-	return websocket.CloseStatus(err) == websocket.StatusTryAgainLater
-}
-
-// Close ends the stream on the server. It is safe during a Resume: the
-// Resume then fails with ErrStreamClosed and closes its new WebSocket.
-func (s *Stream) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil
-	}
-	s.closed = true
-	if s.ws == nil {
-		return nil
-	}
-	return closeWithin(s.ws, closeWait)
-}
+// Close ends the stream on the server.
+func (s *Stream) Close() error { return closeWithin(s.ws, closeWait) }

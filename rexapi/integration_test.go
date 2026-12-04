@@ -7,11 +7,7 @@
 package rexapi
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"regexp"
-	"strconv"
 	"testing"
 	"time"
 )
@@ -58,65 +54,6 @@ func counterSession(t *testing.T, ctx context.Context, c *Control) (sid, bid str
 	return sid, bid
 }
 
-func TestStreamResumeLosesNoBytes(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	c, err := Dial(ctx, DefaultSocket(), "trex-test", "0", "")
-	if err != nil {
-		t.Skipf("no server: %v", err)
-	}
-	defer c.Close()
-	sid, bid := counterSession(t, ctx, c)
-
-	var tk struct{ Ticket string }
-	if err := c.Call(ctx, "data.connect", map[string]any{
-		"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": "rex.data.terminal.v1",
-	}, &tk); err != nil {
-		t.Fatal(err)
-	}
-	s, err := c.OpenTerminal(ctx, tk.Ticket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	nonce := s.Nonce
-
-	var all []byte
-	read := func(until int) {
-		for bytes.Count(all, []byte("\r\n")) < until {
-			b, err := s.Read(ctx)
-			if err != nil {
-				t.Fatalf("read: %v", err)
-			}
-			all = append(all, b...)
-		}
-	}
-	read(20)
-	// Resume closes the WebSocket without a close frame, as a dropped
-	// connection would, then continues on a new one.
-	if err := s.Resume(ctx); err != nil {
-		t.Fatalf("resume: %v", err)
-	}
-	if s.Nonce != nonce {
-		t.Fatalf("nonce changed on resume: %d != %d", s.Nonce, nonce)
-	}
-	time.Sleep(300 * time.Millisecond) // let output pile up on the server
-	read(80)
-
-	// The counter lines must be consecutive: none lost, none repeated.
-	nums := regexp.MustCompile(`n(\d+)\r\n`).FindAllSubmatch(all, -1)
-	if len(nums) < 60 {
-		t.Fatalf("only %d counter lines", len(nums))
-	}
-	for i := 1; i < len(nums); i++ {
-		a, _ := strconv.Atoi(string(nums[i-1][1]))
-		b, _ := strconv.Atoi(string(nums[i][1]))
-		if b != a+1 {
-			t.Fatalf("gap or repeat across resume: n%d then n%d", a, b)
-		}
-	}
-}
-
 func TestDialResumesClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -137,53 +74,5 @@ func TestDialResumesClient(t *testing.T) {
 	defer c2.Close()
 	if !c2.Resumed || c2.ClientID != c.ClientID {
 		t.Fatalf("resumed=%v client %s, want resumed client %s", c2.Resumed, c2.ClientID, c.ClientID)
-	}
-}
-
-// Close from another goroutine while Resume runs, as trex does when a pane
-// leaves the view during a reconnect. Run with -race.
-func TestCloseDuringResume(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	c, err := Dial(ctx, DefaultSocket(), "trex-test", "0", "")
-	if err != nil {
-		t.Skipf("no server: %v", err)
-	}
-	defer c.Close()
-	sid, bid := counterSession(t, ctx, c)
-
-	var tk struct{ Ticket string }
-	if err := c.Call(ctx, "data.connect", map[string]any{
-		"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": "rex.data.terminal.v1",
-	}, &tk); err != nil {
-		t.Fatal(err)
-	}
-	s, err := c.OpenTerminal(ctx, tk.Ticket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		// Resume in a loop. The server may reject some of these RESUMEs
-		// (0x03); only Close may end the loop.
-		for ctx.Err() == nil {
-			if err := s.Resume(ctx); errors.Is(err, ErrStreamClosed) {
-				done <- err
-				return
-			}
-		}
-		done <- ctx.Err()
-	}()
-	time.Sleep(200 * time.Millisecond)
-	if err := s.Close(); err != nil {
-		t.Logf("close: %v", err) // the socket may be mid-replacement
-	}
-	select {
-	case err := <-done:
-		if !errors.Is(err, ErrStreamClosed) {
-			t.Fatalf("Resume after Close: %v, want ErrStreamClosed", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("Resume kept running after Close")
 	}
 }
