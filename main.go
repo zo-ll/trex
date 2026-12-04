@@ -367,6 +367,35 @@ func recoverSession(ctx context.Context, c caller, sid string, attach bool) (v *
 	return v, false, nil
 }
 
+// liveCaller is a caller whose connection can be lost.
+type liveCaller interface {
+	caller
+	Lost() <-chan struct{}
+}
+
+// recoverOn runs recoverSession on one connection, retrying failures while
+// that connection stays open: a slow answer must not cost the client, which
+// a resumed connection still holds. It returns an error only when the
+// connection is lost or ctx ends.
+func recoverOn(ctx context.Context, c liveCaller, sid string, attach bool, wait time.Duration) (*rexapi.View, bool, error) {
+	for {
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		v, gone, err := recoverSession(cctx, c, sid, attach)
+		cancel()
+		if err == nil {
+			return v, gone, nil
+		}
+		select {
+		case <-c.Lost():
+			return nil, false, err
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 2*time.Second)
+	}
+}
+
 // startReconnect dials again with the reconnect token, so the server can
 // continue this client with its attachment, and recovers the session, until
 // that works or trex quits. All of it runs here, off the UI loop, so the
@@ -386,9 +415,7 @@ func (a *app) startReconnect() {
 		for {
 			if c, err := dial(a.ctx, a.sock, token, false); err == nil {
 				newClient = newClient || !c.Resumed
-				ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
-				v, gone, err := recoverSession(ctx, c, a.sid, newClient)
-				cancel()
+				v, gone, err := recoverOn(a.ctx, c, a.sid, newClient, 250*time.Millisecond)
 				if err == nil {
 					select {
 					case a.reconnCh <- reconnResult{c: c, view: v, gone: gone, newClient: newClient}:
@@ -397,8 +424,15 @@ func (a *app) startReconnect() {
 					}
 					return
 				}
-				token = c.Token // the newest token continues this client
-				c.Close()
+				if a.ctx.Err() != nil { // trex is quitting: end the client
+					c.Close()
+					return
+				}
+				// The connection was lost. Drop it without a close frame,
+				// which would end the client, and continue the client with
+				// its newest token.
+				token = c.Token
+				c.Drop()
 			}
 			select {
 			case <-a.ctx.Done():

@@ -257,6 +257,13 @@ func (c *Control) Send(ctx context.Context, method string, payload any) error {
 	return c.ws.Write(ctx, websocket.MessageText, b)
 }
 
+// Lost returns a channel that is closed when the connection is lost.
+func (c *Control) Lost() <-chan struct{} { return c.Done }
+
+// Drop cuts the connection without a close frame. Unlike Close, it keeps
+// the client: a later Dial with its Token continues it.
+func (c *Control) Drop() { c.ws.CloseNow() }
+
 // Close ends the connection with a normal close frame.
 func (c *Control) Close() error { return closeWithin(c.ws, closeWait) }
 
