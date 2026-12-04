@@ -461,6 +461,7 @@ func (a *app) finishReconnect(res reconnResult) {
 	// Sizes sent while the connection was down were lost, even when the
 	// server resumed this client, so send every pane size again.
 	a.forgetPaneSizes()
+	a.settleMouse()
 	a.applyView(res.view)
 }
 
@@ -1035,6 +1036,10 @@ type mouseDest struct {
 	blockID string // "" when the press was outside any pane
 	program bool   // the program got the press; false: trex kept it
 	at      placed // where the pane was at the press
+	last    tide.Mouse
+	// released: the button went up while the connection was down; the
+	// release is still owed to the program.
+	released bool
 }
 
 // handleMouse routes a mouse event. A press decides where that button's
@@ -1053,6 +1058,11 @@ func (a *app) handleMouse(m tide.Mouse) {
 		p = a.panes[pl.blockID]
 	}
 	toProgram := p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0
+	if a.reconnecting {
+		// Nothing reaches a program while the connection is down. New
+		// gestures stay with trex; settleMouse ends the old ones later.
+		toProgram = false
+	}
 
 	switch {
 	case m.Wheel != 0 || m.WheelX != 0:
@@ -1065,7 +1075,7 @@ func (a *app) handleMouse(m tide.Mouse) {
 	case m.Press && !m.Motion:
 		d := mouseDest{}
 		if inPane {
-			d = mouseDest{blockID: pl.blockID, program: toProgram, at: pl}
+			d = mouseDest{blockID: pl.blockID, program: toProgram, at: pl, last: m}
 			if m.Button == 0 && pl.blockID != a.focusedBlock() {
 				a.send("session.focus_block", map[string]any{"block_id": pl.blockID})
 			}
@@ -1078,14 +1088,38 @@ func (a *app) handleMouse(m tide.Mouse) {
 		}
 	default: // a drag or a release of a held button
 		d, ok := a.held[m.Button]
-		if !ok {
+		if !ok || d.released {
 			return
 		}
-		if !m.Motion {
+		if a.reconnecting && d.program {
+			// Keep the gesture for settleMouse, which sends its release.
+			d.last, d.released = m, !m.Motion
+			a.held[m.Button] = d
+			return
+		}
+		if m.Motion {
+			d.last = m
+			a.held[m.Button] = d
+		} else {
 			delete(a.held, m.Button)
 		}
 		a.toDest(d, m)
 	}
+}
+
+// settleMouse runs after a reconnect, before new mouse input. Gestures that
+// went to a program before the connection dropped cannot go on: the
+// program may have missed their drags and releases. Release each at its
+// last position, so no program stays in a drag, and forget all buttons.
+func (a *app) settleMouse() {
+	for b, d := range a.held {
+		if d.program {
+			up := d.last
+			up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = b, false, false, 0, 0
+			a.toDest(d, up)
+		}
+	}
+	a.held = map[int]mouseDest{}
 }
 
 // toDest forwards m to the program a press went to, if it went to one. The
