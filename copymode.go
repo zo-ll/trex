@@ -176,8 +176,13 @@ func (a *app) dragSelect(d mouseDest, from, m tide.Mouse) {
 		if !m.Motion || from.Motion {
 			return
 		}
-		if a.copy != nil {
-			a.exitCopy() // a drag replaces a keyboard selection
+		switch { // a drag replaces a keyboard selection
+		case a.copy != nil && a.copy.blockID == d.blockID:
+			// Keep the viewport: the drag's cells are on it.
+			_ = p.term.SetSelection(nil)
+			a.copy = nil
+		case a.copy != nil:
+			a.exitCopy()
 		}
 		x, y := cell(from)
 		a.copy = &copyMode{blockID: d.blockID, x: x, y: y, sel: true, ax: x, ay: y, mouse: true, size: termSize(p)}

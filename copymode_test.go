@@ -179,3 +179,34 @@ func TestCopyModeShowsNotices(t *testing.T) {
 		t.Fatalf("status %q", got)
 	}
 }
+
+// A second v ends the selection: y then copies nothing.
+func TestSecondVEndsSelection(t *testing.T) {
+	a, out := copyApp(t)
+	press(a, "[")
+	typeKeys(a, "kvvly")
+	if out.Len() != 0 {
+		t.Fatalf("copied %q after the selection ended", out.String())
+	}
+}
+
+// A drag in keyboard copy mode, in a pane scrolled back, selects the cells
+// under the mouse: the viewport does not move.
+func TestDragReplacesKeyboardSelectionInScrollback(t *testing.T) {
+	a, out := copyApp(t)
+	press(a, "[")
+	typeKeys(a, "kkkkkkkkkkkkkkkkkkkkkkkkkkkk") // into the scrollback
+	top := a.layout[0].r.y
+	row := func() string {
+		p := a.panes["left"]
+		sb, _ := p.term.Scrollbar()
+		return fmt.Sprintf("L%02d", int(sb.Offset)+3) // line 0 is L00
+	}()
+	a.handleMouse(tide.Mouse{Press: true, X: 0, Y: top + 3})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 2, Y: top + 3})
+	a.handleMouse(tide.Mouse{X: 2, Y: top + 3})
+	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(row)) + "\x1b\\"
+	if out.String() != want {
+		t.Fatalf("host got %q, want %q (%s)", out.String(), want, row)
+	}
+}
