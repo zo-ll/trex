@@ -79,6 +79,11 @@ type app struct {
 	msg       string
 	quit      string
 
+	// Tests replace these; by default they send on the control connection
+	// and read the host terminal's size.
+	sendHook func(method string, payload map[string]any)
+	sizeHook func() tide.Size
+
 	ri *libghostty.RenderStateRowIterator
 	rc *libghostty.RenderStateRowCells
 }
@@ -412,7 +417,7 @@ func (a *app) relayout() {
 	if a.view == nil {
 		return
 	}
-	size := a.tt.Size()
+	size := a.hostSize()
 	W, H := size.Cols, size.Rows-1 // last row is the status line
 	if W < 2 || H < 2 {
 		return
@@ -454,7 +459,7 @@ func (a *app) relayout() {
 		}
 	}
 	if len(claim) > 0 {
-		a.c.Send(a.ctx, "session.own_block", map[string]any{"session_id": a.sid, "block_ids": claim, "mode": "take"})
+		a.send("session.own_block", map[string]any{"block_ids": claim, "mode": "take"})
 	}
 	for _, pl := range a.layout {
 		p := a.panes[pl.blockID]
@@ -464,9 +469,9 @@ func (a *app) relayout() {
 		if p != nil {
 			p.reqCols, p.reqRows = pl.r.w, pl.r.h
 		}
-		a.c.Send(a.ctx, "com.superlogical.terminal.resize", map[string]any{
-			"session_id": a.sid, "block_id": pl.blockID,
-			"args": map[string]any{"columns": pl.r.w, "rows": pl.r.h},
+		a.send("com.superlogical.terminal.resize", map[string]any{
+			"block_id": pl.blockID,
+			"args":     map[string]any{"columns": pl.r.w, "rows": pl.r.h},
 		})
 	}
 	a.prev = nil // full redraw
@@ -624,7 +629,7 @@ func (a *app) focusedBlock() string {
 
 func (a *app) render() {
 	a.dirty = false
-	size := a.tt.Size()
+	size := a.hostSize()
 	f := tide.NewFrame(size.Cols, size.Rows)
 	focused := a.focusedBlock()
 	cur := cursorState{}
@@ -733,7 +738,18 @@ func (a *app) drawStatus(f *tide.Frame) {
 
 func (a *app) send(method string, payload map[string]any) {
 	payload["session_id"] = a.sid
+	if a.sendHook != nil {
+		a.sendHook(method, payload)
+		return
+	}
 	a.c.Send(a.ctx, method, payload)
+}
+
+func (a *app) hostSize() tide.Size {
+	if a.sizeHook != nil {
+		return a.sizeHook()
+	}
+	return a.tt.Size()
 }
 
 func (a *app) handleInput(ev tide.Event) {
