@@ -107,7 +107,6 @@ type app struct {
 	// Tests replace these; by default they send on the control connection
 	// and read the host terminal's size.
 	sendHook  func(method string, payload map[string]any)
-	callHook  func(method string, payload map[string]any) error
 	startHook func(method string, payload map[string]any) <-chan error
 	sizeHook  func() tide.Size
 
@@ -1077,10 +1076,11 @@ type owedKey struct {
 	button  int
 }
 
-// settleResult reports which owed releases the server confirmed.
+// settleResult is the server's answer to one owed release sent again.
 type settleResult struct {
-	done []owedKey // confirmed, or their block is gone
-	lost bool      // the connection failed; the rest stay owed
+	key owedKey
+	seq int // the owed entry's seq when it was sent
+	err error
 }
 
 // handleMouse routes a mouse event. A press decides where that button's
@@ -1294,60 +1294,73 @@ func (a *app) oweReleases() {
 	}
 }
 
-// settleMouse sends every owed release and waits, off the UI loop, for the
-// server to confirm each one; handleSettled forgets the confirmed ones. A
-// release that fails stays owed, and the next recovery sends it again. A
-// repeated release is harmless; a lost one leaves a program in a drag.
+// settleMouse sends the owed releases one at a time, from the UI loop. It
+// checks each against the current owed list right before sending it, so a
+// confirmation that arrives meanwhile stops a needless replay, and it sends
+// with start, in order with other requests. Only the wait for the answer
+// runs off the UI loop; handleSettled forgets a confirmed release and sends
+// the next. A release that fails stays owed for a retry or the next
+// recovery. A repeated release is harmless; a lost one leaves a program in
+// a drag.
 func (a *app) settleMouse() {
 	a.drainConfirms()
-	if len(a.owed) == 0 || a.settling {
+	if a.settling {
 		return
 	}
-	type owedReq struct {
-		key owedKey
-		req map[string]any
-	}
-	var reqs []owedReq
-	for k, o := range a.owed {
-		d := o.dest
-		up := d.last
+	for len(a.owed) > 0 {
+		k := a.nextOwed()
+		o := a.owed[k]
+		up := o.dest.last
 		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = k.button, false, false, 0, 0
-		if req, ok := a.destRequest(d, up); ok { // fails if the block is gone
-			req["session_id"] = a.sid
-			reqs = append(reqs, owedReq{k, req})
-		} else {
+		req, ok := a.destRequest(o.dest, up)
+		if !ok {
 			delete(a.owed, k)
+			continue
 		}
-	}
-	if len(reqs) == 0 {
+		a.settling = true
+		res := a.start("block.event", req)
+		go func() {
+			select {
+			case err := <-res:
+				select {
+				case a.settleCh <- settleResult{key: k, seq: o.seq, err: err}:
+				case <-a.ctx.Done():
+				}
+			case <-a.ctx.Done():
+			}
+		}()
 		return
 	}
-	a.settling = true
-	call := a.callFunc()
-	go func() {
-		var res settleResult
-		for _, r := range reqs {
-			err := call("block.event", r.req)
-			var rerr *rexapi.Error
-			if err != nil && !(errors.As(err, &rerr) && rerr.Status == 404) {
-				res.lost = true
-				break
-			}
-			res.done = append(res.done, r.key)
+}
+
+// nextOwed picks the owed release to send next, in a fixed order.
+func (a *app) nextOwed() owedKey {
+	var best owedKey
+	first := true
+	for k := range a.owed {
+		if first || k.blockID < best.blockID || (k.blockID == best.blockID && k.button < best.button) {
+			best, first = k, false
 		}
-		a.settleCh <- res
-	}()
+	}
+	return best
 }
 
 func (a *app) handleSettled(res settleResult) {
 	a.settling = false
-	for _, k := range res.done {
-		delete(a.owed, k)
+	var rerr *rexapi.Error
+	if res.err == nil || (errors.As(res.err, &rerr) && rerr.Status == 404) {
+		// Delivered, or the block is gone. Forget the entry only if it is
+		// still the release that was sent.
+		if o, ok := a.owed[res.key]; ok && o.seq == res.seq {
+			delete(a.owed, res.key)
+		}
+		a.settleMouse() // the next one
+		return
 	}
 	// If the connection dropped, the reconnect that follows settles the
 	// rest. If it only timed out, try again in a second; retrying at once
 	// would spin on a dead connection until the reconnect starts.
-	if res.lost && a.retryCh != nil {
+	if a.retryCh != nil {
 		go func() {
 			time.Sleep(time.Second)
 			select {
@@ -1355,20 +1368,6 @@ func (a *app) handleSettled(res settleResult) {
 			default:
 			}
 		}()
-	}
-}
-
-// callFunc returns a function that calls a method and waits for its
-// result, on the current connection, for use off the UI loop.
-func (a *app) callFunc() func(method string, payload map[string]any) error {
-	if a.callHook != nil {
-		return a.callHook
-	}
-	c, ctx := a.c, a.ctx
-	return func(method string, payload map[string]any) error {
-		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		return c.Call(cctx, method, payload, nil)
 	}
 }
 
