@@ -248,50 +248,6 @@ func (c *Control) Call(ctx context.Context, method string, payload, out any) err
 	}
 }
 
-// Start writes a request now, in order with Send and other Starts, and
-// returns a channel that later receives the result: nil, the method's
-// error, or an error when ctx ends or the connection is lost first.
-func (c *Control) Start(ctx context.Context, method string, payload any) <-chan error {
-	res := make(chan error, 1)
-	id := strconv.FormatInt(c.nextID.Add(1), 10)
-	ch := make(chan msg, 1)
-	c.mu.Lock()
-	c.pending[id] = ch
-	c.mu.Unlock()
-	forget := func() {
-		c.mu.Lock()
-		delete(c.pending, id)
-		c.mu.Unlock()
-	}
-	raw, err := json.Marshal(payload)
-	if err == nil {
-		b, _ := json.Marshal(msg{Type: "request", ID: id, Method: method, Payload: raw})
-		err = c.ws.Write(ctx, websocket.MessageText, b)
-	}
-	if err != nil {
-		forget()
-		res <- err
-		return res
-	}
-	go func() {
-		var err error
-		select {
-		case m, ok := <-ch:
-			switch {
-			case !ok:
-				err = fmt.Errorf("control connection closed: %v", c.Err)
-			case m.Error != nil:
-				err = m.Error
-			}
-		case <-ctx.Done():
-			err = ctx.Err()
-		}
-		forget() // before the result, so a caller never sees it pending
-		res <- err
-	}()
-	return res
-}
-
 // Send writes a request without waiting for its response. Requests from one
 // goroutine reach the server in order, so ordered methods such as client.key
 // run in the order sent. The response, and any error, is dropped.
