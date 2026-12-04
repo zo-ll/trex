@@ -210,7 +210,7 @@ func dial(ctx context.Context, sock string) (*rexapi.Control, error) {
 	try := func() (*rexapi.Control, error) {
 		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return rexapi.Dial(dctx, sock, "trex", version)
+		return rexapi.Dial(dctx, sock, "trex", version, "")
 	}
 	c, err := try()
 	if err == nil {

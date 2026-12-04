@@ -85,10 +85,19 @@ type Control struct {
 	Events  chan Event
 	Done    chan struct{}
 	Err     error
+
+	// From the welcome. Token continues this client on a new connection
+	// with Dial; Resumed says whether this connection continued one.
+	ClientID string
+	Token    string
+	Resumed  bool
 }
 
 // Dial opens a control connection and completes the hello/welcome exchange.
-func Dial(ctx context.Context, sock, name, version string) (*Control, error) {
+// A non-empty token, from an earlier connection's Token, asks the server to
+// continue that client: it keeps its attachments and data streams for 60
+// seconds after a connection drops.
+func Dial(ctx context.Context, sock, name, version, token string) (*Control, error) {
 	ws, _, err := websocket.Dial(ctx, "ws://localhost/api/control", &websocket.DialOptions{
 		HTTPClient:   unixClient(sock),
 		Subprotocols: []string{"rex.control.v1"},
@@ -97,11 +106,15 @@ func Dial(ctx context.Context, sock, name, version string) (*Control, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(16 << 20)
-	hello, _ := json.Marshal(map[string]any{
+	h := map[string]any{
 		"type":         "hello",
 		"api_revision": APIRevision,
 		"client":       map[string]string{"kind": "app", "platform": "linux", "name": name, "version": version},
-	})
+	}
+	if token != "" {
+		h["reconnect_token"] = token
+	}
+	hello, _ := json.Marshal(h)
 	if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {
 		return nil, err
 	}
@@ -109,7 +122,14 @@ func Dial(ctx context.Context, sock, name, version string) (*Control, error) {
 	if err != nil {
 		return nil, err
 	}
-	var w msg
+	var w struct {
+		msg
+		Client *struct {
+			ID      string `json:"id"`
+			Token   string `json:"reconnect_token"`
+			Resumed bool   `json:"resumed"`
+		} `json:"client"`
+	}
 	if err := json.Unmarshal(b, &w); err != nil || w.Type != "welcome" || w.Protocol != "rex.control.v1" {
 		ws.Close(websocket.StatusProtocolError, "bad welcome")
 		return nil, fmt.Errorf("bad welcome: %s", b)
@@ -119,6 +139,9 @@ func Dial(ctx context.Context, sock, name, version string) (*Control, error) {
 		pending: map[string]chan msg{},
 		Events:  make(chan Event, 1024),
 		Done:    make(chan struct{}),
+	}
+	if w.Client != nil {
+		c.ClientID, c.Token, c.Resumed = w.Client.ID, w.Client.Token, w.Client.Resumed
 	}
 	go c.readLoop()
 	return c, nil
