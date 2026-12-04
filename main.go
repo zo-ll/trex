@@ -719,11 +719,11 @@ func (a *app) drawStatus(f *tide.Frame) {
 		}
 	}
 	right := a.msg
-	if a.reconnecting {
-		right = "reconnecting…" // from the state, so a key cannot clear it
-	}
 	if a.table != "" {
 		right = "[M-q " + strings.TrimPrefix(a.table, "prefix") + "]"
+	}
+	if a.reconnecting { // from the state, so no key or table can hide it
+		right = strings.TrimSpace("reconnecting… " + right)
 	}
 	if right != "" {
 		n := len([]rune(right)) + 1
