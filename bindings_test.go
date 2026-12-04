@@ -26,15 +26,23 @@ func TestPrefixBindingsSendTheirRequests(t *testing.T) {
 		"p 3": "session.new_split 0.7", "p 5": "session.new_split 0.5", "p 7": "session.new_split 0.3",
 		"p n": "session.new_split vertical", "p k": "block.close", "p q": "block.close",
 		"p z": "session.zoom_block", "w n": "session.new_window", "w k": "session.close_window",
-		"w q": "session.close_window",
+		"w q": "session.close_window", "w r": "session.set_window_label",
+		"s r": "session.set_label", "s k": "session.destroy", "s q": "session.destroy",
 	}
 	for _, b := range prefixBindings {
-		if b.keys == "d d" || b.keys == "[" { // no request; tested on their own
+		switch b.keys {
+		case "d d", "[", "s s", "s n": // no request, or one that needs a server
 			continue
 		}
 		t.Run(b.keys, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
 			press(a, b.keys)
+			if a.modal != nil { // answer the question or the prompt
+				typeKeys(a, "y")
+				if a.modal != nil {
+					a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Name: tide.KeyEnter}})
+				}
+			}
 			if len(*log) != 1 {
 				t.Fatalf("sent %d requests, want 1", len(*log))
 			}

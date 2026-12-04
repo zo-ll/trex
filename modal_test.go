@@ -21,3 +21,12 @@ func TestModalTakesKeysUntilDone(t *testing.T) {
 		t.Fatal("a key after the modal did not reach the program")
 	}
 }
+
+func TestCloseWindowAsksFirst(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	press(a, "w k")
+	typeKeys(a, "n")
+	if a.modal != nil || len(*log) != 0 {
+		t.Fatalf("open=%v sent=%v after no", a.modal != nil, *log)
+	}
+}

@@ -48,8 +48,14 @@ After `M-q`:
 | `p q` | Close the pane |
 | `p z` | Zoom the pane, or undo the zoom |
 | `w n` | New window |
-| `w k` | Close the window |
-| `w q` | Close the window |
+| `w r` | Rename the window |
+| `w k` | Close the window, after a question |
+| `w q` | Close the window, after a question |
+| `s s` | Pick a session and switch to it |
+| `s n` | New session |
+| `s r` | Rename the session |
+| `s k` | Destroy the session, after a question |
+| `s q` | Destroy the session, after a question |
 | `[` | Copy mode: move with vi keys, `v` selects, `y` or Enter copies, `q` quits |
 | `d d` | Detach |
 

@@ -21,8 +21,14 @@ var prefixBindings = []binding{
 	{"p q", "Close the pane", (*app).closePane},
 	{"p z", "Zoom the pane, or undo the zoom", func(a *app) { a.send("session.zoom_block", map[string]any{}) }},
 	{"w n", "New window", func(a *app) { a.send("session.new_window", map[string]any{"layout": newBlock()}) }},
-	{"w k", "Close the window", (*app).closeWindow},
-	{"w q", "Close the window", (*app).closeWindow},
+	{"w r", "Rename the window", (*app).renameWindow},
+	{"w k", "Close the window, after a question", (*app).closeWindow},
+	{"w q", "Close the window, after a question", (*app).closeWindow},
+	{"s s", "Pick a session and switch to it", (*app).pickSession},
+	{"s n", "New session", (*app).newSession},
+	{"s r", "Rename the session", (*app).renameSession},
+	{"s k", "Destroy the session, after a question", (*app).destroySession},
+	{"s q", "Destroy the session, after a question", (*app).destroySession},
 	{"[", "Copy mode: move with vi keys, `v` selects, `y` or Enter copies, `q` quits", (*app).enterCopy},
 	{"d d", "Detach", func(a *app) { a.quit = "detached" }},
 }
@@ -74,4 +80,12 @@ func (a *app) closePane() {
 	}
 }
 
-func (a *app) closeWindow() { a.send("session.close_window", map[string]any{}) }
+func (a *app) closeWindow() {
+	label := ""
+	if w := a.view.Active(); w != nil {
+		label = " " + w.Label
+	}
+	a.confirm("Close window"+label+"? Its programs end.", func() {
+		a.send("session.close_window", map[string]any{})
+	})
+}
