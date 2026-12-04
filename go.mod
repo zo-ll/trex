@@ -6,4 +6,4 @@ require github.com/coder/websocket v1.8.15
 
 require go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990
 
-require github.com/zo-ll/tide v0.1.2-0.20261204160000-236cd0204f27
+require github.com/zo-ll/tide v0.1.2-0.20261204164558-ba1cce36e0b6
