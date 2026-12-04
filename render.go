@@ -258,8 +258,8 @@ func (a *app) drawStatus(f *tide.Frame) {
 	// The right side (reconnect state, key table, messages) gets its space
 	// first, so a long window list cannot push it off a narrow screen.
 	right := a.msg
-	if a.copy != nil {
-		right = "[copy]"
+	if a.copy != nil { // a notice comes first: it may say why a selection ended
+		right = strings.TrimSpace(a.msg + " [copy]")
 	}
 	if a.prefix {
 		right = "[M-q " + a.seq + "]"
