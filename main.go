@@ -1171,7 +1171,7 @@ func (a *app) sendRelease(button int, d mouseDest) {
 	a.releases++
 	key, seq := owedKey{d.blockID, button}, a.releases
 	a.unconfirmed[key] = sentRelease{dest: d, seq: seq}
-	res := a.start("block.event", req)
+	res := a.start("block.event", req, releaseWait)
 	go func() {
 		select {
 		case err := <-res:
@@ -1237,13 +1237,30 @@ func (a *app) drainConfirms() {
 	}
 }
 
-// start sends a request in order and returns its later result.
-func (a *app) start(method string, payload map[string]any) <-chan error {
+// Time limits for the answer to a started request. Without an answer, a
+// replay would keep the settlement, and with it the program's mouse input,
+// stuck for as long as the connection stays open.
+const (
+	releaseWait = 10 * time.Second
+	replayWait  = 3 * time.Second
+)
+
+// start sends a request in order and returns its later result, which is an
+// error if no answer comes within wait.
+func (a *app) start(method string, payload map[string]any, wait time.Duration) <-chan error {
 	payload["session_id"] = a.sid
 	if a.startHook != nil {
 		return a.startHook(method, payload)
 	}
-	return a.c.Start(a.ctx, method, payload)
+	ctx, cancel := context.WithTimeout(a.ctx, wait)
+	res := a.c.Start(ctx, method, payload)
+	out := make(chan error, 1)
+	go func() {
+		err := <-res
+		cancel()
+		out <- err
+	}()
+	return out
 }
 
 // destRequest builds the block.event for a gesture's event, at the pane's
@@ -1318,7 +1335,7 @@ func (a *app) settleMouse() {
 			continue
 		}
 		a.settling = true
-		res := a.start("block.event", req)
+		res := a.start("block.event", req, replayWait)
 		go func() {
 			select {
 			case err := <-res:
