@@ -1,0 +1,92 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/zo-ll/trex/rexapi"
+)
+
+func (a *app) fetchView() {
+	if a.fetchIn {
+		a.fetchMore = true
+		return
+	}
+	a.fetchIn = true
+	c := a.c // read on the main loop, which is the only writer of a.c
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+		defer cancel()
+		var v rexapi.View
+		if err := c.Call(ctx, "session.view", map[string]any{"session_id": a.sid}, &v); err != nil {
+			a.viewCh <- nil
+			return
+		}
+		a.viewCh <- &v
+	}()
+}
+
+func (a *app) handleEvent(ev rexapi.Event) {
+	switch {
+	case ev.Type == "session_destroyed":
+		var p struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(ev.Payload, &p)
+		if p.SessionID == a.sid || ev.SessionID == a.sid {
+			a.quit = "session closed"
+		}
+	case ev.SessionID == a.sid && ev.Type == "block_closed":
+		var p struct {
+			BlockID string `json:"block_id"`
+		}
+		if json.Unmarshal(ev.Payload, &p) == nil {
+			a.forgetMouseFor(p.BlockID)
+		}
+		a.fetchView()
+	case ev.SessionID == a.sid && ev.Type != "block_event":
+		a.fetchView()
+	}
+}
+
+func (a *app) applyView(v *rexapi.View) {
+	a.view = v
+	if len(v.Windows) == 0 {
+		a.quit = "session has no windows"
+		return
+	}
+	// Close panes whose block left every window.
+	inView := map[string]bool{}
+	for _, w := range v.Windows {
+		for _, l := range w.Layers {
+			for _, lf := range l.Layout.Leaves() {
+				inView[lf.BlockID] = true
+			}
+		}
+	}
+	for id, p := range a.panes {
+		if !inView[id] {
+			p.close()
+			delete(a.panes, id)
+			delete(a.owned, id)
+		}
+	}
+	for id, po := range a.opening { // also stop opens that are still pending
+		if !inView[id] {
+			po.cancel()
+			delete(a.opening, id)
+		}
+	}
+	a.relayout()
+}
+
+func (a *app) focusedBlock() string {
+	if a.view == nil {
+		return ""
+	}
+	if w := a.view.Active(); w != nil {
+		return w.FocusedBlockID
+	}
+	return ""
+}
