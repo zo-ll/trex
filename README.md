@@ -35,7 +35,9 @@ rex server start
 | `M-q p k` / `p z` | Close / zoom the pane |
 | `M-q w n` / `w k` | New / close window |
 | `M-q d d` | Detach |
-| Click / wheel | Focus a pane / scroll back locally |
+| Click | Focus a pane |
+| Mouse in a program that asks for it (vim `mouse=a`, htop) | Goes to the program |
+| Wheel elsewhere, or Shift+mouse | Local scrollback; trex keeps the mouse |
 
 New shells get `DOTFILES_NO_AUTO_TMUX=1`, so a bashrc that attaches tmux
 can skip it inside Rex.
