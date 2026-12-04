@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -260,13 +261,22 @@ func (c *Control) Close() error { return c.ws.Close(websocket.StatusNormalClosur
 
 // Stream is an open data connection to one block's terminal. If its
 // WebSocket drops, Resume continues it on a new one without losing bytes.
+//
+// Read and Resume belong to one goroutine. Close may be called from any
+// goroutine, also while a Resume runs.
 type Stream struct {
-	ws       *websocket.Conn
+	mu     sync.Mutex
+	ws     *websocket.Conn // replaced by Resume
+	closed bool
+
 	sock     string
 	token    [16]byte // reconnect token from the latest WELCOME
 	received uint64   // stream bytes returned by Read, across connections
-	Nonce    uint64
+	Nonce    uint64   // set by the handshake; the same after a Resume
 }
+
+// ErrStreamClosed is returned by Resume after Close.
+var ErrStreamClosed = errors.New("stream closed")
 
 // RejectError is a REJECT answer to a data handshake.
 type RejectError struct{ Reason byte }
@@ -293,9 +303,16 @@ func (c *Control) OpenTerminal(ctx context.Context, ticket string) (*Stream, err
 // stream for a limited time; after that, or on a RejectError, open a new
 // stream with a new ticket.
 func (s *Stream) Resume(ctx context.Context) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return ErrStreamClosed
+	}
 	if s.ws != nil {
 		s.ws.CloseNow()
+		s.ws = nil // a Close during the handshake leaves the stream to it
 	}
+	s.mu.Unlock()
 	msg := make([]byte, 25)
 	msg[0] = 0x02
 	copy(msg[1:17], s.token[:])
@@ -330,6 +347,12 @@ func (s *Stream) handshake(ctx context.Context, first []byte) error {
 		ws.CloseNow()
 		return fmt.Errorf("bad data welcome (%d bytes)", len(b))
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed { // Close ran during the handshake: end the stream here
+		ws.Close(websocket.StatusNormalClosure, "")
+		return ErrStreamClosed
+	}
 	copy(s.token[:], b[1:17])
 	s.Nonce = binary.LittleEndian.Uint64(b[24:32])
 	s.ws = ws
@@ -340,7 +363,13 @@ func (s *Stream) handshake(ctx context.Context, first []byte) error {
 // bytes, even when the WebSocket delivered part of a message: Resume counts
 // only bytes that Read returned, so the server sends that part again.
 func (s *Stream) Read(ctx context.Context) ([]byte, error) {
-	_, b, err := s.ws.Read(ctx)
+	s.mu.Lock()
+	ws := s.ws
+	s.mu.Unlock()
+	if ws == nil { // a Resume failed, or Close ran
+		return nil, ErrStreamClosed
+	}
+	_, b, err := ws.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -366,5 +395,17 @@ func NewStreamRequired(err error) bool {
 	return websocket.CloseStatus(err) == websocket.StatusTryAgainLater
 }
 
-// Close ends the stream.
-func (s *Stream) Close() error { return s.ws.Close(websocket.StatusNormalClosure, "") }
+// Close ends the stream on the server. It is safe during a Resume: the
+// Resume then fails with ErrStreamClosed and closes its new WebSocket.
+func (s *Stream) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	if s.ws == nil {
+		return nil
+	}
+	return s.ws.Close(websocket.StatusNormalClosure, "")
+}
