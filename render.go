@@ -117,11 +117,19 @@ func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowItera
 				}
 				c.Ch = sb.String()
 			}
+			inverse := false
 			if st, err := rc.Style(); err == nil {
 				c.SGR = styleSGR(st)
+				inverse = st.Inverse()
 			}
 			if sel, err := rc.Selected(); err == nil && sel {
-				c.SGR += "\x1b[7m"
+				// The selection flips inverse video, so it also shows on
+				// text that is already inverse.
+				if inverse {
+					c.SGR += "\x1b[27m"
+				} else {
+					c.SGR += "\x1b[7m"
+				}
 			}
 			f.Set(r.x+x, r.y+y, c)
 			x++
