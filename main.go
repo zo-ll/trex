@@ -332,8 +332,14 @@ func (a *app) finishReconnect(c *rexapi.Control) {
 		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 		err := c.Call(ctx, "session.attach", map[string]any{"session_id": a.sid}, nil)
 		cancel()
-		if err != nil {
-			a.quit = "session lost after reconnect: " + err.Error()
+		var rerr *rexapi.Error
+		switch {
+		case errors.As(err, &rerr) && rerr.Code == "session_not_found":
+			a.quit = "session closed while disconnected"
+			return
+		case err != nil: // for example the connection dropped again
+			c.Close()
+			a.startReconnect()
 			return
 		}
 		a.owned = map[string]bool{} // claim panes again for the new client
