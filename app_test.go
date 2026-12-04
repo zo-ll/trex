@@ -77,3 +77,53 @@ func TestPaneSizesResentAfterReconnect(t *testing.T) {
 		t.Fatalf("relayout after a reconnect sent %d resizes, want 2", n)
 	}
 }
+
+// A block that leaves the view while its stream is still opening must not
+// get a pane, and the stream that opens late must be closed.
+func TestPendingOpenCancelledWhenBlockLeaves(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	delete(a.panes, "right") // "right" is still opening
+	workerCancelled := false
+	a.workers = 7
+	a.opening["right"] = pendingOpen{worker: 7, cancel: func() { workerCancelled = true }}
+
+	// The view changes: "right" is gone.
+	only := &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "left"}
+	v := *a.view
+	v.Windows = []rexapi.Window{{WindowID: "w", FocusedBlockID: "left",
+		Layers: []rexapi.Layer{{Kind: "tiled", Layout: only}}}}
+	a.applyView(&v)
+	if !workerCancelled {
+		t.Error("pending worker not cancelled when its block left the view")
+	}
+	if _, ok := a.opening["right"]; ok {
+		t.Error("pending open still tracked")
+	}
+
+	// The stream opens anyway, just after the cancel.
+	streamClosed := false
+	a.handlePane(paneMsg{blockID: "right", worker: 7, opened: true, cancel: func() { streamClosed = true }})
+	if !streamClosed {
+		t.Error("late stream of a removed block was not closed")
+	}
+	if _, ok := a.panes["right"]; ok {
+		t.Error("removed block got a pane")
+	}
+}
+
+// Data from a cancelled worker must not reach the pane its successor
+// feeds.
+func TestDataFromOldWorkerIgnored(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	p := a.panes["left"]
+	p.worker = 2
+	p.snap = []byte{}
+	a.handlePane(paneMsg{blockID: "left", worker: 1, data: []byte("GHOSTSNP")})
+	if len(p.snap) != 0 {
+		t.Fatal("data from an old worker reached the pane")
+	}
+	a.handlePane(paneMsg{blockID: "left", worker: 2, data: []byte("GHOSTSNP")})
+	if string(p.snap) != "GHOSTSNP" {
+		t.Fatal("data from the current worker did not reach the pane")
+	}
+}
