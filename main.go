@@ -95,11 +95,9 @@ func run(sock, label string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
-	c, err := rexapi.Dial(dctx, sock, "trex", version)
-	dcancel()
+	c, err := dial(ctx, sock)
 	if err != nil {
-		return fmt.Errorf("connect to %s: %w (is the server running? try: rex server start)", sock, err)
+		return err
 	}
 	defer c.Close()
 
@@ -202,6 +200,31 @@ func run(sock, label string) error {
 	io.WriteString(os.Stdout, "\x1b[0 q")
 	fmt.Fprintf(os.Stderr, "[%s]\n", a.quit)
 	return nil
+}
+
+// dial connects to the server. If the personal server is not running, it
+// starts it first, as the rex CLI does, because the server exits on its own
+// once it has no sessions.
+func dial(ctx context.Context, sock string) (*rexapi.Control, error) {
+	try := func() (*rexapi.Control, error) {
+		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return rexapi.Dial(dctx, sock, "trex", version)
+	}
+	c, err := try()
+	if err == nil {
+		return c, nil
+	}
+	if sock != rexapi.DefaultSocket() || !rexapi.AutostartAllowed() {
+		return nil, fmt.Errorf("connect to %s: %w", sock, err)
+	}
+	if serr := rexapi.StartServer(); serr != nil {
+		return nil, fmt.Errorf("connect to %s: %w; starting the server failed: %v", sock, err, serr)
+	}
+	if c, err = try(); err != nil {
+		return nil, fmt.Errorf("connect to %s after starting the server: %w", sock, err)
+	}
+	return c, nil
 }
 
 // pickSession finds the session named label, or the first session, creating
