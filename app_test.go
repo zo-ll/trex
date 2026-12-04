@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -317,54 +318,116 @@ func TestReleaseReachesProgramAfterWindowSwitch(t *testing.T) {
 	}
 }
 
+// settle runs settleMouse with calls that fail while failCalls > 0, and
+// applies the result as the main loop would. It returns the releases
+// confirmed in this round.
+func settle(t *testing.T, a *app, failCalls *int) []string {
+	t.Helper()
+	var confirmed []string
+	a.callHook = func(method string, p map[string]any) error {
+		if *failCalls > 0 {
+			*failCalls--
+			return errors.New("control connection closed")
+		}
+		confirmed = append(confirmed, buttons([]sent{{method, p}})...)
+		return nil
+	}
+	a.settleMouse()
+	if a.settling {
+		a.handleSettled(<-a.settleCh)
+	}
+	return confirmed
+}
+
+func mouseAppWithSettle(t *testing.T) (*app, *[]sent) {
+	a, log := mouseApp(t)
+	a.settleCh = make(chan settleResult, 1)
+	return a, log
+}
+
 // Pressed before a control drop, released during it: the program must get
 // the release once the connection is back.
 func TestReleaseDuringOutageIsSentAfterRecovery(t *testing.T) {
-	a, log := mouseApp(t)
+	a, log := mouseAppWithSettle(t)
 	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
-	a.reconnecting = true
+	a.beginOutage()
 	a.handleMouse(tide.Mouse{X: 3, Y: 2})
 	if got := buttons(*log); !reflect.DeepEqual(got, []string{"press:left"}) {
 		t.Fatalf("sent during the outage: %v", got)
 	}
 	a.reconnecting = false
-	a.settleMouse() // what finishReconnect does
-	want := []string{"press:left", "release:left"}
-	if got := buttons(*log); !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
+	fail := 0
+	if got := settle(t, a, &fail); !reflect.DeepEqual(got, []string{"release:left"}) {
+		t.Fatalf("settled %v, want [release:left]", got)
+	}
+	if len(a.owed) != 0 {
+		t.Fatalf("still owed: %v", a.owed)
 	}
 }
 
 // Pressed during the drop, released after it: the program never saw the
 // press, so it must not get the release.
 func TestPressDuringOutageNeverReachesProgram(t *testing.T) {
-	a, log := mouseApp(t)
-	a.reconnecting = true
+	a, log := mouseAppWithSettle(t)
+	a.beginOutage()
 	a.handleMouse(tide.Mouse{Press: true, Button: 2, X: 2, Y: 2})
 	a.reconnecting = false
-	a.settleMouse()
+	fail := 0
+	settled := settle(t, a, &fail)
 	a.handleMouse(tide.Mouse{Button: 2, X: 2, Y: 2})
-	if got := buttons(*log); len(got) != 0 {
+	if got := append(buttons(*log), settled...); len(got) != 0 {
 		t.Fatalf("program got %v for a press made during the outage", got)
 	}
 }
 
-// Still held when the connection comes back: the gesture is ended with a
-// release, and the real release later goes nowhere.
-func TestHeldAcrossOutageIsReleasedOnce(t *testing.T) {
-	a, log := mouseApp(t)
+// Released and pressed again during one outage: the new local press must
+// not erase the release the program is owed.
+func TestSecondPressDuringOutageKeepsOwedRelease(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
 	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
-	a.reconnecting = true
-	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 4, Y: 2})
+	a.beginOutage()
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2}) // a new click, same button
 	a.reconnecting = false
-	a.settleMouse()
-	a.handleMouse(tide.Mouse{X: 4, Y: 2})
-	want := []string{"press:left", "release:left"}
-	if got := buttons(*log); !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
+	fail := 0
+	if got := settle(t, a, &fail); !reflect.DeepEqual(got, []string{"release:left"}) {
+		t.Fatalf("settled %v, want [release:left]", got)
 	}
-	last := (*log)[len(*log)-1].payload["event"].(map[string]any)["payload"].(map[string]any)
-	if last["x"] != 4 { // the drag's last position (the left pane starts at column 0)
-		t.Fatalf("release at x=%v, want 4 (last drag position)", last["x"])
+	a.handleMouse(tide.Mouse{X: 2, Y: 2}) // the new click's release stays local
+	if got := buttons(*log); !reflect.DeepEqual(got, []string{"press:left"}) {
+		t.Fatalf("sent %v, want only the first press", got)
+	}
+}
+
+// The connection drops again while an owed release is on its way: it must
+// stay owed and go out after the next recovery.
+func TestOwedReleaseSurvivesSecondDrop(t *testing.T) {
+	a, _ := mouseAppWithSettle(t)
+	a.handleMouse(tide.Mouse{Press: true, Button: 2, X: 2, Y: 2})
+	a.beginOutage()
+	a.reconnecting = false
+	fail := 1
+	if got := settle(t, a, &fail); len(got) != 0 {
+		t.Fatalf("confirmed %v on a dropped connection", got)
+	}
+	a.beginOutage() // the second drop
+	a.reconnecting = false
+	if got := settle(t, a, &fail); !reflect.DeepEqual(got, []string{"release:right"}) {
+		t.Fatalf("settled %v after the second recovery, want [release:right]", got)
+	}
+	if len(a.owed) != 0 {
+		t.Fatalf("still owed: %v", a.owed)
+	}
+}
+
+// While owed releases are on their way, new presses stay with trex, so they
+// cannot reach the program before the releases.
+func TestNoNewProgramInputWhileSettling(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	a.settling = true
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	if got := buttons(*log); len(got) != 0 {
+		t.Fatalf("sent %v while settling", got)
 	}
 }
