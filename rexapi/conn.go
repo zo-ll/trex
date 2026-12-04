@@ -212,6 +212,13 @@ func (c *Control) Call(ctx context.Context, method string, payload, out any) err
 	c.mu.Lock()
 	c.pending[id] = ch
 	c.mu.Unlock()
+	// Forget the request on every way out, also on a timeout: a reply that
+	// comes later finds no entry and is dropped.
+	defer func() {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+	}()
 	var raw json.RawMessage
 	if payload != nil {
 		b, err := json.Marshal(payload)
@@ -222,9 +229,6 @@ func (c *Control) Call(ctx context.Context, method string, payload, out any) err
 	}
 	b, _ := json.Marshal(msg{Type: "request", ID: id, Method: method, Payload: raw})
 	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
-		c.mu.Lock()
-		delete(c.pending, id)
-		c.mu.Unlock()
 		return err
 	}
 	select {
