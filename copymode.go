@@ -167,8 +167,11 @@ func (a *app) dragSelect(d mouseDest, from, m tide.Mouse) {
 		return min(max(m.X-r.x, 0), r.w-1), int(sb.Offset) + min(max(m.Y-r.y, 0), r.h-1)
 	}
 	if a.copy == nil || !a.copy.mouse || a.copy.blockID != d.blockID {
-		if !m.Motion {
-			return // a click, not a drag: it copies nothing
+		// Only the first motion after the press starts a selection. A
+		// drag whose selection ended, by a resize or a key, stays ended
+		// until the next press.
+		if !m.Motion || from.Motion {
+			return
 		}
 		if a.copy != nil {
 			a.exitCopy() // a drag replaces a keyboard selection
