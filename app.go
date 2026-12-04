@@ -1,0 +1,79 @@
+package main
+
+import (
+	"context"
+	"io"
+	"sync"
+
+	"github.com/zo-ll/tide"
+	"github.com/zo-ll/trex/rexapi"
+	"go.mitchellh.com/libghostty"
+)
+
+type app struct {
+	ctx          context.Context
+	c            *rexapi.Control
+	cmu          sync.Mutex // guards c, which reconnect replaces
+	sock         string
+	reconnCh     chan reconnResult
+	reconnecting bool
+	reconnWG     sync.WaitGroup // the reconnect goroutine, waited for on quit
+	tt           *tide.Terminal
+	out          io.Writer
+	sid          string
+	view         *rexapi.View
+
+	panes     map[string]*pane
+	opening   map[string]pendingOpen // streams being opened, by block
+	workers   int                    // last stream worker ID handed out
+	owned     map[string]bool
+	dataCh    chan paneMsg
+	viewCh    chan *rexapi.View
+	fetchIn   bool
+	fetchMore bool
+
+	layout []placed
+	prev   *tide.Frame
+	dirty  bool
+	// held maps each held mouse button to where its press went; its drag
+	// and release go to the same place.
+	held map[int]mouseDest
+	// owed holds program gestures cut off by a control outage; each gets a
+	// release once the connection is back.
+	owed  map[owedKey]mouseDest
+	table string // key table after the prefix: "", "prefix", "p", "w", "d"
+	msg   string
+	quit  string
+
+	// Tests replace these; by default they send on the control connection
+	// and read the host terminal's size.
+	sendHook func(method string, payload map[string]any)
+	sizeHook func() tide.Size
+
+	ri *libghostty.RenderStateRowIterator
+	rc *libghostty.RenderStateRowCells
+}
+
+// control returns the current control connection. Stream goroutines call
+// it, so it is safe to use off the main loop.
+func (a *app) control() *rexapi.Control {
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	return a.c
+}
+
+func (a *app) send(method string, payload map[string]any) {
+	payload["session_id"] = a.sid
+	if a.sendHook != nil {
+		a.sendHook(method, payload)
+		return
+	}
+	a.c.Send(a.ctx, method, payload)
+}
+
+func (a *app) hostSize() tide.Size {
+	if a.sizeHook != nil {
+		return a.sizeHook()
+	}
+	return a.tt.Size()
+}
