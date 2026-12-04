@@ -291,7 +291,6 @@ func (a *app) connDone() <-chan struct{} {
 // purpose, and the user can still detach while trex waits.
 func (a *app) startReconnect() {
 	a.reconnecting = true
-	a.msg = "reconnecting…"
 	a.dirty = true
 	token := a.c.Token
 	go func() {
@@ -322,7 +321,6 @@ func (a *app) finishReconnect(c *rexapi.Control) {
 	a.c = c
 	a.cmu.Unlock()
 	a.reconnecting = false
-	a.msg = ""
 	a.dirty = true
 	if !c.Resumed {
 		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
@@ -714,6 +712,9 @@ func (a *app) drawStatus(f *tide.Frame) {
 		}
 	}
 	right := a.msg
+	if a.reconnecting {
+		right = "reconnecting…" // from the state, so a key cannot clear it
+	}
 	if a.table != "" {
 		right = "[M-q " + strings.TrimPrefix(a.table, "prefix") + "]"
 	}
