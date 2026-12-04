@@ -289,3 +289,30 @@ func TestStatusKeepsCombiningMarks(t *testing.T) {
 		t.Fatalf("cut at the base rune: end %d, cell %q", end, g.At(3, 0).Ch)
 	}
 }
+
+// A release after a window switch still reaches the program that got the
+// press, or it would stay in a drag.
+func TestReleaseReachesProgramAfterWindowSwitch(t *testing.T) {
+	a, log := mouseApp(t)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	// Switch to a second window; "left" is not shown any more.
+	other := &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "other"}
+	a.panes["other"] = &pane{blockID: "other"}
+	v := *a.view
+	v.Windows = append(append([]rexapi.Window(nil), v.Windows...), rexapi.Window{WindowID: "w2", FocusedBlockID: "other",
+		Layers: []rexapi.Layer{{Kind: "tiled", Layout: other}}})
+	v.ActiveWindowID = "w2"
+	a.applyView(&v)
+	if _, shown := a.placedBlock("left"); shown {
+		t.Fatal("test setup: left is still shown")
+	}
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	want := []string{"press:left", "release:left"}
+	if got := buttons(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	last := (*log)[len(*log)-1].payload
+	if last["block_id"] != "left" {
+		t.Fatalf("release went to %v, want left", last["block_id"])
+	}
+}
