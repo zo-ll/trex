@@ -95,15 +95,21 @@ type app struct {
 	settling bool
 	settleCh chan settleResult
 	retryCh  chan struct{} // a failed settlement asks to be retried
-	table    string        // key table after the prefix: "", "prefix", "p", "w", "d"
-	msg      string
-	quit     string
+	// unconfirmed holds releases sent to programs that the server has not
+	// confirmed yet; a control drop turns them into owed releases.
+	unconfirmed map[owedKey]sentRelease
+	releases    int // sequence number of the last release sent
+	confirmCh   chan releaseConfirm
+	table       string // key table after the prefix: "", "prefix", "p", "w", "d"
+	msg         string
+	quit        string
 
 	// Tests replace these; by default they send on the control connection
 	// and read the host terminal's size.
-	sendHook func(method string, payload map[string]any)
-	callHook func(method string, payload map[string]any) error
-	sizeHook func() tide.Size
+	sendHook  func(method string, payload map[string]any)
+	callHook  func(method string, payload map[string]any) error
+	startHook func(method string, payload map[string]any) <-chan error
+	sizeHook  func() tide.Size
 
 	ri *libghostty.RenderStateRowIterator
 	rc *libghostty.RenderStateRowCells
@@ -172,14 +178,15 @@ func run(sock, label string) error {
 
 	a = &app{
 		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid, sock: sock,
-		reconnCh: make(chan reconnResult),
-		settleCh: make(chan settleResult, 1),
-		retryCh:  make(chan struct{}, 1),
-		panes:    map[string]*pane{},
-		opening:  map[string]pendingOpen{},
-		owned:    map[string]bool{},
-		dataCh:   make(chan paneMsg, 256),
-		viewCh:   make(chan *rexapi.View, 4),
+		reconnCh:  make(chan reconnResult),
+		settleCh:  make(chan settleResult, 1),
+		retryCh:   make(chan struct{}, 1),
+		confirmCh: make(chan releaseConfirm, 16),
+		panes:     map[string]*pane{},
+		opening:   map[string]pendingOpen{},
+		owned:     map[string]bool{},
+		dataCh:    make(chan paneMsg, 256),
+		viewCh:    make(chan *rexapi.View, 4),
 	}
 	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
 		return err
@@ -248,6 +255,8 @@ func run(sock, label string) error {
 			a.finishReconnect(res)
 		case res := <-a.settleCh:
 			a.handleSettled(res)
+		case rc := <-a.confirmCh:
+			a.handleConfirm(rc)
 		case <-a.retryCh:
 			if !a.reconnecting {
 				a.settleMouse()
@@ -1118,11 +1127,77 @@ func (a *app) handleMouse(m tide.Mouse) {
 		if m.Motion {
 			d.last = m
 			a.held[m.Button] = d
-		} else {
-			delete(a.held, m.Button)
+			a.toDest(d, m)
+			return
 		}
-		a.toDest(d, m)
+		delete(a.held, m.Button)
+		d.last = m
+		a.sendRelease(m.Button, d)
 	}
+}
+
+// sentRelease is a release on its way to a program.
+type sentRelease struct {
+	dest mouseDest // last is the release itself
+	seq  int
+}
+
+type releaseConfirm struct {
+	key owedKey
+	seq int
+	err error
+}
+
+// sendRelease sends a program's button release in order with its other
+// mouse events, and keeps it as unconfirmed until the server answers. If
+// the connection drops first, oweReleases sends it again after recovery: a
+// repeated release is harmless, a lost one leaves the program in a drag.
+func (a *app) sendRelease(button int, d mouseDest) {
+	req, ok := a.destRequest(d, d.last)
+	if !ok {
+		return
+	}
+	if a.unconfirmed == nil {
+		a.unconfirmed = map[owedKey]sentRelease{}
+	}
+	a.releases++
+	key, seq := owedKey{d.blockID, button}, a.releases
+	a.unconfirmed[key] = sentRelease{dest: d, seq: seq}
+	res := a.start("block.event", req)
+	go func() {
+		a.confirmCh <- releaseConfirm{key: key, seq: seq, err: <-res}
+	}()
+}
+
+// handleConfirm forgets a release the server confirmed. A failed one stays
+// unconfirmed until a control drop makes it owed.
+func (a *app) handleConfirm(rc releaseConfirm) {
+	if u, ok := a.unconfirmed[rc.key]; ok && u.seq == rc.seq && rc.err == nil {
+		delete(a.unconfirmed, rc.key)
+	}
+}
+
+// start sends a request in order and returns its later result.
+func (a *app) start(method string, payload map[string]any) <-chan error {
+	payload["session_id"] = a.sid
+	if a.startHook != nil {
+		return a.startHook(method, payload)
+	}
+	return a.c.Start(a.ctx, method, payload)
+}
+
+// destRequest builds the block.event for a gesture's event, at the pane's
+// current position, or at its position from the press if it is hidden.
+// It fails if the program did not get the press or its block is gone.
+func (a *app) destRequest(d mouseDest, m tide.Mouse) (map[string]any, bool) {
+	if !d.program || a.panes[d.blockID] == nil {
+		return nil, false
+	}
+	pl, ok := a.placedBlock(d.blockID)
+	if !ok {
+		pl = d.at
+	}
+	return mouseRequest(pl, m)
 }
 
 // beginOutage marks the control connection as down.
@@ -1146,6 +1221,11 @@ func (a *app) oweReleases() {
 			delete(a.held, b)
 		}
 	}
+	// A release sent before the drop may not have arrived: send it again.
+	for k, u := range a.unconfirmed {
+		a.owed[k] = u.dest
+	}
+	a.unconfirmed = nil
 }
 
 // settleMouse sends every owed release and waits, off the UI loop, for the
@@ -1162,17 +1242,9 @@ func (a *app) settleMouse() {
 	}
 	var reqs []owedReq
 	for k, d := range a.owed {
-		if a.panes[d.blockID] == nil { // the block is gone
-			delete(a.owed, k)
-			continue
-		}
-		pl, ok := a.placedBlock(d.blockID)
-		if !ok {
-			pl = d.at
-		}
 		up := d.last
 		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = k.button, false, false, 0, 0
-		if req, ok := mouseRequest(pl, up); ok {
+		if req, ok := a.destRequest(d, up); ok { // fails if the block is gone
 			req["session_id"] = a.sid
 			reqs = append(reqs, owedReq{k, req})
 		} else {
@@ -1237,14 +1309,9 @@ func (a *app) callFunc() func(method string, payload map[string]any) error {
 // still gets the event, at the pane's position from the press, so a
 // program never keeps a button down that was released.
 func (a *app) toDest(d mouseDest, m tide.Mouse) {
-	if !d.program || a.panes[d.blockID] == nil { // the block was closed
-		return
+	if req, ok := a.destRequest(d, m); ok {
+		a.send("block.event", req)
 	}
-	pl, ok := a.placedBlock(d.blockID)
-	if !ok {
-		pl = d.at
-	}
-	a.forwardMouse(pl, m)
 }
 
 // paneAt returns the pane whose content area holds host cell x, y.
