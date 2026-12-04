@@ -1291,22 +1291,28 @@ func (a *app) destRequest(d mouseDest, m tide.Mouse) (map[string]any, bool) {
 // wait for the answers. It runs when trex quits.
 func (a *app) releaseAll(wait time.Duration) {
 	a.drainConfirms()
+	// One release per block and button. The newest gesture wins: a held
+	// one over an unconfirmed or owed release, so an older release cannot
+	// follow the current one.
+	last := map[owedKey]mouseDest{}
+	for k, o := range a.owed {
+		last[k] = o.dest
+	}
+	for k, u := range a.unconfirmed {
+		last[k] = u.dest
+	}
+	for b, d := range a.held {
+		if d.program {
+			last[owedKey{d.blockID, b}] = d
+		}
+	}
 	var results []<-chan error
-	send := func(button int, d mouseDest) {
+	for k, d := range last {
 		up := d.last
-		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = button, false, false, 0, 0
+		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = k.button, false, false, 0, 0
 		if req, ok := a.destRequest(d, up); ok {
 			results = append(results, a.start("block.event", req, wait))
 		}
-	}
-	for b, d := range a.held {
-		send(b, d)
-	}
-	for k, u := range a.unconfirmed {
-		send(k.button, u.dest)
-	}
-	for k, o := range a.owed {
-		send(k.button, o.dest)
 	}
 	deadline := time.After(wait)
 	for _, res := range results {
