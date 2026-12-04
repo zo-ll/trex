@@ -706,3 +706,22 @@ func recv[T any](t *testing.T, ch <-chan T, what string) T {
 		return zero
 	}
 }
+
+// On quit, a newer held gesture replaces an older unconfirmed release of
+// the same button: one release, at the newer position.
+func TestQuitSendsOneReleasePerButton(t *testing.T) {
+	a, log := mouseAppWithSettle(t)
+	controlledStarts(a, log) // the first release is never answered
+	a.handleMouse(tide.Mouse{Press: true, Button: 1, X: 30, Y: 7})
+	a.handleMouse(tide.Mouse{Button: 1, X: 30, Y: 7})
+	a.handleMouse(tide.Mouse{Press: true, Button: 1, X: 35, Y: 18})
+	before := len(*log)
+	a.releaseAll(10 * time.Millisecond)
+	quit := (*log)[before:]
+	if len(quit) != 1 {
+		t.Fatalf("sent %d releases on quit, want 1: %v", len(quit), buttons(quit))
+	}
+	if x := quit[0].payload["event"].(map[string]any)["payload"].(map[string]any)["x"]; x != 35 {
+		t.Fatalf("quit release at x=%v, want 35 (the newer press)", x)
+	}
+}
