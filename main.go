@@ -85,9 +85,9 @@ type app struct {
 	layout []placed
 	prev   *tide.Frame
 	dirty  bool
-	// grab is where a button press went; the drag and the release that
-	// belong to it go to the same place.
-	grab  mouseGrab
+	// held maps each held mouse button to where its press went; its drag
+	// and release go to the same place.
+	held  map[int]mouseDest
 	table string // key table after the prefix: "", "prefix", "p", "w", "d"
 	msg   string
 	quit  string
@@ -911,37 +911,29 @@ func (a *app) handleTable(k tide.Key) {
 	}
 }
 
-// mouseGrab records the destination of a held button.
-type mouseGrab struct {
-	active  bool
-	blockID string
-	program bool // the program got the press; false: trex kept it
+// mouseDest is where a button press went.
+type mouseDest struct {
+	blockID string // "" when the press was outside any pane
+	program bool   // the program got the press; false: trex kept it
 }
 
-// handleMouse routes a mouse event. A press decides who gets the gesture:
-// the program in the pane, if it tracks the mouse and Shift is up, or trex.
-// The drag and release of that press follow it, even outside the pane. The
-// wheel is routed on its own, by position, so Shift+wheel always scrolls
-// locally, also during a drag.
+// handleMouse routes a mouse event. A press decides where that button's
+// gesture goes: to the program in the pane, if it tracks the mouse and
+// Shift is up, or to trex. Each button's drag and release follow its own
+// press, even outside the pane, and a release or drag with no press we saw
+// goes nowhere. The wheel is routed on its own, by position, so Shift+wheel
+// always scrolls locally, also during a drag.
 func (a *app) handleMouse(m tide.Mouse) {
-	shift := m.Mods&tide.ModShift != 0
-	if m.Wheel == 0 && a.grab.active {
-		if a.grab.program {
-			if pl, ok := a.placedBlock(a.grab.blockID); ok {
-				a.forwardMouse(pl, m)
-			}
-		}
-		if !m.Press { // the release ends the gesture
-			a.grab = mouseGrab{}
-		}
-		return
+	if a.held == nil {
+		a.held = map[int]mouseDest{}
 	}
-	pl, ok := a.paneAt(m.X, m.Y)
-	if !ok {
-		return
+	pl, inPane := a.paneAt(m.X, m.Y)
+	var p *pane
+	if inPane {
+		p = a.panes[pl.blockID]
 	}
-	p := a.panes[pl.blockID]
-	toProgram := p != nil && p.mouseTracking() && !shift
+	toProgram := p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0
+
 	switch {
 	case m.Wheel != 0:
 		if toProgram {
@@ -951,17 +943,39 @@ func (a *app) handleMouse(m tide.Mouse) {
 			a.dirty = true
 		}
 	case m.Press && !m.Motion:
-		if m.Button == 0 && pl.blockID != a.focusedBlock() {
-			a.send("session.focus_block", map[string]any{"block_id": pl.blockID})
+		d := mouseDest{}
+		if inPane {
+			d = mouseDest{blockID: pl.blockID, program: toProgram}
+			if m.Button == 0 && pl.blockID != a.focusedBlock() {
+				a.send("session.focus_block", map[string]any{"block_id": pl.blockID})
+			}
 		}
-		a.grab = mouseGrab{active: true, blockID: pl.blockID, program: toProgram}
+		a.held[m.Button] = d
+		a.toDest(d, m)
+	case m.Motion && m.Button == 3: // hover, no button held
 		if toProgram {
 			a.forwardMouse(pl, m)
 		}
-	case m.Motion && toProgram:
-		a.forwardMouse(pl, m) // hover, for programs that track any motion
+	default: // a drag or a release of a held button
+		d, ok := a.held[m.Button]
+		if !ok {
+			return
+		}
+		if !m.Motion {
+			delete(a.held, m.Button)
+		}
+		a.toDest(d, m)
 	}
-	// A release without a press we saw goes nowhere.
+}
+
+// toDest forwards m to the program a press went to, if it went to one.
+func (a *app) toDest(d mouseDest, m tide.Mouse) {
+	if !d.program {
+		return
+	}
+	if pl, ok := a.placedBlock(d.blockID); ok {
+		a.forwardMouse(pl, m)
+	}
 }
 
 // paneAt returns the pane whose content area holds host cell x, y.
