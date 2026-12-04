@@ -120,6 +120,9 @@ func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowItera
 			if st, err := rc.Style(); err == nil {
 				c.SGR = styleSGR(st)
 			}
+			if sel, err := rc.Selected(); err == nil && sel {
+				c.SGR += "\x1b[7m"
+			}
 			f.Set(r.x+x, r.y+y, c)
 			x++
 		}
@@ -194,6 +197,11 @@ func (a *app) render() {
 		}
 		drawPane(f, p, pl.r, a.ri, a.rc, pl.blockID == focused, &f.Cursor)
 	}
+	if p := a.copyPane(); p != nil {
+		if pl, ok := a.placedBlock(p.blockID); ok {
+			f.Cursor, _ = a.copyCursor(p, pl.r)
+		}
+	}
 	a.drawStatus(f)
 	if a.prefix {
 		f.Cursor.Visible = false
@@ -239,6 +247,9 @@ func (a *app) drawStatus(f *tide.Frame) {
 	// The right side (reconnect state, key table, messages) gets its space
 	// first, so a long window list cannot push it off a narrow screen.
 	right := a.msg
+	if a.copy != nil {
+		right = "[copy]"
+	}
 	if a.prefix {
 		right = "[M-q " + a.seq + "]"
 	}
