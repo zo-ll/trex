@@ -22,7 +22,6 @@ type pane struct {
 	rs      *libghostty.RenderState
 	pending []byte // stream bytes held back because they may start a Rex APC
 
-	exited  bool
 	reqCols int // size last requested with terminal.resize
 	reqRows int
 	cancel  func()
@@ -184,12 +183,11 @@ func partialSuffix(b, m []byte) int {
 
 func (p *pane) handleRex(js []byte) {
 	var m struct {
-		Type     string `json:"type"`
-		Cols     uint16 `json:"cols"`
-		Rows     uint16 `json:"rows"`
-		CellW    uint32 `json:"cell_width_px"`
-		CellH    uint32 `json:"cell_height_px"`
-		ExitCode int    `json:"exit_code"`
+		Type  string `json:"type"`
+		Cols  uint16 `json:"cols"`
+		Rows  uint16 `json:"rows"`
+		CellW uint32 `json:"cell_width_px"`
+		CellH uint32 `json:"cell_height_px"`
 	}
 	if json.Unmarshal(js, &m) != nil {
 		return
@@ -199,7 +197,5 @@ func (p *pane) handleRex(js []byte) {
 		if m.Cols > 0 && m.Rows > 0 {
 			_ = p.term.Resize(m.Cols, m.Rows, m.CellW, m.CellH)
 		}
-	case "child_exited":
-		p.exited = true
 	}
 }
