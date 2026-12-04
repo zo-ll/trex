@@ -836,17 +836,23 @@ func (a *app) drawStatus(f *tide.Frame) {
 	}
 }
 
-// textUpTo writes s from column x, but only the runes that end before
-// column limit, and returns the column after the last one written.
+// textUpTo writes the longest prefix of s that ends before column limit,
+// from column x, and returns the column after it. It writes the prefix in
+// one Frame.Text call, so combining marks stay on their base rune.
 func textUpTo(f *tide.Frame, x, y, limit int, s, sgr string) int {
-	for _, r := range s {
-		w := tide.DisplayWidth(string(r))
-		if x+w > limit {
+	end, w := 0, x
+	for i, r := range s {
+		rw := tide.DisplayWidth(string(r))
+		if w+rw > limit {
 			break
 		}
-		x = f.Text(x, y, string(r), sgr)
+		w += rw
+		end = i + len(string(r))
 	}
-	return x
+	if end == 0 {
+		return x
+	}
+	return f.Text(x, y, s[:end], sgr)
 }
 
 func (a *app) send(method string, payload map[string]any) {

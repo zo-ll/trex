@@ -270,3 +270,22 @@ func TestStatusKeepsReconnectVisibleWhenNarrow(t *testing.T) {
 		t.Fatalf("status is %d cells, want 32", n)
 	}
 }
+
+func TestStatusKeepsCombiningMarks(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.view.Windows[0].Label = "Café"
+	f := tide.NewFrame(40, 3)
+	a.drawStatus(f)
+	var sb strings.Builder
+	for x := 0; x < 40; x++ {
+		sb.WriteString(f.At(x, 2).Ch)
+	}
+	if !strings.Contains(sb.String(), "Café") {
+		t.Fatalf("status %q lost the combining mark", sb.String())
+	}
+	// Cut right after the base rune: the mark must come along with it.
+	g := tide.NewFrame(10, 1)
+	if end := textUpTo(g, 0, 0, 4, "Café!", ""); end != 4 || g.At(3, 0).Ch != "é" {
+		t.Fatalf("cut at the base rune: end %d, cell %q", end, g.At(3, 0).Ch)
+	}
+}
