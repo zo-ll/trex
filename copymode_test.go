@@ -52,6 +52,25 @@ func TestCopyModeCopiesSelection(t *testing.T) {
 	}
 }
 
+// A resize reflows the lines: copy mode clears the selection instead of
+// copying other text, and keeps the keys from the program.
+func TestResizeClearsCopySelection(t *testing.T) {
+	a, out := copyApp(t)
+	var log []sent
+	a.sendHook = func(m string, p map[string]any) { log = append(log, sent{m, p}) }
+	press(a, "[")
+	typeKeys(a, "kvl")
+	_ = a.panes["left"].term.Resize(20, 24, 8, 16)
+	typeKeys(a, "l")
+	if a.copy == nil || a.copy.sel || out.Len() != 0 || len(log) != 0 {
+		t.Fatalf("copy mode on: %v; copied %q, sent %v", a.copy != nil, out.String(), log)
+	}
+	typeKeys(a, "kvy") // a new selection works
+	if out.Len() == 0 {
+		t.Fatal("a new selection after the resize copied nothing")
+	}
+}
+
 func TestCopyModeScrollsToTheCursor(t *testing.T) {
 	a, _ := copyApp(t)
 	p := a.panes["left"]

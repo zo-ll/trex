@@ -14,10 +14,13 @@ type copyMode struct {
 	sel     bool // v was pressed; the selection runs from ax, ay to x, y
 	ax, ay  int
 	mouse   bool // a drag started it, and the focus may still be on its way
+	size    [2]uint16
 }
 
 // copyPane returns the pane in copy mode, and ends copy mode if that pane
-// lost the focus or went away.
+// lost the focus or went away. A resize reflows the lines, so the saved
+// positions point at other text: keyboard copy mode then starts again at
+// the terminal cursor, without a selection, and a drag ends.
 func (a *app) copyPane() *pane {
 	if a.copy == nil {
 		return nil
@@ -27,7 +30,22 @@ func (a *app) copyPane() *pane {
 		a.exitCopy()
 		return nil
 	}
+	if termSize(p) != a.copy.size {
+		mouse := a.copy.mouse
+		a.exitCopy()
+		a.status("selection cleared: the pane was resized")
+		if mouse {
+			return nil
+		}
+		a.enterCopy()
+	}
 	return p
+}
+
+func termSize(p *pane) [2]uint16 {
+	cols, _ := p.term.Cols()
+	rows, _ := p.term.Rows()
+	return [2]uint16{cols, rows}
 }
 
 func (a *app) enterCopy() {
@@ -42,7 +60,7 @@ func (a *app) enterCopy() {
 	rows, _ := p.term.Rows()
 	cx, _ := p.term.CursorX()
 	cy, _ := p.term.CursorY()
-	a.copy = &copyMode{blockID: p.blockID, x: int(cx), y: int(sb.Total) - int(rows) + int(cy)}
+	a.copy = &copyMode{blockID: p.blockID, x: int(cx), y: int(sb.Total) - int(rows) + int(cy), size: termSize(p)}
 	a.dirty = true
 	a.moveCopy(p, 0, 0)
 }
@@ -156,7 +174,9 @@ func (a *app) dragSelect(d mouseDest, from, m tide.Mouse) {
 			a.exitCopy() // a drag replaces a keyboard selection
 		}
 		x, y := cell(from)
-		a.copy = &copyMode{blockID: d.blockID, x: x, y: y, sel: true, ax: x, ay: y, mouse: true}
+		a.copy = &copyMode{blockID: d.blockID, x: x, y: y, sel: true, ax: x, ay: y, mouse: true, size: termSize(p)}
+	} else if a.copyPane() == nil {
+		return // resized during the drag
 	}
 	x, y := cell(m)
 	a.moveCopy(p, x-a.copy.x, y-a.copy.y)
