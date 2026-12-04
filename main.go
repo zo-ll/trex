@@ -560,6 +560,7 @@ func (a *app) applyView(v *rexapi.View) {
 			delete(a.owned, id)
 		}
 	}
+	a.forgetMouseFor(inView)
 	for id, po := range a.opening { // also stop opens that are still pending
 		if !inView[id] {
 			po.cancel()
@@ -1182,14 +1183,36 @@ func (a *app) sendRelease(button int, d mouseDest) {
 // owed entry only if that is still the same release (same seq), not a
 // newer gesture of the same button.
 func (a *app) handleConfirm(rc releaseConfirm) {
-	if rc.err != nil {
-		return
+	var rerr *rexapi.Error
+	if rc.err != nil && !(errors.As(rc.err, &rerr) && rerr.Status == 404) {
+		return // not delivered; a control drop will make it owed
 	}
+	// Delivered, or its block is gone (404): either way it is done.
 	if u, ok := a.unconfirmed[rc.key]; ok && u.seq == rc.seq {
 		delete(a.unconfirmed, rc.key)
 	}
 	if o, ok := a.owed[rc.key]; ok && o.seq != 0 && o.seq == rc.seq {
 		delete(a.owed, rc.key)
+	}
+}
+
+// forgetMouseFor drops held, unconfirmed and owed mouse state for blocks
+// that are no longer in the view: their releases have nowhere to go.
+func (a *app) forgetMouseFor(inView map[string]bool) {
+	for b, d := range a.held {
+		if d.blockID != "" && !inView[d.blockID] {
+			delete(a.held, b)
+		}
+	}
+	for k := range a.unconfirmed {
+		if !inView[k.blockID] {
+			delete(a.unconfirmed, k)
+		}
+	}
+	for k := range a.owed {
+		if !inView[k.blockID] {
+			delete(a.owed, k)
+		}
 	}
 }
 
