@@ -92,6 +92,18 @@ func dragLines(a *app, mods tide.Mods) {
 	a.handleMouse(tide.Mouse{X: 2, Y: y + 1, Mods: mods})
 }
 
+// A click in keyboard copy mode must not copy the keyboard selection.
+func TestClickDoesNotCopyKeyboardSelection(t *testing.T) {
+	a, out := copyApp(t)
+	press(a, "[")
+	typeKeys(a, "kvl")
+	a.handleMouse(tide.Mouse{Press: true, X: 1, Y: 2})
+	a.handleMouse(tide.Mouse{X: 1, Y: 2})
+	if out.Len() != 0 {
+		t.Fatalf("a click copied %q", out.String())
+	}
+}
+
 func TestDragCopiesSelection(t *testing.T) {
 	a, out := copyApp(t)
 	dragLines(a, 0)

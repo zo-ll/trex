@@ -148,9 +148,12 @@ func (a *app) dragSelect(d mouseDest, from, m tide.Mouse) {
 	cell := func(m tide.Mouse) (int, int) {
 		return min(max(m.X-r.x, 0), r.w-1), int(sb.Offset) + min(max(m.Y-r.y, 0), r.h-1)
 	}
-	if a.copy == nil || a.copy.blockID != d.blockID {
+	if a.copy == nil || !a.copy.mouse || a.copy.blockID != d.blockID {
 		if !m.Motion {
-			return // a click, not a drag
+			return // a click, not a drag: it copies nothing
+		}
+		if a.copy != nil {
+			a.exitCopy() // a drag replaces a keyboard selection
 		}
 		x, y := cell(from)
 		a.copy = &copyMode{blockID: d.blockID, x: x, y: y, sel: true, ax: x, ay: y, mouse: true}
