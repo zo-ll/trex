@@ -57,6 +57,17 @@ func (p *pane) mouseTracking() bool {
 	return false
 }
 
+// showsHistory reports whether the user scrolled the pane into its local
+// scrollback. The program does not know about that: it would read mouse
+// positions on its live screen, not on the history trex shows.
+func (p *pane) showsHistory() bool {
+	if !p.ready() {
+		return false
+	}
+	live, err := p.term.ViewportActive()
+	return err == nil && !live
+}
+
 func (p *pane) close() {
 	if p.cancel != nil {
 		p.cancel()

@@ -1104,7 +1104,10 @@ func (a *app) handleMouse(m tide.Mouse) {
 	if inPane {
 		p = a.panes[pl.blockID]
 	}
-	toProgram := p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0
+	// While the pane shows local scrollback, new gestures stay with trex:
+	// the program would act at the same cell of its live screen, which the
+	// user cannot see. The wheel then scrolls the scrollback, also back down.
+	toProgram := p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0 && !p.showsHistory()
 	if a.reconnecting || a.settling || len(a.owed) > 0 {
 		// Nothing new reaches a program while the connection is down or
 		// releases are still owed: those must arrive first.
