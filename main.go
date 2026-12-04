@@ -515,11 +515,30 @@ func (a *app) streamPane(blockID string) {
 			break
 		}
 		if err = resume(ctx, s); err != nil && ctx.Err() == nil {
-			s, err = open() // too late to resume: start over
+			s, err = reopen(ctx, open) // too late to resume: start over
 		}
 	}
 	cancel()
 	a.dataCh <- paneMsg{blockID: blockID, err: err}
+}
+
+// reopen retries open until it works, the block is gone, or ctx ends. It
+// waits through a control reconnect, during which data.connect fails.
+func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.Stream, error) {
+	wait := 250 * time.Millisecond
+	for {
+		s, err := open()
+		var rerr *rexapi.Error
+		if err == nil || ctx.Err() != nil || (errors.As(err, &rerr) && rerr.Status == 404) {
+			return s, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 5*time.Second)
+	}
 }
 
 // resume retries Stream.Resume while the server may still hold the stream,
