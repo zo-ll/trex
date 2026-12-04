@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
+	"github.com/zo-ll/tide"
 	"github.com/zo-ll/trex/rexapi"
 )
 
@@ -90,4 +93,129 @@ func (a *app) focusedBlock() string {
 		return w.FocusedBlockID
 	}
 	return ""
+}
+
+// pickSession lists the sessions in a picker and switches to the one the
+// user picks.
+func (a *app) pickSession() {
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		var list struct {
+			Sessions []struct {
+				ID    string `json:"session_id"`
+				Label string `json:"label"`
+			} `json:"sessions"`
+		}
+		err := c.Call(ctx, "session.list", map[string]any{}, &list)
+		return func() {
+			if err != nil {
+				a.status("sessions: " + err.Error())
+				return
+			}
+			p := &tide.Picker{Title: "Sessions"}
+			ids := map[string]string{}
+			for i, s := range list.Sessions {
+				item := fmt.Sprintf("%d  %s", i+1, s.Label)
+				if s.ID == a.sid {
+					item += "  (this one)"
+				}
+				p.Items = append(p.Items, item)
+				ids[item] = s.ID
+			}
+			a.open(p, func(ok bool) {
+				if ok {
+					a.switchSession(ids[p.Choice()])
+				}
+			})
+		}
+	})
+}
+
+// newSession asks for a label, creates a session with one shell, and
+// switches to it. An empty label lets the server choose one.
+func (a *app) newSession() {
+	a.prompt("New session", "", func(label string) {
+		a.later(func(ctx context.Context, c *rexapi.Control) func() {
+			req := map[string]any{"initial_windows": []any{map[string]any{"layout": newBlock()}}}
+			if label = strings.TrimSpace(label); label != "" {
+				req["label"] = label
+			}
+			var created struct {
+				SessionID string `json:"session_id"`
+			}
+			err := c.Call(ctx, "session.create", req, &created)
+			return func() {
+				if err != nil {
+					a.status("new session: " + err.Error())
+					return
+				}
+				a.switchSession(created.SessionID)
+			}
+		})
+	})
+}
+
+// switchSession attaches to session sid and then leaves the current one,
+// which keeps running.
+func (a *app) switchSession(sid string) {
+	if sid == "" || sid == a.sid {
+		return
+	}
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		var att struct {
+			View rexapi.View `json:"view"`
+		}
+		err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &att)
+		return func() {
+			if err != nil {
+				a.status("attach: " + err.Error())
+				return
+			}
+			a.enterSession(sid, &att.View)
+		}
+	})
+}
+
+// enterSession shows session sid, to which the connection is attached by
+// now. Held mouse buttons get their releases while the old session is
+// still attached; then the connection detaches from it.
+func (a *app) enterSession(sid string, v *rexapi.View) {
+	a.releaseAll()
+	a.held = nil
+	if a.copy != nil {
+		a.exitCopy()
+	}
+	old := a.sid
+	a.sid = sid
+	a.applyView(v)
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		_ = c.Call(ctx, "session.detach", map[string]any{"session_id": old}, nil)
+		return func() {}
+	})
+}
+
+func (a *app) renameSession() {
+	a.prompt("Rename session", a.view.Label, func(label string) {
+		a.send("session.set_label", map[string]any{"label": label})
+	})
+}
+
+func (a *app) renameWindow() {
+	w := a.view.Active()
+	if w == nil {
+		return
+	}
+	a.prompt("Rename window", w.Label, func(label string) {
+		a.send("session.set_window_label", map[string]any{"window_id": w.WindowID, "label": label})
+	})
+}
+
+func (a *app) destroySession() {
+	a.confirm("Destroy session "+a.view.Label+"? Its programs end.", func() {
+		a.send("session.destroy", map[string]any{})
+	})
+}
+
+func (a *app) status(msg string) {
+	a.msg = msg
+	a.dirty = true
 }

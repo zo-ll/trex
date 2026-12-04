@@ -156,7 +156,8 @@ func run(sock, label string) error {
 				a.fetchMore = false
 				a.fetchView()
 			}
-			if v != nil && (a.view == nil || v.Revision >= a.view.Revision) {
+			// A view fetched before a session switch is of the old session.
+			if v != nil && v.SessionID == a.sid && (a.view == nil || v.Revision >= a.view.Revision) {
 				a.applyView(v)
 			}
 		case ev := <-a.c.Events:
