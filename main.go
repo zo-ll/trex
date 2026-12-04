@@ -337,11 +337,18 @@ func (a *app) finishReconnect(c *rexapi.Control) {
 			return
 		}
 		a.owned = map[string]bool{} // claim panes again for the new client
-		for _, p := range a.panes {
-			p.reqCols, p.reqRows = 0, 0 // and send their sizes again
-		}
 	}
+	// Sizes sent while the connection was down were lost, even when the
+	// server resumed this client, so send every pane size again.
+	a.forgetPaneSizes()
 	a.fetchView()
+}
+
+// forgetPaneSizes makes the next relayout send every pane's size.
+func (a *app) forgetPaneSizes() {
+	for _, p := range a.panes {
+		p.reqCols, p.reqRows = 0, 0
+	}
 }
 
 // control returns the current control connection. Stream goroutines call
