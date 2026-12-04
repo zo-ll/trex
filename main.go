@@ -120,7 +120,7 @@ func run(sock, label string) error {
 		return err
 	}
 	tt.EnterAltScreen()
-	tt.EnableMouse()
+	tt.EnableMouseDrag()
 	tt.EnableKittyKeys(tide.KittyDisambiguate)
 	defer func() {
 		io.WriteString(os.Stdout, "\x1b[0 q\x1b[0m")
