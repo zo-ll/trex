@@ -1165,7 +1165,14 @@ func (a *app) sendRelease(button int, d mouseDest) {
 	a.unconfirmed[key] = sentRelease{dest: d, seq: seq}
 	res := a.start("block.event", req)
 	go func() {
-		a.confirmCh <- releaseConfirm{key: key, seq: seq, err: <-res}
+		select {
+		case err := <-res:
+			select {
+			case a.confirmCh <- releaseConfirm{key: key, seq: seq, err: err}:
+			case <-a.ctx.Done(): // the UI loop has ended
+			}
+		case <-a.ctx.Done():
+		}
 	}()
 }
 

@@ -22,8 +22,10 @@ type sent struct {
 func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) {
 	t.Helper()
 	var log []sent
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel) // ends the app's goroutines, as quitting does
 	a := &app{
-		ctx:     context.Background(),
+		ctx:     ctx,
 		sid:     "session:test",
 		panes:   map[string]*pane{},
 		opening: map[string]pendingOpen{},
