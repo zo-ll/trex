@@ -55,10 +55,13 @@ func (a *app) prompt(title, initial string, then func(text string)) {
 	})
 }
 
-// call sends a request for the current session off the main loop, and
-// then runs then with its error on the main loop. Tests see it as a send.
+// call sends a request off the main loop, for the current session unless
+// payload names one, and then runs then with its error on the main loop.
+// Tests see it as a send.
 func (a *app) call(method string, payload map[string]any, then func(error)) {
-	payload["session_id"] = a.sid
+	if payload["session_id"] == nil {
+		payload["session_id"] = a.sid
+	}
 	if a.sendHook != nil {
 		a.sendHook(method, payload)
 		then(nil)

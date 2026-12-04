@@ -177,8 +177,10 @@ func (a *app) switchSession(sid string) {
 
 // enterSession shows session sid, to which the connection is attached by
 // now. Held mouse buttons get their releases while the old session is
-// still attached; then the connection detaches from it.
+// still attached; then the connection detaches from it. An open modal
+// asked about the old session, so it closes without an answer.
 func (a *app) enterSession(sid string, v *rexapi.View) {
+	a.modal = nil
 	a.releaseAll()
 	a.held = nil
 	if a.copy != nil {
@@ -187,10 +189,7 @@ func (a *app) enterSession(sid string, v *rexapi.View) {
 	old := a.sid
 	a.sid = sid
 	a.applyView(v)
-	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		_ = c.Call(ctx, "session.detach", map[string]any{"session_id": old}, nil)
-		return func() {}
-	})
+	a.call("session.detach", map[string]any{"session_id": old}, func(error) {})
 }
 
 func (a *app) renameSession() {
@@ -223,8 +222,11 @@ func (a *app) rename(title, label, method string, args map[string]any) {
 }
 
 func (a *app) destroySession() {
+	sid := a.sid
 	a.confirm("Destroy session "+a.view.Label+"? Its programs end.", func() {
-		a.send("session.destroy", map[string]any{})
+		if sid == a.sid { // never another session than the one named
+			a.send("session.destroy", map[string]any{})
+		}
 	})
 }
 
