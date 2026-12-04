@@ -87,14 +87,22 @@ type app struct {
 	dirty  bool
 	// held maps each held mouse button to where its press went; its drag
 	// and release go to the same place.
-	held  map[int]mouseDest
-	table string // key table after the prefix: "", "prefix", "p", "w", "d"
-	msg   string
-	quit  string
+	held map[int]mouseDest
+	// owed holds program gestures cut off by a control outage: each needs
+	// a release, confirmed by the server, before the program gets new
+	// mouse input. settling is true while those releases are on their way.
+	owed     map[owedKey]mouseDest
+	settling bool
+	settleCh chan settleResult
+	retryCh  chan struct{} // a failed settlement asks to be retried
+	table    string        // key table after the prefix: "", "prefix", "p", "w", "d"
+	msg      string
+	quit     string
 
 	// Tests replace these; by default they send on the control connection
 	// and read the host terminal's size.
 	sendHook func(method string, payload map[string]any)
+	callHook func(method string, payload map[string]any) error
 	sizeHook func() tide.Size
 
 	ri *libghostty.RenderStateRowIterator
@@ -165,6 +173,8 @@ func run(sock, label string) error {
 	a = &app{
 		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid, sock: sock,
 		reconnCh: make(chan reconnResult),
+		settleCh: make(chan settleResult, 1),
+		retryCh:  make(chan struct{}, 1),
 		panes:    map[string]*pane{},
 		opening:  map[string]pendingOpen{},
 		owned:    map[string]bool{},
@@ -236,6 +246,12 @@ func run(sock, label string) error {
 			a.startReconnect()
 		case res := <-a.reconnCh:
 			a.finishReconnect(res)
+		case res := <-a.settleCh:
+			a.handleSettled(res)
+		case <-a.retryCh:
+			if !a.reconnecting {
+				a.settleMouse()
+			}
 		case <-resize:
 			a.relayout()
 		case <-tick.C:
@@ -402,8 +418,7 @@ func recoverOn(ctx context.Context, c liveCaller, sid string, attach bool, wait 
 // user can still detach and the screen still redraws while it waits. It
 // does not start the server: someone may have stopped it on purpose.
 func (a *app) startReconnect() {
-	a.reconnecting = true
-	a.dirty = true
+	a.beginOutage()
 	token := a.c.Token
 	a.reconnWG.Add(1)
 	go func() {
@@ -1037,9 +1052,18 @@ type mouseDest struct {
 	program bool   // the program got the press; false: trex kept it
 	at      placed // where the pane was at the press
 	last    tide.Mouse
-	// released: the button went up while the connection was down; the
-	// release is still owed to the program.
-	released bool
+}
+
+// owedKey names a program gesture that still needs its release.
+type owedKey struct {
+	blockID string
+	button  int
+}
+
+// settleResult reports which owed releases the server confirmed.
+type settleResult struct {
+	done []owedKey // confirmed, or their block is gone
+	lost bool      // the connection failed; the rest stay owed
 }
 
 // handleMouse routes a mouse event. A press decides where that button's
@@ -1058,9 +1082,9 @@ func (a *app) handleMouse(m tide.Mouse) {
 		p = a.panes[pl.blockID]
 	}
 	toProgram := p != nil && p.mouseTracking() && m.Mods&tide.ModShift == 0
-	if a.reconnecting {
-		// Nothing reaches a program while the connection is down. New
-		// gestures stay with trex; settleMouse ends the old ones later.
+	if a.reconnecting || a.settling || len(a.owed) > 0 {
+		// Nothing new reaches a program while the connection is down or
+		// releases are still owed: those must arrive first.
 		toProgram = false
 	}
 
@@ -1088,13 +1112,7 @@ func (a *app) handleMouse(m tide.Mouse) {
 		}
 	default: // a drag or a release of a held button
 		d, ok := a.held[m.Button]
-		if !ok || d.released {
-			return
-		}
-		if a.reconnecting && d.program {
-			// Keep the gesture for settleMouse, which sends its release.
-			d.last, d.released = m, !m.Motion
-			a.held[m.Button] = d
+		if !ok {
 			return
 		}
 		if m.Motion {
@@ -1107,19 +1125,111 @@ func (a *app) handleMouse(m tide.Mouse) {
 	}
 }
 
-// settleMouse runs after a reconnect, before new mouse input. Gestures that
-// went to a program before the connection dropped cannot go on: the
-// program may have missed their drags and releases. Release each at its
-// last position, so no program stays in a drag, and forget all buttons.
-func (a *app) settleMouse() {
+// beginOutage marks the control connection as down.
+func (a *app) beginOutage() {
+	a.reconnecting = true
+	a.dirty = true
+	a.oweReleases()
+}
+
+// oweReleases runs when the control connection drops. A gesture that went
+// to a program cannot go on: its drags and release would be lost. Move it
+// to the owed releases, which the program gets once the connection is
+// back. Gestures pressed later stay with trex, so they cannot replace one.
+func (a *app) oweReleases() {
+	if a.owed == nil {
+		a.owed = map[owedKey]mouseDest{}
+	}
 	for b, d := range a.held {
 		if d.program {
-			up := d.last
-			up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = b, false, false, 0, 0
-			a.toDest(d, up)
+			a.owed[owedKey{d.blockID, b}] = d
+			delete(a.held, b)
 		}
 	}
-	a.held = map[int]mouseDest{}
+}
+
+// settleMouse sends every owed release and waits, off the UI loop, for the
+// server to confirm each one; handleSettled forgets the confirmed ones. A
+// release that fails stays owed, and the next recovery sends it again. A
+// repeated release is harmless; a lost one leaves a program in a drag.
+func (a *app) settleMouse() {
+	if len(a.owed) == 0 || a.settling {
+		return
+	}
+	type owedReq struct {
+		key owedKey
+		req map[string]any
+	}
+	var reqs []owedReq
+	for k, d := range a.owed {
+		if a.panes[d.blockID] == nil { // the block is gone
+			delete(a.owed, k)
+			continue
+		}
+		pl, ok := a.placedBlock(d.blockID)
+		if !ok {
+			pl = d.at
+		}
+		up := d.last
+		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = k.button, false, false, 0, 0
+		if req, ok := mouseRequest(pl, up); ok {
+			req["session_id"] = a.sid
+			reqs = append(reqs, owedReq{k, req})
+		} else {
+			delete(a.owed, k)
+		}
+	}
+	if len(reqs) == 0 {
+		return
+	}
+	a.settling = true
+	call := a.callFunc()
+	go func() {
+		var res settleResult
+		for _, r := range reqs {
+			err := call("block.event", r.req)
+			var rerr *rexapi.Error
+			if err != nil && !(errors.As(err, &rerr) && rerr.Status == 404) {
+				res.lost = true
+				break
+			}
+			res.done = append(res.done, r.key)
+		}
+		a.settleCh <- res
+	}()
+}
+
+func (a *app) handleSettled(res settleResult) {
+	a.settling = false
+	for _, k := range res.done {
+		delete(a.owed, k)
+	}
+	// If the connection dropped, the reconnect that follows settles the
+	// rest. If it only timed out, try again in a second; retrying at once
+	// would spin on a dead connection until the reconnect starts.
+	if res.lost && a.retryCh != nil {
+		go func() {
+			time.Sleep(time.Second)
+			select {
+			case a.retryCh <- struct{}{}:
+			default:
+			}
+		}()
+	}
+}
+
+// callFunc returns a function that calls a method and waits for its
+// result, on the current connection, for use off the UI loop.
+func (a *app) callFunc() func(method string, payload map[string]any) error {
+	if a.callHook != nil {
+		return a.callHook
+	}
+	c, ctx := a.c, a.ctx
+	return func(method string, payload map[string]any) error {
+		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return c.Call(cctx, method, payload, nil)
+	}
 }
 
 // toDest forwards m to the program a press went to, if it went to one. The
