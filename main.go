@@ -526,6 +526,10 @@ func (a *app) streamPane(blockID string) {
 		if ctx.Err() != nil || rexapi.Final(err) {
 			break
 		}
+		if rexapi.NewStreamRequired(err) {
+			s, err = reopen(ctx, open) // the server asks for a new stream
+			continue
+		}
 		if err = resume(ctx, s); err != nil && ctx.Err() == nil {
 			s, err = reopen(ctx, open) // too late to resume: start over
 		}
