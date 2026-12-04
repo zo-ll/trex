@@ -58,6 +58,7 @@ type app struct {
 	sock         string
 	reconnCh     chan *rexapi.Control
 	reconnecting bool
+	reconnWG     sync.WaitGroup // the reconnect goroutine, waited for on quit
 	tt           *tide.Terminal
 	out          io.Writer
 	sid          string
@@ -221,6 +222,9 @@ func run(sock, label string) error {
 		}
 	}
 	cancel() // stop a running reconnect before the deferred close
+	// Wait for it: a dial that succeeded meanwhile closes its connection
+	// with a close frame, so the server ends that client at once.
+	a.reconnWG.Wait()
 	tt.Close()
 	io.WriteString(os.Stdout, "\x1b[0 q")
 	fmt.Fprintf(os.Stderr, "[%s]\n", a.quit)
@@ -299,7 +303,9 @@ func (a *app) startReconnect() {
 	a.reconnecting = true
 	a.dirty = true
 	token := a.c.Token
+	a.reconnWG.Add(1)
 	go func() {
+		defer a.reconnWG.Done()
 		wait := 250 * time.Millisecond
 		for {
 			if c, err := dial(a.ctx, a.sock, token, false); err == nil {
