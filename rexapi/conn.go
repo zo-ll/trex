@@ -258,10 +258,21 @@ func (c *Control) Send(ctx context.Context, method string, payload any) error {
 // Close ends the connection with a normal close frame.
 func (c *Control) Close() error { return c.ws.Close(websocket.StatusNormalClosure, "") }
 
-// Stream is an open data connection to one block's terminal.
+// Stream is an open data connection to one block's terminal. If its
+// WebSocket drops, Resume continues it on a new one without losing bytes.
 type Stream struct {
-	ws    *websocket.Conn
-	Nonce uint64
+	ws       *websocket.Conn
+	sock     string
+	token    [16]byte // reconnect token from the latest WELCOME
+	received uint64   // stream bytes returned by Read, across connections
+	Nonce    uint64
+}
+
+// RejectError is a REJECT answer to a data handshake.
+type RejectError struct{ Reason byte }
+
+func (e *RejectError) Error() string {
+	return fmt.Sprintf("data connection rejected: reason 0x%02x", e.Reason)
 }
 
 // OpenTerminal opens a rex.data.terminal.v1 data connection with a ticket.
@@ -270,34 +281,77 @@ func (c *Control) OpenTerminal(ctx context.Context, ticket string) (*Stream, err
 	if err != nil || len(tb) != 16 {
 		return nil, fmt.Errorf("bad ticket %q", ticket)
 	}
+	s := &Stream{sock: c.sock}
+	if err := s.handshake(ctx, append([]byte{0x01}, tb...)); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Resume continues the stream on a new WebSocket after the old one dropped,
+// from the first byte Read has not returned. The server keeps a dropped
+// stream for a limited time; after that, or on a RejectError, open a new
+// stream with a new ticket.
+func (s *Stream) Resume(ctx context.Context) error {
+	if s.ws != nil {
+		s.ws.CloseNow()
+	}
+	msg := make([]byte, 25)
+	msg[0] = 0x02
+	copy(msg[1:17], s.token[:])
+	binary.LittleEndian.PutUint64(msg[17:], s.received)
+	return s.handshake(ctx, msg)
+}
+
+// handshake dials /api/data, sends a HELLO or RESUME and reads the answer.
+func (s *Stream) handshake(ctx context.Context, first []byte) error {
 	ws, _, err := websocket.Dial(ctx, "ws://localhost/api/data", &websocket.DialOptions{
-		HTTPClient:   unixClient(c.sock),
+		HTTPClient:   unixClient(s.sock),
 		Subprotocols: []string{"rex.data.terminal.v1"},
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	ws.SetReadLimit(1 << 20)
-	if err := ws.Write(ctx, websocket.MessageBinary, append([]byte{0x01}, tb...)); err != nil {
-		return nil, err
+	if err := ws.Write(ctx, websocket.MessageBinary, first); err != nil {
+		ws.CloseNow()
+		return err
 	}
 	_, b, err := ws.Read(ctx)
 	if err != nil {
-		return nil, err
+		ws.CloseNow()
+		return err
 	}
 	switch {
 	case len(b) == 2 && b[0] == 0x82:
-		return nil, fmt.Errorf("data connection rejected: reason 0x%02x", b[1])
+		ws.CloseNow()
+		return &RejectError{Reason: b[1]}
 	case len(b) != 32 || b[0] != 0x81:
-		return nil, fmt.Errorf("bad data welcome (%d bytes)", len(b))
+		ws.CloseNow()
+		return fmt.Errorf("bad data welcome (%d bytes)", len(b))
 	}
-	return &Stream{ws: ws, Nonce: binary.LittleEndian.Uint64(b[24:32])}, nil
+	copy(s.token[:], b[1:17])
+	s.Nonce = binary.LittleEndian.Uint64(b[24:32])
+	s.ws = ws
+	return nil
 }
 
 // Read returns the next chunk of stream bytes.
 func (s *Stream) Read(ctx context.Context) ([]byte, error) {
 	_, b, err := s.ws.Read(ctx)
+	s.received += uint64(len(b))
 	return b, err
+}
+
+// Final reports whether a Read error ends the stream for good, so that
+// Resume would not help: the stream ended, the block closed, or the server
+// asks for a new stream.
+func Final(err error) bool {
+	switch websocket.CloseStatus(err) {
+	case websocket.StatusNormalClosure, 4000, 1013, websocket.StatusPolicyViolation, websocket.StatusInternalError:
+		return true
+	}
+	return false
 }
 
 // Close ends the stream.
