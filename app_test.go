@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/zo-ll/tide"
@@ -125,5 +127,73 @@ func TestDataFromOldWorkerIgnored(t *testing.T) {
 	a.handlePane(paneMsg{blockID: "left", worker: 2, data: []byte("GHOSTSNP")})
 	if string(p.snap) != "GHOSTSNP" {
 		t.Fatal("data from the current worker did not reach the pane")
+	}
+}
+
+// mouseApp has two panes; the program in "left" tracks the mouse.
+func mouseApp(t *testing.T) (*app, *[]sent) {
+	t.Helper()
+	a, log := testApp(t, twoPanes(), "left")
+	tracking := testPane(t, "\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+	tracking.blockID = "left"
+	a.panes["left"] = tracking
+	a.relayout()
+	*log = nil
+	return a, log
+}
+
+// events returns the block.event types and actions sent, in order.
+func events(log []sent) []string {
+	var out []string
+	for _, s := range log {
+		if s.method != "block.event" {
+			continue
+		}
+		ev := s.payload["event"].(map[string]any)
+		p := ev["payload"].(map[string]any)
+		out = append(out, fmt.Sprint(ev["type"], ":", p["action"]))
+	}
+	return out
+}
+
+func TestMouseGestureGoesToProgram(t *testing.T) {
+	a, log := mouseApp(t)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 60, Y: 3}) // drag out of the pane
+	a.handleMouse(tide.Mouse{X: 60, Y: 3})
+	want := []string{"mouse:press", "mouse:motion", "mouse:release"}
+	if got := events(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestShiftPressKeepsItsReleaseFromTheProgram(t *testing.T) {
+	a, log := mouseApp(t)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2, Mods: tide.ModShift})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2}) // released after Shift was let go
+	if got := events(*log); len(got) != 0 {
+		t.Fatalf("program got %v for a press it never saw", got)
+	}
+}
+
+func TestShiftWheelDuringDragStaysLocal(t *testing.T) {
+	a, log := mouseApp(t)
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{Press: true, Wheel: 1, X: 2, Y: 2, Mods: tide.ModShift})
+	a.handleMouse(tide.Mouse{Press: true, Wheel: 1, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	want := []string{"mouse:press", "wheel:<nil>", "mouse:release"}
+	if got := events(*log); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v (Shift+wheel must stay local)", got, want)
+	}
+}
+
+func TestNoTrackingKeepsMouseLocal(t *testing.T) {
+	a, log := mouseApp(t)
+	a.panes["left"].term.VTWrite([]byte("\x1b[?1000l\x1b[?1002l"))
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{X: 2, Y: 2})
+	if got := events(*log); len(got) != 0 {
+		t.Fatalf("got %v, want nothing sent", got)
 	}
 }
