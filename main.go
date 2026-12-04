@@ -106,7 +106,15 @@ func run(sock, label string) error {
 	if err != nil {
 		return err
 	}
-	defer c.Close()
+	var a *app
+	defer func() {
+		// Close the connection in use at the end, which a reconnect may
+		// have replaced, so the server ends this client at once.
+		if a != nil {
+			c = a.control()
+		}
+		c.Close()
+	}()
 
 	sid, err := pickSession(ctx, c, label)
 	if err != nil {
@@ -135,9 +143,9 @@ func run(sock, label string) error {
 		tt.Close()
 	}()
 
-	a := &app{
+	a = &app{
 		ctx: ctx, c: c, tt: tt, out: os.Stdout, sid: sid, sock: sock,
-		reconnCh: make(chan *rexapi.Control, 1),
+		reconnCh: make(chan *rexapi.Control),
 		panes:    map[string]*pane{},
 		opening:  map[string]bool{},
 		owned:    map[string]bool{},
@@ -206,6 +214,7 @@ func run(sock, label string) error {
 			}
 		}
 	}
+	cancel() // stop a running reconnect before the deferred close
 	tt.Close()
 	io.WriteString(os.Stdout, "\x1b[0 q")
 	fmt.Fprintf(os.Stderr, "[%s]\n", a.quit)
@@ -289,7 +298,11 @@ func (a *app) startReconnect() {
 		wait := 250 * time.Millisecond
 		for {
 			if c, err := dial(a.ctx, a.sock, token, false); err == nil {
-				a.reconnCh <- c
+				select {
+				case a.reconnCh <- c:
+				case <-a.ctx.Done(): // trex is quitting
+					c.Close()
+				}
 				return
 			}
 			select {
