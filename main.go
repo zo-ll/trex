@@ -275,6 +275,12 @@ func run(sock, label string) error {
 	tt.Close()
 	fmt.Fprintf(os.Stderr, "[%s]\n", a.quit)
 
+	// Programs may still run after trex quits, for example when detaching
+	// the last pane closed the last window. Give them their releases.
+	if !a.reconnecting {
+		a.releaseAll(time.Second)
+	}
+
 	cancel() // stop a running reconnect before the deferred closes
 	// Wait for it: a dial that succeeded meanwhile closes its connection
 	// with a close frame, so the server ends that client at once.
@@ -1278,6 +1284,38 @@ func (a *app) destRequest(d mouseDest, m tide.Mouse) (map[string]any, bool) {
 		pl = d.at
 	}
 	return mouseRequest(pl, m)
+}
+
+// releaseAll sends a release for every gesture whose program has not
+// surely got one: held ones, unconfirmed ones and owed ones. It waits up to
+// wait for the answers. It runs when trex quits.
+func (a *app) releaseAll(wait time.Duration) {
+	a.drainConfirms()
+	var results []<-chan error
+	send := func(button int, d mouseDest) {
+		up := d.last
+		up.Button, up.Press, up.Motion, up.Wheel, up.WheelX = button, false, false, 0, 0
+		if req, ok := a.destRequest(d, up); ok {
+			results = append(results, a.start("block.event", req, wait))
+		}
+	}
+	for b, d := range a.held {
+		send(b, d)
+	}
+	for k, u := range a.unconfirmed {
+		send(k.button, u.dest)
+	}
+	for k, o := range a.owed {
+		send(k.button, o.dest)
+	}
+	deadline := time.After(wait)
+	for _, res := range results {
+		select {
+		case <-res:
+		case <-deadline:
+			return
+		}
+	}
 }
 
 // beginOutage marks the control connection as down.
