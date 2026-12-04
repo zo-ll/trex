@@ -348,7 +348,7 @@ func settle(t *testing.T, a *app, failCalls *int) []string {
 	}
 	a.settleMouse()
 	for a.settling {
-		a.handleSettled(<-a.settleCh)
+		a.handleSettled(recv(t, a.settleCh, "a replay result"))
 	}
 	return confirmed
 }
@@ -475,7 +475,7 @@ func TestConfirmedReleaseIsNotResent(t *testing.T) {
 	a, _ := mouseAppWithSettle(t)
 	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
 	a.handleMouse(tide.Mouse{X: 2, Y: 2})
-	a.handleConfirm(<-a.confirmCh)
+	a.handleConfirm(recv(t, a.confirmCh, "a release confirmation"))
 	a.beginOutage()
 	a.reconnecting = false
 	fail := 0
@@ -531,7 +531,7 @@ func settleLog(t *testing.T, a *app) []sent {
 	}
 	a.settleMouse()
 	for a.settling {
-		a.handleSettled(<-a.settleCh)
+		a.handleSettled(recv(t, a.settleCh, "a replay result"))
 	}
 	return out
 }
@@ -582,7 +582,7 @@ func TestLateConfirmationClearsOnlyItsRelease(t *testing.T) {
 	a.handleMouse(tide.Mouse{X: 2, Y: 2})
 	a.beginOutage()
 	(*answers)[0] <- nil
-	a.handleConfirm(<-a.confirmCh)
+	a.handleConfirm(recv(t, a.confirmCh, "a release confirmation"))
 	if len(a.owed) != 0 {
 		t.Fatalf("late confirmation did not clear its release: %v", a.owed)
 	}
@@ -594,7 +594,7 @@ func TestLateConfirmationClearsOnlyItsRelease(t *testing.T) {
 	b.handleMouse(tide.Mouse{Press: true, X: 4, Y: 2}) // newer, still held
 	b.beginOutage()
 	(*answers2)[0] <- nil // confirms the older release only
-	b.handleConfirm(<-b.confirmCh)
+	b.handleConfirm(recv(t, b.confirmCh, "a release confirmation"))
 	b.reconnecting = false
 	if x := releaseX(t, settleLog(t, b)); x != 4 {
 		t.Fatalf("recovery release at x=%v, want 4 (the newer press)", x)
@@ -609,7 +609,7 @@ func TestReleaseForClosedBlockIsDropped(t *testing.T) {
 	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
 	a.handleMouse(tide.Mouse{X: 2, Y: 2})
 	(*answers)[0] <- &rexapi.Error{Code: "not_found", Status: 404}
-	a.handleConfirm(<-a.confirmCh)
+	a.handleConfirm(recv(t, a.confirmCh, "a release confirmation"))
 	if len(a.unconfirmed) != 0 {
 		t.Fatalf("release for a closed block kept: %v", a.unconfirmed)
 	}
@@ -667,9 +667,9 @@ func TestConfirmationStopsQueuedReplay(t *testing.T) {
 		t.Fatalf("first replay: %v", got)
 	}
 	(*answers)[1] <- nil // the original middle release is confirmed ...
-	a.handleConfirm(<-a.confirmCh)
+	a.handleConfirm(recv(t, a.confirmCh, "a release confirmation"))
 	(*answers)[len(*answers)-1] <- nil // ... then the left replay's answer
-	a.handleSettled(<-a.settleCh)
+	a.handleSettled(recv(t, a.settleCh, "a replay result"))
 	if got := buttons((*log)[before:]); !reflect.DeepEqual(got, []string{"release:left"}) {
 		t.Fatalf("replays %v, want only the left one", got)
 	}
@@ -691,5 +691,18 @@ func TestQuitReleasesHeldButtons(t *testing.T) {
 	want := []string{"press:middle", "release:middle"}
 	if got := buttons(*log); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// recv receives from ch, or fails the test with what did not arrive.
+func recv[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s did not arrive within 2 s", what)
+		var zero T
+		return zero
 	}
 }
