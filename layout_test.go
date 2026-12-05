@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/zo-ll/tide"
+
 	"github.com/zo-ll/trex/rexapi"
 )
 
@@ -26,7 +28,7 @@ func split(dir string, a, b string) *rexapi.Node {
 }
 
 func TestPlaceWindowSideBySide(t *testing.T) {
-	got := placeWindow(window(split("horizontal", "a", "b")), 80, 24)
+	got, _ := placeWindow(window(split("horizontal", "a", "b")), 80, 24)
 	want := []placed{
 		// a has a right border column at x 39; b reaches the edge.
 		{blockID: "a", r: rect{0, 0, 39, 24}, outer: rect{0, 0, 40, 24}},
@@ -38,7 +40,7 @@ func TestPlaceWindowSideBySide(t *testing.T) {
 }
 
 func TestPlaceWindowStacked(t *testing.T) {
-	got := placeWindow(window(split("vertical", "top", "bottom")), 80, 24)
+	got, _ := placeWindow(window(split("vertical", "top", "bottom")), 80, 24)
 	want := []placed{
 		{blockID: "top", r: rect{0, 0, 80, 11}, outer: rect{0, 0, 80, 12}},
 		{blockID: "bottom", r: rect{0, 12, 80, 12}, outer: rect{0, 12, 80, 12}},
@@ -52,9 +54,104 @@ func TestPlaceWindowStacked(t *testing.T) {
 func TestPlaceWindowZoomed(t *testing.T) {
 	w := window(split("horizontal", "a", "b"))
 	w.TiledZoomedBlockID = "b"
-	got := placeWindow(w, 80, 24)
+	got, _ := placeWindow(w, 80, 24)
 	want := []placed{{blockID: "b", r: rect{0, 0, 80, 24}, outer: rect{0, 0, 80, 24}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// floatingWindow has the tiled block "t" and two floating layers: "a"
+// and "b" side by side at [0.1 0.2 0.5 0.4], and "c" in front at
+// [0.5 0.5 0.4 0.4]. Leaf rects are window fractions, as Rex sends them.
+func floatingWindow() *rexapi.Window {
+	return &rexapi.Window{FocusedBlockID: "c", Layers: []rexapi.Layer{
+		{Kind: "tiled", Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "t"}},
+		{Kind: "floating", Bounds: [4]float64{0.1, 0.2, 0.5, 0.4}, Layout: &rexapi.Node{Rect: [4]float64{0.1, 0.2, 0.5, 0.4},
+			Split: &rexapi.Split{Direction: "horizontal",
+				Before: &rexapi.Node{Rect: [4]float64{0.1, 0.2, 0.25, 0.4}, BlockID: "a"},
+				After:  &rexapi.Node{Rect: [4]float64{0.35, 0.2, 0.25, 0.4}, BlockID: "b"}}}},
+		{Kind: "floating", Bounds: [4]float64{0.5, 0.5, 0.4, 0.4}, Layout: &rexapi.Node{Rect: [4]float64{0.5, 0.5, 0.4, 0.4}, BlockID: "c"}},
+	}}
+}
+
+// Floating layers sit in a frame at their bounds, in front of the tiled
+// layer and in layer order. A minimized layer is not placed.
+func TestPlaceWindowFloating(t *testing.T) {
+	got, boxes := placeWindow(floatingWindow(), 80, 24)
+	want := []placed{
+		{blockID: "t", r: rect{0, 0, 80, 24}, outer: rect{0, 0, 80, 24}},
+		{blockID: "a", r: rect{9, 6, 18, 7}, outer: rect{9, 6, 19, 7}, layer: 1},
+		{blockID: "b", r: rect{28, 6, 19, 7}, outer: rect{28, 6, 19, 7}, layer: 1},
+		{blockID: "c", r: rect{41, 13, 30, 8}, outer: rect{41, 13, 30, 8}, layer: 2},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("placed\n%+v\nwant\n%+v", got, want)
+	}
+	if want := []box{{1, rect{8, 5, 40, 9}}, {2, rect{40, 12, 32, 10}}}; !reflect.DeepEqual(boxes, want) {
+		t.Fatalf("boxes %+v, want %+v", boxes, want)
+	}
+	w := floatingWindow()
+	w.Layers[1].State = "minimized"
+	got, boxes = placeWindow(w, 80, 24)
+	if len(got) != 2 || got[1].blockID != "c" || len(boxes) != 1 {
+		t.Fatalf("with the first layer minimized: %+v %+v", got, boxes)
+	}
+}
+
+// A zoom in a floating layer shows only that block, over the window. A
+// zoom of the tiled layer stays behind the floating layers.
+func TestPlaceWindowFloatingZoom(t *testing.T) {
+	w := floatingWindow()
+	w.ZoomedBlockID = "b"
+	got, boxes := placeWindow(w, 80, 24)
+	if want := []placed{{blockID: "b", r: rect{0, 0, 80, 24}, outer: rect{0, 0, 80, 24}}}; !reflect.DeepEqual(got, want) || boxes != nil {
+		t.Fatalf("floating zoom: %+v %+v", got, boxes)
+	}
+	w = floatingWindow()
+	w.Layers[0].Layout = split("horizontal", "t", "u")
+	w.TiledZoomedBlockID, w.ZoomedBlockID = "u", "u"
+	got, _ = placeWindow(w, 80, 24)
+	if len(got) != 4 || got[0].blockID != "u" || got[0].r != (rect{0, 0, 80, 24}) || got[3].blockID != "c" {
+		t.Fatalf("tiled zoom behind the floating layers: %+v", got)
+	}
+}
+
+// The mouse finds the pane of the frontmost layer under the pointer; a
+// cell on a frame hides the panes behind it.
+func TestPaneAtFrontmostLayer(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.sizeHook = func() tide.Size { return tide.Size{Cols: 80, Rows: 25} } // panes as in TestPlaceWindowFloating
+	a.view.Windows[0] = *floatingWindow()
+	a.view.Windows[0].WindowID = "w"
+	a.relayout()
+	for _, c := range []struct {
+		x, y int
+		want string
+	}{{2, 2, "t"}, {10, 7, "a"}, {30, 7, "b"}, {45, 10, "b"}, {45, 15, "c"}, {8, 5, ""}, {40, 12, ""}, {27, 7, ""}} {
+		pl, ok := a.paneAt(c.x, c.y)
+		if got := pl.blockID; !ok && got != "" || got != c.want {
+			t.Errorf("at %d,%d: %q, want %q", c.x, c.y, got, c.want)
+		}
+	}
+}
+
+// The screen shows each floating layer in its frame, in front of the
+// layers behind it.
+func TestFrameDrawsFloatingLayers(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.sizeHook = func() tide.Size { return tide.Size{Cols: 80, Rows: 25} } // panes as in TestPlaceWindowFloating
+	a.view.Windows[0] = *floatingWindow()
+	a.view.Windows[0].WindowID = "w"
+	a.relayout()
+	f := a.frame()
+	at := func(x, y int) string { return f.At(x, y).Ch }
+	for _, c := range []struct {
+		x, y int
+		want string
+	}{{8, 5, "┏"}, {8, 13, "┗"}, {9, 6, "c"}, {28, 6, "c"}, {40, 12, "┏"}, {47, 12, "━"}, {41, 13, "c"}, {0, 0, "c"}} {
+		if got := at(c.x, c.y); got != c.want {
+			t.Errorf("at %d,%d: %q, want %q", c.x, c.y, got, c.want)
+		}
 	}
 }

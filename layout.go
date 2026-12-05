@@ -12,6 +12,13 @@ type placed struct {
 	blockID string
 	r       rect // the pane's content area
 	outer   rect // content plus the right and bottom border
+	layer   int  // its layer's index in the window; later layers are in front
+}
+
+// box is the frame of a floating layer on the screen.
+type box struct {
+	layer int
+	outer rect // the frame; the layer's panes are inside it
 }
 
 // relayout places the active window's panes (placeWindow), claims new
@@ -30,7 +37,7 @@ func (a *app) relayout() {
 		a.layout = nil
 		return
 	}
-	a.layout = placeWindow(w, W, H)
+	a.layout, a.boxes = placeWindow(w, W, H)
 	var claim []string
 	for _, pl := range a.layout {
 		if !a.owned[pl.blockID] {
@@ -67,32 +74,66 @@ func (a *app) placedBlock(id string) (placed, bool) {
 	return placed{}, false
 }
 
-// placeWindow maps a window's tiled layout, or its zoomed block, to host
-// cells in a W x H area. Each pane gets a right and a bottom border column
-// or row, except at the edge of the area.
-func placeWindow(w *rexapi.Window, W, H int) []placed {
-	var leaves []rexapi.Leaf
-	if w.TiledZoomedBlockID != "" {
-		leaves = []rexapi.Leaf{{BlockID: w.TiledZoomedBlockID, Rect: [4]float64{0, 0, 1, 1}}}
-	} else {
-		leaves = w.Tiled().Leaves()
+// placeWindow maps a window's layers to host cells in a W x H area, from
+// back to front. The tiled layer fills the area, or shows its zoomed
+// block. Each floating layer that is not minimized gets a frame at its
+// bounds, with its panes inside. A zoom in a floating layer shows only
+// that block, over the whole area. Each pane gets a right and a bottom
+// border column or row, except at the edge of its area.
+func placeWindow(w *rexapi.Window, W, H int) ([]placed, []box) {
+	whole, all := rect{0, 0, W, H}, [4]float64{0, 0, 1, 1}
+	if z := w.ZoomedBlockID; z != "" && z != w.TiledZoomedBlockID {
+		return placeLeaves([]rexapi.Leaf{{BlockID: z, Rect: all}}, whole, all, 0), nil
 	}
 	var out []placed
+	var boxes []box
+	for i, l := range w.Layers {
+		switch {
+		case l.Kind == "tiled":
+			leaves := l.Layout.Leaves()
+			if w.TiledZoomedBlockID != "" {
+				leaves = []rexapi.Leaf{{BlockID: w.TiledZoomedBlockID, Rect: all}}
+			}
+			out = append(out, placeLeaves(leaves, whole, all, i)...)
+		case l.State == "minimized":
+		default: // floating, or a kind that this trex does not know
+			o := cells(l.Bounds, whole, all)
+			if o.w < 3 || o.h < 3 {
+				continue // no room inside a frame
+			}
+			boxes = append(boxes, box{i, o})
+			out = append(out, placeLeaves(l.Layout.Leaves(), rect{o.x + 1, o.y + 1, o.w - 2, o.h - 2}, l.Bounds, i)...)
+		}
+	}
+	return out, boxes
+}
+
+// cells maps f, as fractions of the window, to the cells of area, which
+// shows the part of the window at frame (fractions too).
+func cells(f [4]float64, area rect, frame [4]float64) rect {
+	at := func(v, from, size float64, n int) int {
+		return int(math.Round((v - from) / size * float64(n)))
+	}
+	c0, c1 := at(f[0], frame[0], frame[2], area.w), at(f[0]+f[2], frame[0], frame[2], area.w)
+	r0, r1 := at(f[1], frame[1], frame[3], area.h), at(f[1]+f[3], frame[1], frame[3], area.h)
+	return rect{area.x + c0, area.y + r0, c1 - c0, r1 - r0}
+}
+
+// placeLeaves places the leaves of one layer in area, which shows the
+// part of the window at frame.
+func placeLeaves(leaves []rexapi.Leaf, area rect, frame [4]float64, layer int) []placed {
+	var out []placed
 	for _, lf := range leaves {
-		c0 := int(math.Round(lf.Rect[0] * float64(W)))
-		c1 := int(math.Round((lf.Rect[0] + lf.Rect[2]) * float64(W)))
-		r0 := int(math.Round(lf.Rect[1] * float64(H)))
-		r1 := int(math.Round((lf.Rect[1] + lf.Rect[3]) * float64(H)))
-		outer := rect{c0, r0, c1 - c0, r1 - r0}
+		outer := cells(lf.Rect, area, frame)
 		cw, ch := outer.w, outer.h
-		if c1 < W {
+		if outer.x+outer.w < area.x+area.w {
 			cw--
 		}
-		if r1 < H {
+		if outer.y+outer.h < area.y+area.h {
 			ch--
 		}
 		cw, ch = max(cw, 1), max(ch, 1)
-		out = append(out, placed{blockID: lf.BlockID, r: rect{c0, r0, cw, ch}, outer: outer})
+		out = append(out, placed{blockID: lf.BlockID, r: rect{outer.x, outer.y, cw, ch}, outer: outer, layer: layer})
 	}
 	return out
 }

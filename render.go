@@ -169,6 +169,19 @@ func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowItera
 
 func (a *app) render() {
 	a.dirty = false
+	f := a.frame()
+	var sb strings.Builder
+	tide.BeginSync(&sb)
+	f.Flush(&sb, a.prev)
+	tide.EndSync(&sb)
+	io.WriteString(a.out, sb.String())
+	a.prev = f
+}
+
+// frame draws the screen: the layers from back to front, each with its
+// borders, the focus ring and its panes, then the status line and an
+// open modal.
+func (a *app) frame() *tide.Frame {
 	size := a.hostSize()
 	f := tide.NewFrame(size.Cols, size.Rows)
 	focused := a.focusedBlock()
@@ -191,19 +204,35 @@ func (a *app) render() {
 			}
 		}
 	}
+	front := 0
 	for _, pl := range a.layout {
-		drawBorder(pl, dimBorder)
+		front = max(front, pl.layer)
 	}
-	if pl, ok := a.placedBlock(focused); ok && len(a.layout) > 1 {
-		highlightRing(f, pl.r, hotBorder)
-	}
-	for _, pl := range a.layout {
-		p := a.panes[pl.blockID]
-		if p == nil {
-			f.Text(pl.r.x, pl.r.y, "connecting…", "\x1b[2m")
-			continue
+	for layer := 0; layer <= front; layer++ {
+		for _, b := range a.boxes {
+			if b.layer == layer {
+				drawBox(f, b.outer, dimBorder)
+			}
 		}
-		drawPane(f, p, pl.r, a.ri, a.rc, pl.blockID == focused, &f.Cursor)
+		for _, pl := range a.layout {
+			if pl.layer == layer {
+				drawBorder(pl, dimBorder)
+			}
+		}
+		if pl, ok := a.placedBlock(focused); ok && pl.layer == layer && len(a.layout) > 1 {
+			highlightRing(f, pl.r, hotBorder)
+		}
+		for _, pl := range a.layout {
+			if pl.layer != layer {
+				continue
+			}
+			p := a.panes[pl.blockID]
+			if p == nil {
+				f.Text(pl.r.x, pl.r.y, "connecting…", "\x1b[2m")
+				continue
+			}
+			drawPane(f, p, pl.r, a.ri, a.rc, pl.blockID == focused, &f.Cursor)
+		}
 	}
 	if p := a.copyPane(); p != nil {
 		if pl, ok := a.placedBlock(p.blockID); ok {
@@ -217,13 +246,32 @@ func (a *app) render() {
 	if a.modal != nil {
 		a.modal.w.Draw(f) // a prompt shows its own cursor
 	}
+	return f
+}
 
-	var sb strings.Builder
-	tide.BeginSync(&sb)
-	f.Flush(&sb, a.prev)
-	tide.EndSync(&sb)
-	io.WriteString(a.out, sb.String())
-	a.prev = f
+// drawBox clears the cells of a floating layer, which hide the layers
+// behind it, and draws its frame.
+func drawBox(f *tide.Frame, o rect, sgr string) {
+	for y := o.y; y < o.y+o.h; y++ {
+		for x := o.x; x < o.x+o.w; x++ {
+			ch := ""
+			switch {
+			case y == o.y && x == o.x:
+				ch = "┏"
+			case y == o.y && x == o.x+o.w-1:
+				ch = "┓"
+			case y == o.y+o.h-1 && x == o.x:
+				ch = "┗"
+			case y == o.y+o.h-1 && x == o.x+o.w-1:
+				ch = "┛"
+			case y == o.y || y == o.y+o.h-1:
+				ch = "━"
+			case x == o.x || x == o.x+o.w-1:
+				ch = "┃"
+			}
+			f.Set(x, y, tide.Cell{Ch: ch, SGR: sgr})
+		}
+	}
 }
 
 // highlightRing colors the border cells around rect r, on every side, so
@@ -243,7 +291,7 @@ func highlightRing(f *tide.Frame, r rect, sgr string) {
 
 func isBorder(ch string) bool {
 	switch ch {
-	case "┃", "━", "┛":
+	case "┃", "━", "┛", "┏", "┓", "┗":
 		return true
 	}
 	return false

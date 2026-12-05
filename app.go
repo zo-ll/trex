@@ -36,6 +36,7 @@ type app struct {
 	fetchMore bool
 
 	layout []placed
+	boxes  []box // frames of the floating layers in layout
 	prev   *tide.Frame
 	dirty  bool
 	// held maps each held mouse button to where its press went; its drag

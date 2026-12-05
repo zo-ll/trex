@@ -227,10 +227,19 @@ func (a *app) toDest(d mouseDest, m tide.Mouse) {
 	}
 }
 
+// paneAt returns the pane at a cell, in the frontmost layer there. A
+// floating layer's frame hides the panes behind it, so a cell on the
+// frame or on a border between panes has no pane.
 func (a *app) paneAt(x, y int) (placed, bool) {
+	in := func(r rect) bool { return x >= r.x && y >= r.y && x < r.x+r.w && y < r.y+r.h }
+	front := 0
+	for _, b := range a.boxes {
+		if in(b.outer) {
+			front = max(front, b.layer)
+		}
+	}
 	for _, pl := range a.layout {
-		r := pl.r
-		if x >= r.x && y >= r.y && x < r.x+r.w && y < r.y+r.h {
+		if pl.layer >= front && in(pl.r) {
 			return pl, true
 		}
 	}
