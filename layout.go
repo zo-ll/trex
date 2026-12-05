@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 
 	"github.com/zo-ll/trex/rexapi"
 )
@@ -80,7 +81,8 @@ func (a *app) placedBlock(id string) (placed, bool) {
 // back to front. The tiled layer fills the area, or shows its zoomed
 // block. Each floating layer that is not minimized gets a frame at its
 // bounds, with its panes inside. A zoom in a floating layer shows only
-// that block, over the whole area. Each pane gets a right and a bottom
+// that block, over the whole area, and so does a focused pane that has no
+// room in its layer. Each pane gets a right and a bottom
 // border column or row, except at the edge of its area.
 func placeWindow(w *rexapi.Window, W, H int) ([]placed, []box) {
 	whole, all := rect{0, 0, W, H}, [4]float64{0, 0, 1, 1}
@@ -106,6 +108,12 @@ func placeWindow(w *rexapi.Window, W, H int) ([]placed, []box) {
 			boxes = append(boxes, box{i, o})
 			out = append(out, placeLeaves(l.Layout.Leaves(), rect{o.x + 1, o.y + 1, o.w - 2, o.h - 2}, l.Bounds, i)...)
 		}
+	}
+	// The focused pane gets the keys, so it must show: where its layer
+	// has no room for it at this size, it shows over the window, as a
+	// zoom does.
+	if f := w.FocusedBlockID; f != "" && !slices.ContainsFunc(out, func(pl placed) bool { return pl.blockID == f }) {
+		return placeLeaves([]rexapi.Leaf{{BlockID: f, Rect: all}}, whole, all, 0), nil
 	}
 	return out, boxes
 }

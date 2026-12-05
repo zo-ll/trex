@@ -250,3 +250,17 @@ func TestFrameClickAfterNarrowResize(t *testing.T) {
 		t.Fatalf("a click on the frame reached %s at %+v", pl.blockID, pl.r)
 	}
 }
+
+// The focused pane gets the keys, so it must show: on a host too small
+// for its floating layer's frame, it shows over the window, as a zoom.
+func TestFocusedPaneShowsWhenItsLayerHasNoRoom(t *testing.T) {
+	w := floatingWindow() // focus on "c"
+	got, boxes := placeWindow(w, 80, 5)
+	if want := []placed{{blockID: "c", r: rect{0, 0, 80, 5}, outer: rect{0, 0, 80, 5}}}; !reflect.DeepEqual(got, want) || boxes != nil {
+		t.Fatalf("focused pane in a layer with no room: %+v %+v", got, boxes)
+	}
+	w.FocusedBlockID = "t"
+	if got, _ = placeWindow(w, 80, 5); len(got) != 1 || got[0].blockID != "t" {
+		t.Fatalf("a placed focused pane needs no fallback: %+v", got)
+	}
+}
