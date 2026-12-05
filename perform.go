@@ -50,8 +50,8 @@ func (a *app) reply(callID, code, message string) {
 
 // promptRequested answers a question that a config action asks with
 // rex.ui. trex shows no such prompts, so it answers not_supported at
-// once: the action then goes on without an answer, instead of holding
-// the keys typed after it until the question times out.
+// once: the action then goes on without an answer, instead of waiting
+// until the question times out.
 func (a *app) promptRequested(payload json.RawMessage) {
 	var p struct {
 		CallID string `json:"call_id"`

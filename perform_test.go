@@ -56,7 +56,7 @@ func TestPerformRequestsAreAnswered(t *testing.T) {
 }
 
 // A question from a config action gets not_supported at once, so the
-// action, and the keys held behind it, do not wait for it.
+// action does not wait for it.
 func TestPromptRequestsAreRefused(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
 	a.handleEvent(rexapi.Event{Type: "client_prompt_requested", Payload: []byte(
