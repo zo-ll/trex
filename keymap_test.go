@@ -205,3 +205,24 @@ func TestReloadEndsSequenceAndReplacesNotice(t *testing.T) {
 		t.Fatalf("a good keymap cleared another notice: %q", a.msg)
 	}
 }
+
+// When an action that trex performs after a config action quits, such as
+// a detach, the keys typed after it never reach the pane.
+func TestHeldKeysDroppedAfterDetach(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	a.applyKeymap(&rexapi.Keymap{
+		Bindings: []rexapi.Binding{bind("alt+x", "leave")},
+		Actions: []struct {
+			Name string `json:"name"`
+		}{{"leave"}},
+	})
+	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'x', Mods: tide.ModAlt}})
+	typeKeys(a, "AFTER")
+	a.finishAction("leave", []rexapi.QueuedAction{{Action: "client.detach"}}, nil)
+	if a.quit != "detached" {
+		t.Fatalf("quit %q", a.quit)
+	}
+	if got := methods(*log); got != "client.action" {
+		t.Fatalf("sent %q after the detach, want nothing", got)
+	}
+}

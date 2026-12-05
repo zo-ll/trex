@@ -106,7 +106,10 @@ func (a *app) finishAction(name string, queued []rexapi.QueuedAction, err error)
 	held := a.typeAhead
 	a.typeAhead = nil
 	for i, ev := range held {
-		if a.acting { // the input started another server action
+		switch {
+		case a.quit != "": // such as a detach: the rest must not reach the pane
+			return
+		case a.acting: // the input started another server action
 			a.typeAhead = held[i:]
 			return
 		}
