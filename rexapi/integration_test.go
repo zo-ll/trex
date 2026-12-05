@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -313,5 +314,83 @@ func TestPerformRequested(t *testing.T) {
 		case refuse && (!errors.As(err, &rerr) || rerr.Code != "refused"):
 			t.Fatalf("refused, but the caller got %v", err)
 		}
+	}
+}
+
+// TestFloatingLayers is the specification of floating layers in
+// session.view, which the Rex API docs describe only in part: layers come
+// back to front, a floating layer's leaves have window fractions inside
+// its bounds, a zoom in a floating layer sets only zoomed_block_id,
+// minimizing that layer ends the zoom, and resize and raise change only
+// bounds and order.
+func TestFloatingLayers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := Dial(ctx, DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no server: %v", err)
+	}
+	defer c.Close()
+	sid, _ := scriptSession(t, ctx, c, "sleep 30")
+	blk := map[string]any{"block": map[string]any{"flavor": "com.superlogical.terminal.shell",
+		"options": map[string]any{"shell": "none", "command": []string{"/bin/sh", "-c", "sleep 30"}}}}
+	type layer struct {
+		LayerID  string   `json:"layer_id"`
+		BlockIDs []string `json:"block_ids"`
+	}
+	var l1, l2 layer
+	call := func(method string, args map[string]any, out any) {
+		t.Helper()
+		args["session_id"] = sid
+		if err := c.Call(ctx, method, args, out); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	call("session.new_layer", map[string]any{"bounds": []float64{0.1, 0.2, 0.5, 0.4},
+		"layout": map[string]any{"split": map[string]any{"direction": "horizontal", "before": blk, "after": blk}}}, &l1)
+	call("session.new_layer", map[string]any{"bounds": []float64{0.5, 0.5, 0.4, 0.4}, "layout": blk, "focus": true}, &l2)
+	view := func() *Window {
+		t.Helper()
+		var v View
+		call("session.view", map[string]any{}, &v)
+		return v.Active()
+	}
+	ids := func(w *Window) (out []string) {
+		for _, l := range w.Layers {
+			out = append(out, l.Kind+":"+l.LayerID+":"+l.State)
+		}
+		return out
+	}
+
+	w := view()
+	if got, want := ids(w), []string{"tiled:" + w.Layers[0].LayerID + ":", "floating:" + l1.LayerID + ":", "floating:" + l2.LayerID + ":"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("layers %v, want %v", got, want)
+	}
+	f := w.Layers[1]
+	if f.Bounds != [4]float64{0.1, 0.2, 0.5, 0.4} {
+		t.Fatalf("bounds %v", f.Bounds)
+	}
+	leaves := f.Layout.Leaves()
+	if len(leaves) != 2 || leaves[0].Rect != [4]float64{0.1, 0.2, 0.25, 0.4} || leaves[1].Rect != [4]float64{0.35, 0.2, 0.25, 0.4} {
+		t.Fatalf("leaves %+v, want window fractions inside the bounds", leaves)
+	}
+
+	call("session.zoom_block", map[string]any{"block_id": l1.BlockIDs[1]}, nil)
+	if w = view(); w.ZoomedBlockID != l1.BlockIDs[1] || w.TiledZoomedBlockID != "" {
+		t.Fatalf("zoom: zoomed %q tiled %q", w.ZoomedBlockID, w.TiledZoomedBlockID)
+	}
+	call("session.set_layer_state", map[string]any{"layer_id": l1.LayerID, "state": "minimized"}, nil)
+	if w = view(); w.Layers[1].State != "minimized" || w.ZoomedBlockID != "" {
+		t.Fatalf("minimized: state %q zoomed %q", w.Layers[1].State, w.ZoomedBlockID)
+	}
+	call("session.set_layer_state", map[string]any{"layer_id": l1.LayerID, "state": "normal"}, nil)
+	call("session.resize_layer", map[string]any{"layer_id": l2.LayerID, "bounds": []float64{0, 0, 0.3, 0.3}}, nil)
+	call("session.raise_layer", map[string]any{"layer_id": l1.LayerID}, nil)
+	w = view()
+	if w.Layers[1].LayerID != l2.LayerID || w.Layers[2].LayerID != l1.LayerID || w.Layers[2].State != "" {
+		t.Fatalf("after raise: %v", ids(w))
+	}
+	if w.Layers[1].Bounds != [4]float64{0, 0, 0.3, 0.3} || w.Layers[1].Layout.Leaves()[0].Rect != [4]float64{0, 0, 0.3, 0.3} {
+		t.Fatalf("after resize: bounds %v leaves %+v", w.Layers[1].Bounds, w.Layers[1].Layout.Leaves())
 	}
 }
