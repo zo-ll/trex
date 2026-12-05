@@ -74,12 +74,13 @@ func (a *app) exitCopy() {
 	a.dirty = true
 }
 
-// copyKey handles a key in copy mode. Keys that mean nothing here are
-// ignored, so they never reach the program by accident.
-func (a *app) copyKey(k tide.Key) {
+// copyKey handles a key in copy mode and reports whether it took it.
+// Keys with Alt or Super, and keys that mean nothing here, are left for
+// the keymap.
+func (a *app) copyKey(k tide.Key) bool {
 	p := a.copyPane()
-	if p == nil {
-		return
+	if p == nil || k.Mods&(tide.ModAlt|tide.ModSuper) != 0 {
+		return false
 	}
 	rows, _ := p.term.Rows()
 	page := int(rows)
@@ -123,7 +124,10 @@ func (a *app) copyKey(k tide.Key) {
 		a.moveCopy(p, 0, -page)
 	case ctrl && k.Rune == 'f' || k.Name == tide.KeyPageDown:
 		a.moveCopy(p, 0, page)
+	default:
+		return false
 	}
+	return true
 }
 
 // moveCopy moves the cursor, clamped to the screen, scrolls the viewport

@@ -28,11 +28,13 @@ func (a *app) handleInput(ev tide.Event) {
 		a.msg = ""
 		a.dirty = true
 	}
-	if a.bindKey(k) {
+	// Copy mode gets its keys before the keymap, so a global binding
+	// cannot take them, except inside an open key sequence. Other keys
+	// in copy mode never reach the program.
+	if a.copy != nil && len(a.pending) == 0 && a.copyKey(k) {
 		return
 	}
-	if a.copy != nil {
-		a.copyKey(k)
+	if a.bindKey(k) || a.copy != nil {
 		return
 	}
 	a.sendKey(k, nil)

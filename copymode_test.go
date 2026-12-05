@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -208,5 +209,32 @@ func TestDragReplacesKeyboardSelectionInScrollback(t *testing.T) {
 	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(row)) + "\x1b\\"
 	if out.String() != want {
 		t.Fatalf("host got %q, want %q (%s)", out.String(), want, row)
+	}
+}
+
+// Copy mode gets its keys before the keymap: a global binding of q must
+// not close the pane while q quits copy mode. Alt keys and an open key
+// sequence still reach the keymap.
+func TestCopyModeKeysBeforeTheKeymap(t *testing.T) {
+	a, _ := copyApp(t)
+	var log []sent
+	a.sendHook = func(m string, p map[string]any) { log = append(log, sent{m, p}) }
+	a.bindings = append(slices.Clone(testKeymap),
+		bind("q", "pane.close"), bind("v", "pane.zoom"), bind("alt+h", "pane.focus"))
+	a.bindings[len(a.bindings)-1].Args = map[string]any{"direction": "left"}
+	press(a, "[")
+	typeKeys(a, "v")
+	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'h', Mods: tide.ModAlt}})
+	press(a, "w k") // the sequence wins over the copy-mode k
+	if a.modal == nil {
+		t.Fatal("alt+q w k in copy mode did not ask to close the window")
+	}
+	a.modal = nil
+	typeKeys(a, "q")
+	if a.copy != nil {
+		t.Fatal("q did not quit copy mode")
+	}
+	if got := methods(log); got != "session.focus_direction" {
+		t.Fatalf("sent %q, want only the focus from alt+h", got)
 	}
 }
