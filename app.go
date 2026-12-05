@@ -52,6 +52,8 @@ type app struct {
 	pending       []tide.Key
 	keymapHash    string          // of the config file the bindings came from
 	serverActions map[string]bool // that the bindings may name
+	acting        bool            // a server action runs; keys wait in typeAhead
+	typeAhead     []tide.Event
 	msg           string
 	quit          string
 
