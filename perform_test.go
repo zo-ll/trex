@@ -54,3 +54,17 @@ func TestPerformRequestsAreAnswered(t *testing.T) {
 		})
 	}
 }
+
+// A question from a config action gets not_supported at once, so the
+// action, and the keys held behind it, do not wait for it.
+func TestPromptRequestsAreRefused(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	a.handleEvent(rexapi.Event{Type: "client_prompt_requested", Payload: []byte(
+		`{"call_id":"9","action":"ask","prompt":{"kind":"input","title":"Branch"},"timeout_ms":30000}`)})
+	if len(*log) != 1 || (*log)[0].method != "client.reply" || (*log)[0].payload["call_id"] != "9" {
+		t.Fatalf("sent %v, want one client.reply", *log)
+	}
+	if e, _ := (*log)[0].payload["error"].(map[string]any); e["code"] != "not_supported" {
+		t.Fatalf("reply %v, want not_supported", (*log)[0].payload)
+	}
+}

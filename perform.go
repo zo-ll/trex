@@ -47,3 +47,16 @@ func (a *app) reply(callID, code, message string) {
 	}
 	a.c.Send(a.ctx, "client.reply", req)
 }
+
+// promptRequested answers a question that a config action asks with
+// rex.ui. trex shows no such prompts, so it answers not_supported at
+// once: the action then goes on without an answer, instead of holding
+// the keys typed after it until the question times out.
+func (a *app) promptRequested(payload json.RawMessage) {
+	var p struct {
+		CallID string `json:"call_id"`
+	}
+	if json.Unmarshal(payload, &p) == nil && p.CallID != "" {
+		a.reply(p.CallID, "not_supported", "trex shows no prompts from actions")
+	}
+}

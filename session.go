@@ -44,6 +44,8 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		a.keymapChanged(ev.Payload)
 	case ev.Type == "client_perform_requested":
 		a.performRequested(ev.Payload)
+	case ev.Type == "client_prompt_requested":
+		a.promptRequested(ev.Payload)
 	case ev.SessionID == a.sid && ev.Type == "block_closed":
 		var p struct {
 			BlockID string `json:"block_id"`

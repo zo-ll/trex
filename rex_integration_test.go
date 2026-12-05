@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -318,5 +319,58 @@ func TestUserConfigBindsTrexActions(t *testing.T) {
 		if _, ok := actions[b.Action]; !ok {
 			t.Errorf("%s: %s binds %v to %s, which is not a trex action", path, b.Source, b.Keys, b.Action)
 		}
+	}
+}
+
+// TestActionPromptRefused is the specification of a config action that
+// asks a question with rex.ui: the client gets client_prompt_requested,
+// and when it answers not_supported, the action goes on without an
+// answer and client.action ends at once, instead of waiting for the
+// question to time out.
+func TestActionPromptRefused(t *testing.T) {
+	sock := scratchServer(t, `
+rex.action{ name = "ask", title = "Ask", run = function(ctx)
+  rex.ui.input{ title = "Branch" }
+  rex.client.queue("pane.zoom")
+end }
+`)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := rexapi.Dial(ctx, sock, "trex-test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	start := time.Now()
+	var r struct {
+		ClientActions []rexapi.QueuedAction `json:"client_actions"`
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Call(ctx, "client.action", map[string]any{"action": "ask", "origin": "key"}, &r) }()
+	var p struct {
+		CallID string `json:"call_id"`
+	}
+	for p.CallID == "" {
+		select {
+		case ev := <-c.Events:
+			if ev.Type == "client_prompt_requested" {
+				_ = json.Unmarshal(ev.Payload, &p)
+			}
+		case <-ctx.Done():
+			t.Fatal("no client_prompt_requested event")
+		}
+	}
+	if err := c.Call(ctx, "client.reply", map[string]any{"call_id": p.CallID,
+		"error": map[string]any{"code": "not_supported", "message": "no prompts"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("client.action: %v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("client.action ended after %v, want at once", d)
+	}
+	if len(r.ClientActions) != 1 || r.ClientActions[0].Action != "pane.zoom" {
+		t.Fatalf("queued %+v, want the action to go on after the question", r.ClientActions)
 	}
 }
