@@ -148,12 +148,16 @@ func (a *app) handlePane(m paneMsg) {
 	if !current {
 		return // data from a cancelled worker
 	}
+	// Every block streams, but only a placed pane, a new mark or a notice
+	// changes the screen; output in hidden panes must not redraw it.
 	output, err := p.feed(m.data)
 	if err != nil {
-		a.msg = "snapshot: " + err.Error()
+		a.status("snapshot: " + err.Error())
 	}
 	if output {
 		a.markWindow(m.blockID, func(w *winMarks) { w.activity = true })
 	}
-	a.dirty = true
+	if _, shown := a.placedBlock(m.blockID); shown {
+		a.dirty = true
+	}
 }

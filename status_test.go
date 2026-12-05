@@ -157,3 +157,33 @@ func TestResizeMessageIsNotActivity(t *testing.T) {
 		t.Fatalf("status %q: output after a resize did not mark the window", got)
 	}
 }
+
+// Hidden panes keep streaming, but the screen redraws only when a mark
+// changes or a shown pane gets output: a busy hidden window must not
+// redraw the shown panes again and again.
+func TestHiddenOutputRedrawsOnlyNewMarks(t *testing.T) {
+	a, _ := twoWindows(t)
+	a.relayout()
+	a.panes["other"], a.panes["left"] = testPane(t, ""), testPane(t, "")
+	step := func(what string, want bool, do func()) {
+		t.Helper()
+		a.dirty = false
+		do()
+		if a.dirty != want {
+			t.Errorf("%s: redraw %v, want %v", what, a.dirty, want)
+		}
+	}
+	output := func(block string) func() {
+		return func() { a.handlePane(paneMsg{blockID: block, data: []byte("line\r\n")}) }
+	}
+	status := func(state string) func() {
+		return func() { statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"`+state+`"}}`) }
+	}
+	step("first hidden output", true, output("other"))
+	step("more hidden output", false, output("other"))
+	step("first bell", true, func() { statusEvent(a, "other", "bell", `{}`) })
+	step("another bell", false, func() { statusEvent(a, "other", "bell", `{}`) })
+	step("new status", true, status("working"))
+	step("same status again", false, status("working"))
+	step("output in a shown pane", true, output("left"))
+}

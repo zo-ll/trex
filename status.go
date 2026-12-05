@@ -29,6 +29,8 @@ func (a *app) block(id string) *blockInfo {
 }
 
 // handleStatusEvent applies a terminal's block event to the status line.
+// It redraws only when a mark changes: a program may report the same
+// status again and again.
 func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 	switch be.Name {
 	case "bell":
@@ -38,23 +40,28 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		if json.Unmarshal(be.Payload, &s) != nil {
 			return
 		}
-		a.block(be.BlockID).states[s.ID] = s.Record.State
+		states := a.block(be.BlockID).states
+		if old, ok := states[s.ID]; !ok || old != s.Record.State {
+			states[s.ID] = s.Record.State
+			a.dirty = true
+		}
 	case "program_status_removed":
 		var s rexapi.StatusRemoved
 		if json.Unmarshal(be.Payload, &s) != nil {
 			return
 		}
+		states := a.block(be.BlockID).states
 		for _, id := range s.IDs {
-			delete(a.block(be.BlockID).states, id)
+			if _, ok := states[id]; ok {
+				delete(states, id)
+				a.dirty = true
+			}
 		}
-	default:
-		return
 	}
-	a.dirty = true
 }
 
 // markWindow sets a mark on the window of a block, unless the window is
-// shown.
+// shown. It redraws only when the mark is new.
 func (a *app) markWindow(blockID string, set func(*winMarks)) {
 	for _, w := range a.view.Windows {
 		if w.WindowID == a.view.ActiveWindowID {
@@ -65,8 +72,10 @@ func (a *app) markWindow(blockID string, set func(*winMarks)) {
 				if lf.BlockID == blockID {
 					m := a.marks[w.WindowID]
 					set(&m)
-					a.marks[w.WindowID] = m
-					a.dirty = true
+					if m != a.marks[w.WindowID] {
+						a.marks[w.WindowID] = m
+						a.dirty = true
+					}
 					return
 				}
 			}
