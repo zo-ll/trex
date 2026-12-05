@@ -3,8 +3,8 @@ package main
 import "github.com/zo-ll/tide"
 
 func (a *app) handleInput(ev tide.Event) {
-	if a.waits > 0 && (ev.Kind == tide.EventKey || ev.Kind == tide.EventPaste) {
-		a.typeAhead = append(a.typeAhead, ev) // see hold
+	if a.acting && (ev.Kind == tide.EventKey || ev.Kind == tide.EventPaste) {
+		a.typeAhead = append(a.typeAhead, ev) // behind the server action
 		return
 	}
 	if a.modal != nil { // it takes the keys; new gestures and pastes wait

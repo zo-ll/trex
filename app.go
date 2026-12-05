@@ -53,7 +53,7 @@ type app struct {
 	keymapHash    string          // of the config file the bindings came from
 	keymapMsg     string          // the keymap's last notice on the status line
 	serverActions map[string]bool // that the bindings may name
-	waits         int             // holds on keyboard input, which waits in typeAhead
+	acting        bool            // a server action runs; keys wait in typeAhead
 	typeAhead     []tide.Event
 	msg           string
 	quit          string

@@ -73,14 +73,14 @@ func (a *app) perform(b rexapi.Binding, keys []tide.Key) {
 // serverAction runs an action of the config file or a block on the
 // focused block. A config file action may ask trex to perform its own
 // actions afterwards, such as a focus change. Keys typed meanwhile wait
-// (see hold), so they reach the pane that the action leaves focused; the
-// screen still redraws.
+// behind it (see handleInput), so they reach the pane that the action
+// leaves focused; the screen still redraws.
 func (a *app) serverAction(name string, args map[string]any) {
 	req := map[string]any{"action": name, "origin": "key", "session_id": a.sid}
 	if args != nil {
 		req["args"] = args
 	}
-	a.hold()
+	a.acting = true
 	if a.sendHook != nil {
 		a.sendHook("client.action", req)
 		return
@@ -95,72 +95,26 @@ func (a *app) serverAction(name string, args map[string]any) {
 }
 
 // finishAction performs what a server action queued, or shows its
-// error. The held input goes on when that has taken effect.
+// error, and then the input that waited behind it, in order.
 func (a *app) finishAction(name string, queued []rexapi.QueuedAction, err error) {
-	switch {
-	case err != nil:
+	a.acting = false
+	if err != nil {
 		a.status(name + ": " + err.Error())
-	case len(queued) > 0:
+	} else {
 		a.performQueued(queued)
-		a.settle()
-	}
-	a.release()
-}
-
-// hold makes keyboard input wait, in typeAhead, until release.
-func (a *app) hold() { a.waits++ }
-
-// release ends one hold. When none is left, the held input goes on, in
-// order, unless an action quit trex, such as a detach: then the rest
-// must not reach the pane.
-func (a *app) release() {
-	if a.waits--; a.waits > 0 {
-		return
 	}
 	held := a.typeAhead
 	a.typeAhead = nil
 	for i, ev := range held {
 		switch {
-		case a.quit != "":
+		case a.quit != "": // such as a detach: the rest must not reach the pane
 			return
-		case a.waits > 0: // the input made trex wait again
+		case a.acting: // the input started another server action
 			a.typeAhead = held[i:]
 			return
 		}
 		a.handleInput(ev)
 	}
-}
-
-// settle holds the input until the view shows what trex's actions just
-// did, such as a focus change, because a paste names the focused block.
-// The view is read after an ordered request that changes nothing (trex
-// owns its focused block already): the server answers it only after the
-// ordered requests before it, such as session.focus_direction.
-func (a *app) settle() {
-	a.hold()
-	sid, b := a.sid, a.focusedBlock()
-	if a.sendHook != nil {
-		a.sendHook("session.view", map[string]any{"session_id": sid})
-		return
-	}
-	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		if b != "" {
-			_ = c.Call(ctx, "session.own_block", map[string]any{"session_id": sid, "block_ids": []string{b}, "mode": "take"}, nil)
-		}
-		v := &rexapi.View{}
-		if err := c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v); err != nil {
-			v = nil
-		}
-		return func() { a.settled(v) }
-	})
-}
-
-// settled applies the view that settle read, and lets the input go on.
-func (a *app) settled(v *rexapi.View) {
-	if v != nil && v.SessionID == a.sid && (a.view == nil || v.Revision >= a.view.Revision) {
-		a.applyView(v)
-	}
-	a.release()
 }
 
 // performQueued performs the actions that a config file action queued
