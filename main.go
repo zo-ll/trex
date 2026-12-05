@@ -97,7 +97,6 @@ func run(sock, label string) error {
 		opening:  map[string]pendingOpen{},
 		owned:    map[string]bool{},
 		blocks:   map[string]*blockInfo{},
-		bindings: defaultBindings(),
 		marks:    map[string]winMarks{},
 		dataCh:   make(chan paneMsg, 256),
 		viewCh:   make(chan *rexapi.View, 4),

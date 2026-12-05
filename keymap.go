@@ -12,65 +12,6 @@ import (
 	"github.com/zo-ll/trex/rexapi"
 )
 
-// defaultBinding is a binding of trex's defaults layer, with its text for
-// the README key section.
-type defaultBinding struct {
-	rexapi.Binding
-	help string
-}
-
-func def(keys, action string, args map[string]any, help string) defaultBinding {
-	return defaultBinding{rexapi.Binding{Keys: strings.Fields(keys), Action: action, Args: args}, help}
-}
-
-func dir(d string) map[string]any { return map[string]any{"direction": d} }
-
-// defaults is trex's defaults layer. It follows the user's tmux key
-// tables, with alt+q as the prefix. The README's key section is generated
-// from it (see TestReadmeKeysMatchBindings), so the code is the only
-// source.
-var defaults = []defaultBinding{
-	def("alt+h", "pane.focus", dir("left"), "Focus the pane in that direction"),
-	def("alt+j", "pane.focus", dir("down"), "Focus the pane in that direction"),
-	def("alt+k", "pane.focus", dir("up"), "Focus the pane in that direction"),
-	def("alt+l", "pane.focus", dir("right"), "Focus the pane in that direction"),
-	def("alt+left", "pane.focus", dir("left"), "Focus the pane in that direction"),
-	def("alt+down", "pane.focus", dir("down"), "Focus the pane in that direction"),
-	def("alt+up", "pane.focus", dir("up"), "Focus the pane in that direction"),
-	def("alt+right", "pane.focus", dir("right"), "Focus the pane in that direction"),
-	def("alt+shift+h", "client.tab.previous", nil, "Previous window"),
-	def("alt+shift+left", "client.tab.previous", nil, "Previous window"),
-	def("alt+shift+l", "client.tab.next", nil, "Next window"),
-	def("alt+shift+right", "client.tab.next", nil, "Next window"),
-	def("alt+q p 3", "pane.split", map[string]any{"direction": "right", "size": 30.0}, "Split side by side; the new pane gets 30 %"),
-	def("alt+q p 5", "pane.split", map[string]any{"direction": "right", "size": 50.0}, "Split side by side; the new pane gets 50 %"),
-	def("alt+q p 7", "pane.split", map[string]any{"direction": "right", "size": 70.0}, "Split side by side; the new pane gets 70 %"),
-	def("alt+q p n", "pane.split", dir("down"), "Split one above the other"),
-	def("alt+q p k", "pane.close", nil, "Close the pane"),
-	def("alt+q p q", "pane.close", nil, "Close the pane"),
-	def("alt+q p z", "pane.zoom", nil, "Zoom the pane, or undo the zoom"),
-	def("alt+q w n", "window.new", nil, "New window"),
-	def("alt+q w r", "window.rename", nil, "Rename the window"),
-	def("alt+q w k", "window.close", nil, "Close the window, after a question"),
-	def("alt+q w q", "window.close", nil, "Close the window, after a question"),
-	def("alt+q s s", "session.pick", nil, "Pick a session and switch to it"),
-	def("alt+q s n", "session.new", nil, "New session"),
-	def("alt+q s r", "session.rename", nil, "Rename the session"),
-	def("alt+q s k", "session.destroy", nil, "Destroy the session, after a question"),
-	def("alt+q s q", "session.destroy", nil, "Destroy the session, after a question"),
-	def("alt+q [", "copy.enter", nil, "Copy mode: move with vi keys, `v` selects, `y` or Enter copies, `q` quits"),
-	def("alt+q d d", "client.detach", nil, "Detach"),
-}
-
-// defaultBindings returns the defaults layer without its README text.
-func defaultBindings() []rexapi.Binding {
-	out := make([]rexapi.Binding, len(defaults))
-	for i, d := range defaults {
-		out[i] = d.Binding
-	}
-	return out
-}
-
 // bindKey gives a key to the key bindings, with the keys of the sequence
 // that is open before it. It reports whether the bindings took the key:
 // it ran a binding, opened or continued a sequence, or ended a sequence
@@ -175,21 +116,20 @@ func (a *app) pendingText() string {
 	return strings.Join(s, " ")
 }
 
-// keymapRequest asks for the keymap with trex's actions and its defaults
-// layer, beneath the user's config file.
+// keymapRequest asks for the keymap of the user's config file, with
+// trex's actions, so that the server checks the bindings to them. trex has
+// no bindings of its own: the keys come from the config file.
 func keymapRequest() map[string]any {
 	var decl []map[string]any
 	for _, name := range slices.Sorted(maps.Keys(actions)) {
 		decl = append(decl, map[string]any{"name": name, "kind": "client", "title": actions[name].title})
 	}
-	return map[string]any{
-		"actions":  decl,
-		"defaults": []any{map[string]any{"name": "trex", "bindings": defaultBindings()}},
-	}
+	return map[string]any{"actions": decl}
 }
 
-// loadKeymap reads the keymap from the server. The keys keep the bindings
-// they have until it comes, and when it fails.
+// loadKeymap reads the keymap from the server. Until it comes, and when
+// it fails, the keys keep the bindings they have: none at start, so every
+// key goes to the pane.
 func (a *app) loadKeymap() {
 	req := keymapRequest()
 	if a.sendHook != nil {

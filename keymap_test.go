@@ -56,16 +56,15 @@ func TestBindKeyFollowsTheKeymapOrder(t *testing.T) {
 	}
 }
 
-// trex asks for the keymap with its actions and its defaults layer, and
-// again when the server loads another config file or comes back after a
-// reconnect.
+// trex asks for the keymap with its actions and no bindings of its own,
+// and again when the server loads another config file or comes back after
+// a reconnect.
 func TestKeymapRequestedAndRefreshed(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
 	a.loadKeymap()
 	req := (*log)[0].payload
-	layer := req["defaults"].([]any)[0].(map[string]any)
-	if layer["name"] != "trex" || !reflect.DeepEqual(layer["bindings"], defaultBindings()) {
-		t.Fatalf("defaults layer %v", layer)
+	if _, ok := req["defaults"]; ok {
+		t.Fatalf("trex sent bindings of its own: %v", req["defaults"])
 	}
 	if n := len(req["actions"].([]map[string]any)); n != len(actions) {
 		t.Fatalf("declared %d actions, want %d", n, len(actions))
@@ -87,7 +86,7 @@ func TestKeymapRequestedAndRefreshed(t *testing.T) {
 	}
 }
 
-// The keymap from the server replaces the defaults, and its first problem
+// The keymap from the server replaces the bindings, and its first problem
 // shows on the status line.
 func TestKeymapFromServerRuns(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")

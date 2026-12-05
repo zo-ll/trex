@@ -24,19 +24,19 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel) // ends the app's goroutines, as quitting does
 	a := &app{
-		ctx:      ctx,
-		sid:      "session:test",
-		panes:    map[string]*pane{},
-		opening:  map[string]pendingOpen{},
-		owned:    map[string]bool{},
-		blocks:   map[string]*blockInfo{},
-		bindings: defaultBindings(),
-		marks:    map[string]winMarks{},
+		ctx:     ctx,
+		sid:     "session:test",
+		panes:   map[string]*pane{},
+		opening: map[string]pendingOpen{},
+		owned:   map[string]bool{},
+		blocks:  map[string]*blockInfo{},
+		marks:   map[string]winMarks{},
 		sendHook: func(m string, p map[string]any) {
 			log = append(log, sent{m, p})
 		},
 		sizeHook: func() tide.Size { return tide.Size{Cols: 81, Rows: 25} },
 	}
+	a.bindings = testKeymap
 	for _, lf := range layout.Leaves() {
 		a.panes[lf.BlockID] = &pane{blockID: lf.BlockID}
 		a.owned[lf.BlockID] = true
@@ -46,6 +46,16 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 		Layers: []rexapi.Layer{{Kind: "tiled", Layout: layout}},
 	}}}
 	return a, &log
+}
+
+// testKeymap binds some keys as the user's init.lua does, for the tests
+// that type them; press types alt+q first.
+var testKeymap = []rexapi.Binding{
+	{Keys: []string{"alt+q", "w", "k"}, Action: "window.close"},
+	{Keys: []string{"alt+q", "s", "k"}, Action: "session.destroy"},
+	{Keys: []string{"alt+q", "p", "z"}, Action: "pane.zoom"},
+	{Keys: []string{"alt+q", "["}, Action: "copy.enter"},
+	{Keys: []string{"alt+q", "d", "d"}, Action: "client.detach"},
 }
 
 func twoPanes() *rexapi.Node {
