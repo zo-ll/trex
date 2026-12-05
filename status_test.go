@@ -225,3 +225,20 @@ func TestStatusReadKeepsLaterEvents(t *testing.T) {
 		t.Fatalf("states %v, want %v", got, want)
 	}
 }
+
+// On a narrow screen a window label is cut before its marks, so a whole
+// label never shows without the ? of an agent that waits.
+func TestNarrowStatusKeepsMarksWithTheLabel(t *testing.T) {
+	a, _ := twoWindows(t)
+	a.view.Label = "trex-test-r2-wd"
+	statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"blocked"}}`)
+	for cols := 20; cols <= 45; cols++ {
+		got := statusLine(a, cols)
+		if strings.Contains(got, "2:agent") && !strings.Contains(got, "2:agent?") {
+			t.Errorf("%d columns: status %q shows the label without its mark", cols, got)
+		}
+	}
+	if got := statusLine(a, 36); !strings.HasSuffix(got, " 2:agen?") {
+		t.Errorf("36 columns: status %q, want the label cut before the mark", got)
+	}
+}
