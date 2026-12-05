@@ -158,7 +158,7 @@ func (a *app) loadKeymap() {
 		err := c.Call(ctx, "client.keymap", req, &km)
 		return func() {
 			if err != nil {
-				a.status("keymap: " + err.Error())
+				a.keymapNotice("keymap: " + err.Error())
 				return
 			}
 			a.applyKeymap(&km)
@@ -166,22 +166,35 @@ func (a *app) loadKeymap() {
 	})
 }
 
-// applyKeymap uses a keymap from the server and shows its first problem.
+// applyKeymap uses a keymap from the server. It ends a key sequence that
+// the old keymap opened, and shows the keymap's first problem in place of
+// the last one, or clears that.
 func (a *app) applyKeymap(km *rexapi.Keymap) {
 	a.bindings, a.keymapHash = km.Bindings, km.Config.Hash
 	a.serverActions = map[string]bool{}
 	for _, act := range km.Actions {
 		a.serverActions[act.Name] = true
 	}
-	if len(km.Diagnostics) == 0 {
-		return
+	a.pending = nil
+	a.dirty = true
+	msg := ""
+	if len(km.Diagnostics) > 0 {
+		d := km.Diagnostics[0]
+		msg = strings.TrimPrefix(d.Source+": "+d.Message, ": ")
+		if n := len(km.Diagnostics) - 1; n > 0 {
+			msg += fmt.Sprintf(" (+%d more)", n)
+		}
 	}
-	d := km.Diagnostics[0]
-	msg := strings.TrimPrefix(d.Source+": "+d.Message, ": ")
-	if n := len(km.Diagnostics) - 1; n > 0 {
-		msg += fmt.Sprintf(" (+%d more)", n)
+	a.keymapNotice(msg)
+}
+
+// keymapNotice shows msg in place of the keymap's last notice. An empty
+// msg clears that notice, but not a notice that replaced it.
+func (a *app) keymapNotice(msg string) {
+	if msg != "" || a.msg == a.keymapMsg {
+		a.status(msg)
 	}
-	a.status(msg)
+	a.keymapMsg = msg
 }
 
 // keymapChanged reads the keymap again when the server loaded a config

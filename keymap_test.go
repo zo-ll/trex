@@ -173,3 +173,35 @@ func TestKeysWaitBehindAServerAction(t *testing.T) {
 		t.Fatalf("sent %q, want the queued focus before the keys", got)
 	}
 }
+
+// A new keymap ends a sequence that the old one opened, so the next key
+// is not lost, and its notice shows. A good keymap clears the notice of
+// a bad one, but not another notice.
+func TestReloadEndsSequenceAndReplacesNotice(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	bad := &rexapi.Keymap{Diagnostics: []rexapi.Diagnostic{{Source: "init.lua:1", Message: `unknown key "hoem"`}}}
+	press(a, "")
+	a.dirty = false
+	a.applyKeymap(bad)
+	if len(a.pending) > 0 || !a.dirty {
+		t.Fatalf("pending %v, redraw %v: the old sequence stays", a.pending, a.dirty)
+	}
+	if got := statusLine(a, 80); !strings.Contains(got, `init.lua:1: unknown key "hoem"`) {
+		t.Fatalf("status %q does not show the problem", got)
+	}
+	typeKeys(a, "a")
+	if got := methods(*log); got != "client.key" {
+		t.Fatalf("sent %q, want the key in the pane", got)
+	}
+	a.applyKeymap(bad)
+	a.applyKeymap(&rexapi.Keymap{})
+	if a.msg != "" {
+		t.Fatalf("notice %q stays after a good keymap", a.msg)
+	}
+	a.applyKeymap(bad)
+	a.status("a program's copy was lost")
+	a.applyKeymap(&rexapi.Keymap{})
+	if a.msg != "a program's copy was lost" {
+		t.Fatalf("a good keymap cleared another notice: %q", a.msg)
+	}
+}
