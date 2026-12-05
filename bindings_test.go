@@ -29,14 +29,17 @@ func TestPrefixBindingsSendTheirRequests(t *testing.T) {
 		"w q": "session.close_window", "w r": "session.set_window_label",
 		"s r": "session.set_label", "s k": "session.destroy", "s q": "session.destroy",
 	}
-	for _, b := range prefixBindings {
-		switch b.keys {
-		case "d d", "[", "s s", "s n": // no request, or one that needs a server
+	for _, b := range defaults {
+		keys := strings.Join(b.Keys[1:], " ")
+		switch {
+		case b.Keys[0] != "alt+q":
+			continue
+		case keys == "d d", keys == "[", keys == "s s", keys == "s n": // no request, or one that needs a server
 			continue
 		}
-		t.Run(b.keys, func(t *testing.T) {
+		t.Run(keys, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
-			press(a, b.keys)
+			press(a, keys)
 			if a.modal != nil { // answer the question or the prompt
 				typeKeys(a, "y")
 				if a.modal != nil {
@@ -56,10 +59,10 @@ func TestPrefixBindingsSendTheirRequests(t *testing.T) {
 					got += fmt.Sprint(" ", p["ratio"])
 				}
 			}
-			if got != want[b.keys] {
-				t.Fatalf("got %q, want %q", got, want[b.keys])
+			if got != want[keys] {
+				t.Fatalf("got %q, want %q", got, want[keys])
 			}
-			if a.prefix {
+			if len(a.pending) > 0 {
 				t.Fatal("the sequence is still open after it ran")
 			}
 		})
@@ -75,13 +78,13 @@ func TestPrefixDetachAndCancel(t *testing.T) {
 	b, _ := testApp(t, twoPanes(), "left")
 	press(b, "p x") // no such binding
 	b.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'a'}})
-	if b.prefix || len(*log) != 0 {
-		t.Fatalf("unknown key did not cancel: prefix=%v", b.prefix)
+	if len(b.pending) > 0 || len(*log) != 0 {
+		t.Fatalf("unknown key did not cancel: pending=%v", b.pending)
 	}
 	c, clog := testApp(t, twoPanes(), "left")
 	press(c, "p")
 	c.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Name: tide.KeyEscape}})
-	if c.prefix || len(*clog) != 0 {
+	if len(c.pending) > 0 || len(*clog) != 0 {
 		t.Fatal("Escape did not cancel the sequence")
 	}
 }
@@ -94,7 +97,7 @@ func TestPrefixNoBreakSpaceCancels(t *testing.T) {
 	press(a, "w")
 	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: '\u00a0'}})
 	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'k'}})
-	if a.prefix {
+	if len(a.pending) > 0 {
 		t.Fatal("the sequence is still open")
 	}
 	for _, s := range *log {
@@ -151,8 +154,8 @@ func TestDirectHelpMatchesBehavior(t *testing.T) {
 		{"`M-q`", "Start a key sequence from the table below"}: func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
 			key(a, 'q', "", tide.ModAlt)
-			if !a.prefix || len(*log) != 0 {
-				t.Fatalf("prefix=%v sent=%v", a.prefix, *log)
+			if len(a.pending) == 0 || len(*log) != 0 {
+				t.Fatalf("pending=%v sent=%v", a.pending, *log)
 			}
 		},
 		{"Click", "Focus a pane"}: func(t *testing.T) {
@@ -221,8 +224,10 @@ func keysSection() string {
 		fmt.Fprintf(&sb, "| %s | %s |\n", h[0], h[1])
 	}
 	sb.WriteString("\nAfter `M-q`:\n\n| Keys | Action |\n| --- | --- |\n")
-	for _, b := range prefixBindings {
-		fmt.Fprintf(&sb, "| `%s` | %s |\n", b.keys, b.help)
+	for _, b := range defaults {
+		if b.Keys[0] == "alt+q" {
+			fmt.Fprintf(&sb, "| `%s` | %s |\n", strings.Join(b.Keys[1:], " "), b.help)
+		}
 	}
 	sb.WriteString("\n" + keysEnd)
 	return sb.String()

@@ -1,10 +1,6 @@
 package main
 
-import (
-	"unicode"
-
-	"github.com/zo-ll/tide"
-)
+import "github.com/zo-ll/tide"
 
 func (a *app) handleInput(ev tide.Event) {
 	if a.modal != nil { // it takes the keys; new gestures and pastes wait
@@ -32,38 +28,8 @@ func (a *app) handleInput(ev tide.Event) {
 		a.msg = ""
 		a.dirty = true
 	}
-	if a.prefix {
-		if k.Name != "" {
-			a.prefix, a.seq, a.dirty = false, "", true // Escape cancels
-			return
-		}
-		a.prefixKey(string(unicode.ToLower(k.Rune)))
+	if a.bindKey(k) {
 		return
-	}
-	// Bindings match the typed character, so they follow the keyboard
-	// layout. Legacy terminals send alt+H as 'H'; kitty sends 'h' + shift.
-	if k.Mods&(tide.ModCtrl|tide.ModSuper) == 0 && k.Mods&tide.ModAlt != 0 {
-		r := unicode.ToLower(k.Rune)
-		shift := k.Mods&tide.ModShift != 0 || unicode.IsUpper(k.Rune)
-		dir := map[string]string{tide.KeyLeft: "left", tide.KeyDown: "down", tide.KeyUp: "up", tide.KeyRight: "right"}[k.Name]
-		if k.Name == "" {
-			dir = map[rune]string{'h': "left", 'j': "down", 'k': "up", 'l': "right"}[r]
-		}
-		switch {
-		case k.Name == "" && r == 'q' && !shift:
-			a.prefix, a.seq = true, ""
-			a.dirty = true
-			return
-		case dir == "left" && shift:
-			a.send("session.focus_previous_window", map[string]any{"wrap": true})
-			return
-		case dir == "right" && shift:
-			a.send("session.focus_next_window", map[string]any{"wrap": true})
-			return
-		case dir != "" && !shift:
-			a.send("session.focus_direction", map[string]any{"direction": dir})
-			return
-		}
 	}
 	if a.copy != nil {
 		a.copyKey(k)

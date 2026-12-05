@@ -24,13 +24,14 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel) // ends the app's goroutines, as quitting does
 	a := &app{
-		ctx:     ctx,
-		sid:     "session:test",
-		panes:   map[string]*pane{},
-		opening: map[string]pendingOpen{},
-		owned:   map[string]bool{},
-		blocks:  map[string]*blockInfo{},
-		marks:   map[string]winMarks{},
+		ctx:      ctx,
+		sid:      "session:test",
+		panes:    map[string]*pane{},
+		opening:  map[string]pendingOpen{},
+		owned:    map[string]bool{},
+		blocks:   map[string]*blockInfo{},
+		bindings: defaultBindings(),
+		marks:    map[string]winMarks{},
 		sendHook: func(m string, p map[string]any) {
 			log = append(log, sent{m, p})
 		},
@@ -265,9 +266,9 @@ func TestStatusKeepsReconnectVisibleWhenNarrow(t *testing.T) {
 		a.view.Windows = append(a.view.Windows, rexapi.Window{WindowID: fmt.Sprint("x", i), Label: "window"})
 	}
 	a.reconnecting = true
-	a.prefix = true
+	a.pending = []tide.Key{{Rune: 'q', Mods: tide.ModAlt}}
 	got := statusLine(a, 32)
-	if !strings.Contains(got, "reconnecting… [M-q ]") {
+	if !strings.Contains(got, "reconnecting… [alt+q]") {
 		t.Fatalf("status %q lost the reconnect state", got)
 	}
 	if n := len([]rune(got)); n != 32 {

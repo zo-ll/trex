@@ -43,13 +43,15 @@ type app struct {
 	held map[int]mouseDest
 	// owed holds the release, as a block.event, of each program gesture
 	// cut off by a control outage; it is sent once the connection is back.
-	owed   map[owedKey]map[string]any
-	copy   *copyMode // copy mode in the focused pane, or nil
-	modal  *modal    // an open picker, prompt or question, or nil
-	prefix bool      // M-q was pressed; the key sequence in seq is open
-	seq    string    // keys typed after M-q, separated by spaces
-	msg    string
-	quit   string
+	owed  map[owedKey]map[string]any
+	copy  *copyMode // copy mode in the focused pane, or nil
+	modal *modal    // an open picker, prompt or question, or nil
+	// bindings is the keymap, in the order to try them; pending holds
+	// the keys of an open key sequence.
+	bindings []rexapi.Binding
+	pending  []tide.Key
+	msg      string
+	quit     string
 
 	// Tests replace these; by default they send on the control connection
 	// and read the host terminal's size.

@@ -211,7 +211,7 @@ func (a *app) render() {
 		}
 	}
 	a.drawStatus(f)
-	if a.prefix || a.modal != nil {
+	if len(a.pending) > 0 || a.modal != nil {
 		f.Cursor.Visible = false
 	}
 	if a.modal != nil {
@@ -266,8 +266,8 @@ func (a *app) drawStatus(f *tide.Frame) {
 		lead = "reconnecting…"
 	}
 	switch {
-	case a.prefix:
-		mode, notice = "[M-q "+a.seq+"]", ""
+	case len(a.pending) > 0:
+		mode, notice = "["+a.pendingText()+"]", ""
 	case a.copy != nil:
 		mode = "[copy]"
 	}

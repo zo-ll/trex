@@ -1,0 +1,118 @@
+package main
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/zo-ll/tide"
+	"github.com/zo-ll/trex/rexapi"
+)
+
+// defaultBinding is a binding of trex's defaults layer, with its text for
+// the README key section.
+type defaultBinding struct {
+	rexapi.Binding
+	help string
+}
+
+func def(keys, action string, args map[string]any, help string) defaultBinding {
+	return defaultBinding{rexapi.Binding{Keys: strings.Fields(keys), Action: action, Args: args}, help}
+}
+
+func dir(d string) map[string]any { return map[string]any{"direction": d} }
+
+// defaults is trex's defaults layer. It follows the user's tmux key
+// tables, with alt+q as the prefix. The README's key section is generated
+// from it (see TestReadmeKeysMatchBindings), so the code is the only
+// source.
+var defaults = []defaultBinding{
+	def("alt+h", "pane.focus", dir("left"), "Focus the pane in that direction"),
+	def("alt+j", "pane.focus", dir("down"), "Focus the pane in that direction"),
+	def("alt+k", "pane.focus", dir("up"), "Focus the pane in that direction"),
+	def("alt+l", "pane.focus", dir("right"), "Focus the pane in that direction"),
+	def("alt+left", "pane.focus", dir("left"), "Focus the pane in that direction"),
+	def("alt+down", "pane.focus", dir("down"), "Focus the pane in that direction"),
+	def("alt+up", "pane.focus", dir("up"), "Focus the pane in that direction"),
+	def("alt+right", "pane.focus", dir("right"), "Focus the pane in that direction"),
+	def("alt+shift+h", "client.tab.previous", nil, "Previous window"),
+	def("alt+shift+left", "client.tab.previous", nil, "Previous window"),
+	def("alt+shift+l", "client.tab.next", nil, "Next window"),
+	def("alt+shift+right", "client.tab.next", nil, "Next window"),
+	def("alt+q p 3", "pane.split", map[string]any{"direction": "right", "size": 30.0}, "Split side by side; the new pane gets 30 %"),
+	def("alt+q p 5", "pane.split", map[string]any{"direction": "right", "size": 50.0}, "Split side by side; the new pane gets 50 %"),
+	def("alt+q p 7", "pane.split", map[string]any{"direction": "right", "size": 70.0}, "Split side by side; the new pane gets 70 %"),
+	def("alt+q p n", "pane.split", dir("down"), "Split one above the other"),
+	def("alt+q p k", "pane.close", nil, "Close the pane"),
+	def("alt+q p q", "pane.close", nil, "Close the pane"),
+	def("alt+q p z", "pane.zoom", nil, "Zoom the pane, or undo the zoom"),
+	def("alt+q w n", "window.new", nil, "New window"),
+	def("alt+q w r", "window.rename", nil, "Rename the window"),
+	def("alt+q w k", "window.close", nil, "Close the window, after a question"),
+	def("alt+q w q", "window.close", nil, "Close the window, after a question"),
+	def("alt+q s s", "session.pick", nil, "Pick a session and switch to it"),
+	def("alt+q s n", "session.new", nil, "New session"),
+	def("alt+q s r", "session.rename", nil, "Rename the session"),
+	def("alt+q s k", "session.destroy", nil, "Destroy the session, after a question"),
+	def("alt+q s q", "session.destroy", nil, "Destroy the session, after a question"),
+	def("alt+q [", "copy.enter", nil, "Copy mode: move with vi keys, `v` selects, `y` or Enter copies, `q` quits"),
+	def("alt+q d d", "client.detach", nil, "Detach"),
+}
+
+// defaultBindings returns the defaults layer without its README text.
+func defaultBindings() []rexapi.Binding {
+	out := make([]rexapi.Binding, len(defaults))
+	for i, d := range defaults {
+		out[i] = d.Binding
+	}
+	return out
+}
+
+// bindKey gives a key to the key bindings, with the keys of the sequence
+// that is open before it. It reports whether the bindings took the key:
+// it ran a binding, opened or continued a sequence, or ended a sequence
+// that it does not continue. Among the bindings that start with the keys,
+// the first that trex can perform decides, as client.keymap orders them.
+func (a *app) bindKey(k tide.Key) bool {
+	keys := append(a.pending, k)
+	a.pending = nil
+	if len(keys) > 1 {
+		a.dirty = true
+	}
+	for _, b := range a.bindings {
+		if b.Mode != "" || len(b.Keys) < len(keys) || !startsWith(b.Keys, keys) || !a.canPerform(b.Action) {
+			continue
+		}
+		if len(b.Keys) > len(keys) {
+			a.pending = keys
+			a.dirty = true
+			return true
+		}
+		actions[b.Action].run(a, b.Args)
+		return true
+	}
+	return len(keys) > 1 // a key that no sequence continues ends it, and goes nowhere
+}
+
+// startsWith reports whether the binding keys start with the typed keys.
+func startsWith(bound []string, typed []tide.Key) bool {
+	for i, k := range typed {
+		if !slices.Contains(keySpellings(k), bound[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *app) canPerform(name string) bool {
+	_, ok := actions[name]
+	return ok
+}
+
+// pendingText shows the keys of the open sequence, such as "alt+q p".
+func (a *app) pendingText() string {
+	var s []string
+	for _, k := range a.pending {
+		s = append(s, keySpellings(k)[0])
+	}
+	return strings.Join(s, " ")
+}
