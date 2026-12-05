@@ -8,6 +8,8 @@ import (
 
 type rect struct{ x, y, w, h int }
 
+func (r rect) has(x, y int) bool { return x >= r.x && y >= r.y && x < r.x+r.w && y < r.y+r.h }
+
 type placed struct {
 	blockID string
 	r       rect // the pane's content area

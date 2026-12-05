@@ -231,19 +231,23 @@ func (a *app) toDest(d mouseDest, m tide.Mouse) {
 // floating layer's frame hides the panes behind it, so a cell on the
 // frame or on a border between panes has no pane.
 func (a *app) paneAt(x, y int) (placed, bool) {
-	in := func(r rect) bool { return x >= r.x && y >= r.y && x < r.x+r.w && y < r.y+r.h }
-	front := 0
-	for _, b := range a.boxes {
-		if in(b.outer) {
-			front = max(front, b.layer)
-		}
-	}
 	for _, pl := range a.layout {
-		if pl.layer >= front && in(pl.r) {
+		if pl.r.has(x, y) && !a.covered(pl.layer, x, y) {
 			return pl, true
 		}
 	}
 	return placed{}, false
+}
+
+// covered reports whether the frame of a floating layer in front of
+// layer covers the cell x, y.
+func (a *app) covered(layer, x, y int) bool {
+	for _, b := range a.boxes {
+		if b.layer > layer && b.outer.has(x, y) {
+			return true
+		}
+	}
+	return false
 }
 
 // forwardMouse sends a mouse event to the program in a pane. block.event

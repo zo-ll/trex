@@ -239,6 +239,10 @@ func (a *app) frame() *tide.Frame {
 			f.Cursor, _ = a.copyCursor(p, pl.r)
 		}
 	}
+	// A floating layer in front of the focused pane hides its cursor too.
+	if pl, ok := a.placedBlock(focused); ok && a.covered(pl.layer, f.Cursor.X, f.Cursor.Y) {
+		f.Cursor.Visible = false
+	}
 	a.drawStatus(f)
 	if len(a.pending) > 0 || a.modal != nil {
 		f.Cursor.Visible = false

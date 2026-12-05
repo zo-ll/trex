@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide"
+	"go.mitchellh.com/libghostty"
 
 	"github.com/zo-ll/trex/rexapi"
 )
@@ -153,5 +154,52 @@ func TestFrameDrawsFloatingLayers(t *testing.T) {
 		if got := at(c.x, c.y); got != c.want {
 			t.Errorf("at %d,%d: %q, want %q", c.x, c.y, got, c.want)
 		}
+	}
+}
+
+// floatingApp shows floatingWindow on an 80x25 host, with the focus on
+// block focused.
+func floatingApp(t *testing.T, focused string) *app {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.sizeHook = func() tide.Size { return tide.Size{Cols: 80, Rows: 25} }
+	a.view.Windows[0] = *floatingWindow()
+	a.view.Windows[0].WindowID = "w"
+	a.view.Windows[0].FocusedBlockID = focused
+	a.relayout()
+	var err error
+	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
+		t.Fatal(err)
+	}
+	if a.rc, err = libghostty.NewRenderStateRowCells(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.ri.Close(); a.rc.Close() })
+	return a
+}
+
+// A floating layer in front of the focused pane hides the pane's cursor,
+// and the copy-mode cursor, where it covers them.
+func TestFloatingLayerHidesCursorBehindIt(t *testing.T) {
+	for _, c := range []struct {
+		name, at string
+		copy     bool
+		visible  bool
+	}{
+		{"cursor in the open", "\x1b[2;2H", false, true},
+		{"cursor under the layer", "\x1b[8;12H", false, false},
+		{"copy cursor under the layer", "\x1b[8;12H", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := floatingApp(t, "t")
+			p := testPane(t, c.at)
+			p.blockID = "t"
+			a.panes["t"] = p
+			if c.copy {
+				a.enterCopy()
+			}
+			if got := a.frame().Cursor.Visible; got != c.visible {
+				t.Fatalf("cursor visible %v, want %v", got, c.visible)
+			}
+		})
 	}
 }

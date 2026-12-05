@@ -56,6 +56,9 @@ func testPane(t *testing.T, setup string) *pane {
 	term.VTWrite([]byte(setup))
 	p := newPane("", 1, nil) // with a stream marker, so handlePane can feed it
 	p.term = term
+	if p.rs, err = libghostty.NewRenderState(); err != nil { // so frame can draw it
+		t.Fatal(err)
+	}
 	t.Cleanup(p.close)
 	return p
 }
