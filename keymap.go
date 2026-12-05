@@ -72,15 +72,12 @@ func (a *app) perform(b rexapi.Binding, keys []tide.Key) {
 
 // serverAction runs an action of the config file or a block on the
 // focused block. A config file action may ask trex to perform its own
-// actions afterwards, such as a focus change. Keys typed meanwhile wait
-// behind it (see handleInput), so they reach the pane that the action
-// leaves focused; the screen still redraws.
+// actions afterwards.
 func (a *app) serverAction(name string, args map[string]any) {
 	req := map[string]any{"action": name, "origin": "key", "session_id": a.sid}
 	if args != nil {
 		req["args"] = args
 	}
-	a.acting = true
 	if a.sendHook != nil {
 		a.sendHook("client.action", req)
 		return
@@ -90,28 +87,14 @@ func (a *app) serverAction(name string, args map[string]any) {
 			ClientActions []rexapi.QueuedAction `json:"client_actions"`
 		}
 		err := c.Call(ctx, "client.action", req, &r)
-		return func() { a.finishAction(name, r.ClientActions, err) }
-	})
-}
-
-// finishAction performs what a server action queued, or shows its
-// error, and then the input that waited behind it, in order.
-func (a *app) finishAction(name string, queued []rexapi.QueuedAction, err error) {
-	a.acting = false
-	if err != nil {
-		a.status(name + ": " + err.Error())
-	} else {
-		a.performQueued(queued)
-	}
-	held := a.typeAhead
-	a.typeAhead = nil
-	for i, ev := range held {
-		if a.acting { // the input started another server action
-			a.typeAhead = held[i:]
-			return
+		return func() {
+			if err != nil {
+				a.status(name + ": " + err.Error())
+				return
+			}
+			a.performQueued(r.ClientActions)
 		}
-		a.handleInput(ev)
-	}
+	})
 }
 
 // performQueued performs the actions that a config file action queued

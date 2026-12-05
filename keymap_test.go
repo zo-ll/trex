@@ -151,29 +151,6 @@ func TestNoConfigSendsEveryKeyToThePane(t *testing.T) {
 	}
 }
 
-// Keys typed after a config action wait until it ends, and until trex has
-// performed what it queued, such as a focus change: they must reach the
-// pane that the action leaves focused.
-func TestKeysWaitBehindAServerAction(t *testing.T) {
-	a, log := testApp(t, twoPanes(), "left")
-	a.applyKeymap(&rexapi.Keymap{
-		Bindings: []rexapi.Binding{bind("alt+x", "focusright")},
-		Actions: []struct {
-			Name string `json:"name"`
-		}{{"focusright"}},
-	})
-	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'x', Mods: tide.ModAlt}})
-	typeKeys(a, "ab")
-	a.handleInput(tide.Event{Kind: tide.EventPaste, Paste: "pasted"})
-	if got := methods(*log); got != "client.action" {
-		t.Fatalf("sent %q while the action ran, want only client.action", got)
-	}
-	a.finishAction("focusright", []rexapi.QueuedAction{{Action: "pane.focus", Args: map[string]any{"direction": "right"}}}, nil)
-	if got := methods(*log); got != "client.action session.focus_direction client.key client.key block.event" {
-		t.Fatalf("sent %q, want the queued focus before the keys", got)
-	}
-}
-
 // A new keymap ends a sequence that the old one opened, so the next key
 // is not lost, and its notice shows. A good keymap clears the notice of
 // a bad one, but not another notice.
