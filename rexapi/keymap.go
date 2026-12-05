@@ -8,4 +8,21 @@ type Binding struct {
 	Action string         `json:"action"`
 	Args   map[string]any `json:"args,omitempty"`
 	Mode   string         `json:"mode,omitempty"`
+	Source string         `json:"source,omitempty"` // in a result: the layer or file:line
+}
+
+// Keymap is the result of client.keymap.
+type Keymap struct {
+	Bindings    []Binding    `json:"bindings"`
+	Diagnostics []Diagnostic `json:"diagnostics"`
+	Config      struct {
+		Hash string `json:"hash"`
+	} `json:"config"`
+}
+
+// Diagnostic is a problem in the keymap, such as an unknown key in the
+// config file.
+type Diagnostic struct {
+	Source  string `json:"source"`
+	Message string `json:"message"`
 }

@@ -40,6 +40,8 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		if p.SessionID == a.sid || ev.SessionID == a.sid {
 			a.quit = "session closed"
 		}
+	case ev.Type == "keymap_changed":
+		a.keymapChanged(ev.Payload)
 	case ev.SessionID == a.sid && ev.Type == "block_closed":
 		var p struct {
 			BlockID string `json:"block_id"`

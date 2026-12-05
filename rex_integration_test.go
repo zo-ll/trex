@@ -5,7 +5,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +180,62 @@ func TestKeymapMatchesLikeServer(t *testing.T) {
 		if other := "ctrl+" + spellings[0]; k.Mods&tide.ModCtrl == 0 && handled(other, k) {
 			t.Errorf("%+v: a binding to %q takes it", k, other)
 		}
+	}
+}
+
+// TestKeymapLayers is the specification of the keymap that trex gets: the
+// server returns the defaults layer with its keys spelled as trex spells
+// them and with no problems, and the user's bindings and unbinds, here in
+// a client script, sit above it.
+func TestKeymapLayers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := rexapi.Dial(ctx, rexapi.DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no server: %v", err)
+	}
+	defer c.Close()
+	keymap := func() rexapi.Keymap {
+		t.Helper()
+		var km rexapi.Keymap
+		if err := c.Call(ctx, "client.keymap", keymapRequest(), &km); err != nil {
+			t.Fatal(err)
+		}
+		return km
+	}
+	km := keymap()
+	var fromDefaults []rexapi.Binding
+	for _, b := range km.Bindings {
+		if b.Source == "trex" {
+			b.Source = ""
+			fromDefaults = append(fromDefaults, b)
+		}
+	}
+	// Each key's stack puts a later binding above an earlier one, so
+	// compare the bindings in the order of their keys.
+	byKeys := func(x, y rexapi.Binding) int {
+		return strings.Compare(strings.Join(x.Keys, " "), strings.Join(y.Keys, " "))
+	}
+	want := defaultBindings()
+	slices.SortFunc(want, byKeys)
+	slices.SortFunc(fromDefaults, byKeys)
+	if !reflect.DeepEqual(fromDefaults, want) || len(km.Diagnostics) > 0 {
+		t.Fatalf("the server changed the defaults: %v\nproblems: %v", fromDefaults, km.Diagnostics)
+	}
+	script := `rex.bind("alt+q>p>3", "pane.zoom")` + "\n" + `rex.unbind("alt+q>p>k")`
+	if err := c.Call(ctx, "client.set_script", map[string]any{"scripts": []any{map[string]any{"name": "t.lua", "source": script}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var split3 []string
+	for _, b := range keymap().Bindings {
+		switch strings.Join(b.Keys, " ") {
+		case "alt+q p 3":
+			split3 = append(split3, b.Action)
+		case "alt+q p k":
+			t.Errorf("unbind left %v", b)
+		}
+	}
+	if !reflect.DeepEqual(split3, []string{"pane.zoom", "pane.split"}) {
+		t.Fatalf("alt+q p 3 runs %v, want the script's binding above the default", split3)
 	}
 }

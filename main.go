@@ -140,6 +140,7 @@ func run(sock, label string) error {
 	events := in.Events()
 
 	a.applyView(&att.View)
+	a.loadKeymap()
 	tick := time.NewTicker(16 * time.Millisecond)
 	defer tick.Stop()
 

@@ -129,6 +129,7 @@ func (a *app) finishReconnect(res reconnResult) {
 	a.sendOwed()
 	a.blocks = map[string]*blockInfo{} // read the status again: events were lost
 	a.applyView(res.view)
+	a.loadKeymap() // the server may have restarted with another config file
 }
 
 func (a *app) forgetPaneSizes() {

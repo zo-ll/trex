@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -115,4 +119,63 @@ func (a *app) pendingText() string {
 		s = append(s, keySpellings(k)[0])
 	}
 	return strings.Join(s, " ")
+}
+
+// keymapRequest asks for the keymap with trex's actions and its defaults
+// layer, beneath the user's config file.
+func keymapRequest() map[string]any {
+	var decl []map[string]any
+	for _, name := range slices.Sorted(maps.Keys(actions)) {
+		decl = append(decl, map[string]any{"name": name, "kind": "client", "title": actions[name].title})
+	}
+	return map[string]any{
+		"actions":  decl,
+		"defaults": []any{map[string]any{"name": "trex", "bindings": defaultBindings()}},
+	}
+}
+
+// loadKeymap reads the keymap from the server. The keys keep the bindings
+// they have until it comes, and when it fails.
+func (a *app) loadKeymap() {
+	req := keymapRequest()
+	if a.sendHook != nil {
+		a.sendHook("client.keymap", req)
+		return
+	}
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		var km rexapi.Keymap
+		err := c.Call(ctx, "client.keymap", req, &km)
+		return func() {
+			if err != nil {
+				a.status("keymap: " + err.Error())
+				return
+			}
+			a.applyKeymap(&km)
+		}
+	})
+}
+
+// applyKeymap uses a keymap from the server and shows its first problem.
+func (a *app) applyKeymap(km *rexapi.Keymap) {
+	a.bindings, a.keymapHash = km.Bindings, km.Config.Hash
+	if len(km.Diagnostics) == 0 {
+		return
+	}
+	d := km.Diagnostics[0]
+	msg := strings.TrimPrefix(d.Source+": "+d.Message, ": ")
+	if n := len(km.Diagnostics) - 1; n > 0 {
+		msg += fmt.Sprintf(" (+%d more)", n)
+	}
+	a.status(msg)
+}
+
+// keymapChanged reads the keymap again when the server loaded a config
+// file that differs from the one the keymap came from.
+func (a *app) keymapChanged(payload json.RawMessage) {
+	var p struct {
+		Hash string `json:"hash"`
+	}
+	if json.Unmarshal(payload, &p) == nil && p.Hash != a.keymapHash {
+		a.loadKeymap()
+	}
 }
