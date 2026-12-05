@@ -14,6 +14,13 @@ import (
 // clears it; Rex sends no title_changed for a reset.)
 type blockInfo struct {
 	states map[string]string
+	// inView: the block is in the view and its state was read. An event
+	// can make a blockInfo for a block out of the view, such as one that
+	// is detached; the block is read when it enters the view.
+	inView bool
+	// changed holds the record IDs that events changed while a read of
+	// the state is open, or nil.
+	changed map[string]bool
 }
 
 // winMarks tells what happened in a window since the user was last in it.
@@ -40,7 +47,9 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		if json.Unmarshal(be.Payload, &s) != nil {
 			return
 		}
-		states := a.block(be.BlockID).states
+		b := a.block(be.BlockID)
+		b.change(s.ID)
+		states := b.states
 		if old, ok := states[s.ID]; !ok || old != s.Record.State {
 			states[s.ID] = s.Record.State
 			a.dirty = true
@@ -50,13 +59,22 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		if json.Unmarshal(be.Payload, &s) != nil {
 			return
 		}
-		states := a.block(be.BlockID).states
+		b := a.block(be.BlockID)
+		states := b.states
 		for _, id := range s.IDs {
+			b.change(id)
 			if _, ok := states[id]; ok {
 				delete(states, id)
 				a.dirty = true
 			}
 		}
+	}
+}
+
+// change notes that an event changed record id, if a read is open.
+func (b *blockInfo) change(id string) {
+	if b.changed != nil {
+		b.changed[id] = true
 	}
 }
 
@@ -85,8 +103,8 @@ func (a *app) markWindow(blockID string, set func(*winMarks)) {
 
 // trackView keeps status state for the view. It clears the marks of the
 // shown window, and forgets windows and blocks that left. It reads the
-// state of each new block from the server, because events only report
-// changes.
+// whole state of each block that enters the view, because events only
+// report changes, and some came while the block was out of the view.
 func (a *app) trackView(inView map[string]bool) {
 	delete(a.marks, a.view.ActiveWindowID)
 	for id := range a.marks {
@@ -100,8 +118,8 @@ func (a *app) trackView(inView map[string]bool) {
 		}
 	}
 	for id := range inView {
-		if a.blocks[id] == nil {
-			a.block(id)
+		if b := a.block(id); !b.inView {
+			b.inView = true
 			a.loadBlock(id)
 		}
 	}
@@ -110,6 +128,7 @@ func (a *app) trackView(inView map[string]bool) {
 // loadBlock reads a block's program status. A block that is not a
 // terminal has none, and the call fails.
 func (a *app) loadBlock(id string) {
+	a.blocks[id].changed = map[string]bool{}
 	args := map[string]any{"session_id": a.sid, "block_id": id, "args": map[string]any{}}
 	if a.sendHook != nil {
 		a.sendHook(rexapi.TerminalCreator+".program_status", args)
@@ -122,16 +141,40 @@ func (a *app) loadBlock(id string) {
 		}
 		err := c.Call(ctx, rexapi.TerminalCreator+".program_status", args, &s)
 		return func() {
-			b := a.blocks[id]
-			if err != nil || sid != a.sid || b == nil {
+			if sid != a.sid {
 				return
 			}
-			for _, r := range s.Records {
-				b.states[r.ID] = r.State
-			}
-			a.dirty = true
+			a.applyStatus(id, s.Records, err == nil)
 		}
 	})
+}
+
+// applyStatus ends a read of a block's status. If it worked, the records
+// that the server read replace the block's records, except those that
+// events changed after the read began: those events are newer.
+func (a *app) applyStatus(id string, records []rexapi.StatusRecord, ok bool) {
+	b := a.blocks[id]
+	if b == nil {
+		return
+	}
+	changed := b.changed
+	b.changed = nil
+	if !ok {
+		return
+	}
+	states := map[string]string{}
+	for _, r := range records {
+		states[r.ID] = r.State
+	}
+	for rid := range changed {
+		if s, ok := b.states[rid]; ok {
+			states[rid] = s
+		} else {
+			delete(states, rid)
+		}
+	}
+	b.states = states
+	a.dirty = true
 }
 
 // programState returns the most urgent program status in window w:

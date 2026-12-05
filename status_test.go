@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -186,4 +187,41 @@ func TestHiddenOutputRedrawsOnlyNewMarks(t *testing.T) {
 	step("new status", true, status("working"))
 	step("same status again", false, status("working"))
 	step("output in a shown pane", true, output("left"))
+}
+
+// A block that leaves the view, such as a detached one, and comes back is
+// read again in full: events while it was away left only part of its
+// state, such as a later working record next to a blocked one.
+func TestBlockReadAgainWhenItReentersTheView(t *testing.T) {
+	a, log := twoWindows(t)
+	a.applyView(a.view)
+	reads := func() int { return count(*log, "com.superlogical.terminal.program_status") }
+	if n := reads(); n != 3 {
+		t.Fatalf("first view read %d blocks, want 3", n)
+	}
+	a.applyStatus("other", []rexapi.StatusRecord{{ID: "first", State: "blocked"}}, true)
+	with := a.view.Windows
+	v := *a.view
+	v.Windows = with[:1] // "other" is detached
+	a.applyView(&v)
+	statusEvent(a, "other", "program_status_changed", `{"id":"second","record":{"id":"second","state":"working"}}`)
+	v.Windows = with // and placed again
+	a.applyView(&v)
+	if n := reads(); n != 4 {
+		t.Fatalf("read %d times, want a read for the block that came back", n)
+	}
+}
+
+// Events that come while a read is open are newer than the read: applying
+// the read keeps them, and drops the records that they removed.
+func TestStatusReadKeepsLaterEvents(t *testing.T) {
+	a, _ := twoWindows(t)
+	a.applyView(a.view)
+	statusEvent(a, "other", "program_status_changed", `{"id":"x","record":{"id":"x","state":"working"}}`)
+	statusEvent(a, "other", "program_status_removed", `{"ids":[""],"reason":"clear"}`)
+	a.applyStatus("other", []rexapi.StatusRecord{{ID: "", State: "blocked"}, {ID: "x", State: "blocked"}, {ID: "y", State: "working"}}, true)
+	want := map[string]string{"x": "working", "y": "working"}
+	if got := a.blocks["other"].states; !reflect.DeepEqual(got, want) {
+		t.Fatalf("states %v, want %v", got, want)
+	}
 }
