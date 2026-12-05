@@ -15,7 +15,12 @@ type Binding struct {
 type Keymap struct {
 	Bindings    []Binding    `json:"bindings"`
 	Diagnostics []Diagnostic `json:"diagnostics"`
-	Config      struct {
+	// Actions lists the server's actions: those of the config file and
+	// of the blocks. A client runs them with client.action.
+	Actions []struct {
+		Name string `json:"name"`
+	} `json:"actions"`
+	Config struct {
 		Hash string `json:"hash"`
 	} `json:"config"`
 }
@@ -25,4 +30,11 @@ type Keymap struct {
 type Diagnostic struct {
 	Source  string `json:"source"`
 	Message string `json:"message"`
+}
+
+// QueuedAction is a client action that a config file action asked the
+// client to perform, in the result of client.action.
+type QueuedAction struct {
+	Action string         `json:"action"`
+	Args   map[string]any `json:"args"`
 }

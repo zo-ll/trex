@@ -48,11 +48,12 @@ type app struct {
 	modal *modal    // an open picker, prompt or question, or nil
 	// bindings is the keymap, in the order to try them; pending holds
 	// the keys of an open key sequence.
-	bindings   []rexapi.Binding
-	pending    []tide.Key
-	keymapHash string // of the config file the bindings came from
-	msg        string
-	quit       string
+	bindings      []rexapi.Binding
+	pending       []tide.Key
+	keymapHash    string          // of the config file the bindings came from
+	serverActions map[string]bool // that the bindings may name
+	msg           string
+	quit          string
 
 	// Tests replace these; by default they send on the control connection
 	// and read the host terminal's size.

@@ -91,7 +91,7 @@ func (a *app) bindKey(k tide.Key) bool {
 			a.dirty = true
 			return true
 		}
-		actions[b.Action].run(a, b.Args)
+		a.perform(b, keys)
 		return true
 	}
 	return len(keys) > 1 // a key that no sequence continues ends it, and goes nowhere
@@ -107,9 +107,63 @@ func startsWith(bound []string, typed []tide.Key) bool {
 	return true
 }
 
+// forward names a key that a Lua function in the config file or a
+// client script takes: the server runs it when trex sends it the key.
+const forward = "client.key.forward"
+
 func (a *app) canPerform(name string) bool {
 	_, ok := actions[name]
-	return ok
+	return ok || name == forward || a.serverActions[name]
+}
+
+// perform runs the binding of the typed keys: trex's own action, a key for
+// a Lua function, or an action of the config file or a block.
+func (a *app) perform(b rexapi.Binding, keys []tide.Key) {
+	switch act, ok := actions[b.Action]; {
+	case ok:
+		act.run(a, b.Args)
+	case b.Action == forward:
+		a.sendKey(keys[len(keys)-1], b.Keys[:len(b.Keys)-1])
+	default:
+		a.serverAction(b.Action, b.Args)
+	}
+}
+
+// serverAction runs an action of the config file or a block on the
+// focused block. A config file action may ask trex to perform its own
+// actions afterwards.
+func (a *app) serverAction(name string, args map[string]any) {
+	req := map[string]any{"action": name, "origin": "key", "session_id": a.sid}
+	if args != nil {
+		req["args"] = args
+	}
+	if a.sendHook != nil {
+		a.sendHook("client.action", req)
+		return
+	}
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		var r struct {
+			ClientActions []rexapi.QueuedAction `json:"client_actions"`
+		}
+		err := c.Call(ctx, "client.action", req, &r)
+		return func() {
+			if err != nil {
+				a.status(name + ": " + err.Error())
+				return
+			}
+			a.performQueued(r.ClientActions)
+		}
+	})
+}
+
+// performQueued performs the actions that a config file action queued
+// for trex. It skips names that trex does not know.
+func (a *app) performQueued(queued []rexapi.QueuedAction) {
+	for _, q := range queued {
+		if act, ok := actions[q.Action]; ok {
+			act.run(a, q.Args)
+		}
+	}
 }
 
 // pendingText shows the keys of the open sequence, such as "alt+q p".
@@ -158,6 +212,10 @@ func (a *app) loadKeymap() {
 // applyKeymap uses a keymap from the server and shows its first problem.
 func (a *app) applyKeymap(km *rexapi.Keymap) {
 	a.bindings, a.keymapHash = km.Bindings, km.Config.Hash
+	a.serverActions = map[string]bool{}
+	for _, act := range km.Actions {
+		a.serverActions[act.Name] = true
+	}
 	if len(km.Diagnostics) == 0 {
 		return
 	}

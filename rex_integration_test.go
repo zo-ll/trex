@@ -5,6 +5,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -237,5 +240,99 @@ func TestKeymapLayers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(split3, []string{"pane.zoom", "pane.split"}) {
 		t.Fatalf("alt+q p 3 runs %v, want the script's binding above the default", split3)
+	}
+}
+
+// scratchServer runs a Rex server of its own for the test, with config as
+// its config file, so that the test never reads or changes the user's.
+func scratchServer(t *testing.T, config string) string {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "init.lua")
+	if err := os.WriteFile(cfg, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "s.sock")
+	cmd := exec.Command("rex", "server", "run", "--listen", sock,
+		"--state-dir", filepath.Join(dir, "state"), "--restore=false")
+	cmd.Env = append(os.Environ(), "REX_CONFIG="+cfg)
+	if err := cmd.Start(); err != nil {
+		t.Skipf("no rex: %v", err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Signal(os.Interrupt)
+		cmd.Wait()
+	})
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(sock); err == nil {
+			return sock
+		}
+	}
+	t.Fatal("the scratch server did not start")
+	return ""
+}
+
+// TestConfigActionsAndLuaKeys is the specification of how trex runs what
+// a config file binds: an action from rex.action runs with client.action,
+// whose result lists the client actions it queued, and a key sequence
+// bound to a Lua function reaches it through client.key with prefix.
+func TestConfigActionsAndLuaKeys(t *testing.T) {
+	sock := scratchServer(t, `
+rex.action{ name = "zoomit", title = "Zoom It", run = function(ctx) rex.client.queue("pane.zoom", { n = 1 }) end }
+rex.bind("alt+q>x", "zoomit")
+rex.bind("alt+q>t", function(ctx) return true end)
+`)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := rexapi.Dial(ctx, sock, "trex-test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	var km rexapi.Keymap
+	if err := c.Call(ctx, "client.keymap", keymapRequest(), &km); err != nil || len(km.Diagnostics) > 0 {
+		t.Fatalf("keymap: %v %v", err, km.Diagnostics)
+	}
+	bound := map[string]string{}
+	for _, b := range km.Bindings {
+		bound[strings.Join(b.Keys, " ")] = b.Action
+	}
+	if bound["alt+q x"] != "zoomit" || bound["alt+q t"] != forward || !slices.ContainsFunc(km.Actions,
+		func(a struct {
+			Name string `json:"name"`
+		}) bool {
+			return a.Name == "zoomit"
+		}) {
+		t.Fatalf("keymap binds alt+q x to %q and alt+q t to %q; actions %v", bound["alt+q x"], bound["alt+q t"], km.Actions)
+	}
+
+	var r struct {
+		ClientActions []rexapi.QueuedAction `json:"client_actions"`
+	}
+	if err := c.Call(ctx, "client.action", map[string]any{"action": "zoomit", "origin": "key"}, &r); err != nil {
+		t.Fatal(err)
+	}
+	if want := []rexapi.QueuedAction{{Action: "pane.zoom", Args: map[string]any{"n": 1.0}}}; !reflect.DeepEqual(r.ClientActions, want) {
+		t.Fatalf("queued %+v, want %+v", r.ClientActions, want)
+	}
+
+	var created struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := c.Call(ctx, "session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{"block": map[string]any{
+		"flavor": shellFlavor, "options": map[string]any{"shell": "none", "command": []string{"/bin/sh", "-c", "sleep 30"}},
+	}}}}}, &created); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Call(ctx, "session.attach", map[string]any{"session_id": created.SessionID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ev, _ := rexKey(tide.Key{Rune: 't'})
+	var k struct {
+		Handled bool `json:"handled"`
+	}
+	if err := c.Call(ctx, "client.key", map[string]any{"session_id": created.SessionID, "key": ev, "prefix": []string{"alt+q"}}, &k); err != nil || !k.Handled {
+		t.Fatalf("alt+q t did not reach the Lua function: %v", err)
 	}
 }

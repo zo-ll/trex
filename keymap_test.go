@@ -104,3 +104,38 @@ func TestKeymapFromServerRuns(t *testing.T) {
 		t.Fatalf("sent %q, want the binding from the server", got)
 	}
 }
+
+// A key bound to a Lua function goes to the server, with the earlier keys
+// of its sequence, even above a binding of trex. An action of the config
+// file runs on the server, and trex performs what it queues.
+func TestKeymapRunsServerActionsAndForwards(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	a.applyKeymap(&rexapi.Keymap{
+		Bindings: []rexapi.Binding{bind("alt+h", forward), bind("alt+h", "pane.focus"),
+			bind("alt+q t", forward), bind("alt+q x", "zoomit"), bind("alt+q y", "unknown")},
+		Actions: []struct {
+			Name string `json:"name"`
+		}{{"zoomit"}},
+	})
+	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'h', Mods: tide.ModAlt}})
+	press(a, "t")
+	press(a, "x")
+	press(a, "y")
+	if got := methods(*log); got != "client.key client.key client.action" {
+		t.Fatalf("sent %q", got)
+	}
+	if k := (*log)[0].payload; k["prefix"] != nil || k["key"].(*keyEvent).Key != "key_h" {
+		t.Fatalf("alt+h: %v", k)
+	}
+	if k := (*log)[1].payload; !reflect.DeepEqual(k["prefix"], []string{"alt+q"}) || k["key"].(*keyEvent).Key != "key_t" {
+		t.Fatalf("alt+q t: %v", k)
+	}
+	if act := (*log)[2].payload; act["action"] != "zoomit" || act["origin"] != "key" {
+		t.Fatalf("alt+q x: %v", act)
+	}
+	*log = nil
+	a.performQueued([]rexapi.QueuedAction{{Action: "pane.zoom"}, {Action: "no.such"}})
+	if got := methods(*log); got != "session.zoom_block" {
+		t.Fatalf("queued actions sent %q", got)
+	}
+}

@@ -35,6 +35,12 @@ func (a *app) handleInput(ev tide.Event) {
 		a.copyKey(k)
 		return
 	}
+	a.sendKey(k, nil)
+}
+
+// sendKey sends a key to the focused pane, after the earlier keys of its
+// sequence, which only Lua functions bound to the sequence see.
+func (a *app) sendKey(k tide.Key, prefix []string) {
 	rk, ok := rexKey(k)
 	if !ok {
 		return
@@ -42,5 +48,9 @@ func (a *app) handleInput(ev tide.Event) {
 	if p := a.panes[a.focusedBlock()]; p != nil && p.ready() {
 		_ = p.term.ScrollViewportBottom()
 	}
-	a.send("client.key", map[string]any{"key": rk})
+	req := map[string]any{"key": rk}
+	if len(prefix) > 0 {
+		req["prefix"] = prefix
+	}
+	a.send("client.key", req)
 }
