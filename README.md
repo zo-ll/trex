@@ -61,6 +61,18 @@ After `M-q`:
 
 <!-- keys end -->
 
+## Status line
+
+The status line shows the session and its windows. On the right, it
+shows the title of the focused pane. Marks after a window label:
+
+| Mark | Meaning |
+| --- | --- |
+| `?` | A program waits for you (it reported "blocked" with OSC 7501) |
+| `…` | A program works (it reported "working" with OSC 7501) |
+| `!` | A program rang the bell since you were last in the window |
+| `#` | A pane wrote output since you were last in the window |
+
 ## Developing
 
 `make check` runs what every change must pass; its integration tests need
