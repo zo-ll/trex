@@ -116,37 +116,50 @@ func (a *app) focusedBlock() string {
 	return ""
 }
 
+// sessionInfo is a session as session.list lists it.
+type sessionInfo struct {
+	ID    string `json:"session_id"`
+	Label string `json:"label"`
+}
+
 // pickSession lists the sessions in a picker and switches to the one the
-// user picks.
+// user picks. Keys typed until the picker opens go into it.
 func (a *app) pickSession() {
+	a.hold()
+	if a.sendHook != nil {
+		a.sendHook("session.list", map[string]any{})
+		return
+	}
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		var list struct {
-			Sessions []struct {
-				ID    string `json:"session_id"`
-				Label string `json:"label"`
-			} `json:"sessions"`
+			Sessions []sessionInfo `json:"sessions"`
 		}
 		err := c.Call(ctx, "session.list", map[string]any{}, &list)
-		return func() {
-			if err != nil {
-				a.status("sessions: " + err.Error())
-				return
-			}
-			p := &tide.Picker{Title: "Sessions"}
-			ids := map[string]string{}
-			for i, s := range list.Sessions {
-				item := fmt.Sprintf("%d  %s", i+1, s.Label)
-				if s.ID == a.sid {
-					item += "  (this one)"
-				}
-				p.Items = append(p.Items, item)
-				ids[item] = s.ID
-			}
-			a.open(p, func(ok bool) {
-				if ok {
-					a.switchSession(ids[p.Choice()])
-				}
-			})
+		return func() { a.showSessions(list.Sessions, err) }
+	})
+}
+
+// showSessions opens the session picker, or shows why it cannot, and lets
+// the held keys go on.
+func (a *app) showSessions(sessions []sessionInfo, err error) {
+	defer a.release()
+	if err != nil {
+		a.status("sessions: " + err.Error())
+		return
+	}
+	p := &tide.Picker{Title: "Sessions"}
+	ids := map[string]string{}
+	for i, s := range sessions {
+		item := fmt.Sprintf("%d  %s", i+1, s.Label)
+		if s.ID == a.sid {
+			item += "  (this one)"
+		}
+		p.Items = append(p.Items, item)
+		ids[item] = s.ID
+	}
+	a.open(p, func(ok bool) {
+		if ok {
+			a.switchSession(ids[p.Choice()])
 		}
 	})
 }

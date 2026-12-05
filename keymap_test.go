@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,26 +152,41 @@ func TestNoConfigSendsEveryKeyToThePane(t *testing.T) {
 	}
 }
 
-// Keys typed after a config action wait until it ends, and until trex has
-// performed what it queued, such as a focus change: they must reach the
-// pane that the action leaves focused.
-func TestKeysWaitBehindAServerAction(t *testing.T) {
+// serverActionApp binds alt+x to the config action "act".
+func serverActionApp(t *testing.T) (*app, *[]sent) {
 	a, log := testApp(t, twoPanes(), "left")
+	a.applyView(a.view) // its first reads and sizes are not part of the test
+	*log = nil
 	a.applyKeymap(&rexapi.Keymap{
-		Bindings: []rexapi.Binding{bind("alt+x", "focusright")},
+		Bindings: []rexapi.Binding{bind("alt+x", "act")},
 		Actions: []struct {
 			Name string `json:"name"`
-		}{{"focusright"}},
+		}{{"act"}},
 	})
 	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'x', Mods: tide.ModAlt}})
+	return a, log
+}
+
+// Keys and pastes typed after a config action wait until it ends and
+// until the view shows what it queued, such as a focus change: then a
+// paste, which names its block, goes to the newly focused pane.
+func TestKeysWaitBehindAServerAction(t *testing.T) {
+	a, log := serverActionApp(t)
 	typeKeys(a, "ab")
 	a.handleInput(tide.Event{Kind: tide.EventPaste, Paste: "pasted"})
-	if got := methods(*log); got != "client.action" {
-		t.Fatalf("sent %q while the action ran, want only client.action", got)
+	a.finishAction("act", []rexapi.QueuedAction{{Action: "pane.focus", Args: map[string]any{"direction": "right"}}}, nil)
+	if got := methods(*log); got != "client.action session.focus_direction session.view" {
+		t.Fatalf("sent %q before the view came, want no keys yet", got)
 	}
-	a.finishAction("focusright", []rexapi.QueuedAction{{Action: "pane.focus", Args: map[string]any{"direction": "right"}}}, nil)
-	if got := methods(*log); got != "client.action session.focus_direction client.key client.key block.event" {
-		t.Fatalf("sent %q, want the queued focus before the keys", got)
+	v := *a.view
+	v.Windows = slices.Clone(v.Windows)
+	v.Windows[0].FocusedBlockID = "right"
+	a.settled(&v)
+	if got := methods(*log); got != "client.action session.focus_direction session.view client.key client.key block.event" {
+		t.Fatalf("sent %q", got)
+	}
+	if paste := (*log)[len(*log)-1].payload; paste["block_id"] != "right" {
+		t.Fatalf("the paste went to %v, want the newly focused pane", paste["block_id"])
 	}
 }
 
@@ -209,20 +225,37 @@ func TestReloadEndsSequenceAndReplacesNotice(t *testing.T) {
 // When an action that trex performs after a config action quits, such as
 // a detach, the keys typed after it never reach the pane.
 func TestHeldKeysDroppedAfterDetach(t *testing.T) {
-	a, log := testApp(t, twoPanes(), "left")
-	a.applyKeymap(&rexapi.Keymap{
-		Bindings: []rexapi.Binding{bind("alt+x", "leave")},
-		Actions: []struct {
-			Name string `json:"name"`
-		}{{"leave"}},
-	})
-	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'x', Mods: tide.ModAlt}})
+	a, log := serverActionApp(t)
 	typeKeys(a, "AFTER")
-	a.finishAction("leave", []rexapi.QueuedAction{{Action: "client.detach"}}, nil)
+	a.finishAction("act", []rexapi.QueuedAction{{Action: "client.detach"}}, nil)
+	a.settled(nil)
 	if a.quit != "detached" {
 		t.Fatalf("quit %q", a.quit)
 	}
-	if got := methods(*log); got != "client.action" {
-		t.Fatalf("sent %q after the detach, want nothing", got)
+	if got := methods(*log); got != "client.action session.view" {
+		t.Fatalf("sent %q after the detach, want no keys", got)
+	}
+}
+
+// Keys typed while a config action opens the session picker go into the
+// picker, not to the pane.
+func TestHeldKeysGoIntoThePicker(t *testing.T) {
+	a, log := serverActionApp(t)
+	typeKeys(a, "oth")
+	a.finishAction("act", []rexapi.QueuedAction{{Action: "session.pick"}}, nil)
+	a.settled(nil)
+	if a.modal != nil || strings.Contains(methods(*log), "client.key") {
+		t.Fatalf("keys went on before the picker opened: %q", methods(*log))
+	}
+	a.showSessions([]sessionInfo{{ID: a.sid, Label: "work"}, {ID: "session:other", Label: "other"}}, nil)
+	p, ok := a.modal.w.(*tide.Picker)
+	if !ok {
+		t.Fatal("no picker")
+	}
+	if got := p.Choice(); got != "2  other" {
+		t.Fatalf("picker choice %q, want the session that the held keys searched for", got)
+	}
+	if strings.Contains(methods(*log), "client.key") {
+		t.Fatalf("held keys reached the pane: %q", methods(*log))
 	}
 }

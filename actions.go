@@ -7,22 +7,28 @@ type action struct {
 	run   func(a *app, args map[string]any)
 }
 
-var actions = map[string]action{
-	"pane.split":          {"Split Pane", (*app).splitPane},
-	"pane.close":          {"Close Pane", func(a *app, _ map[string]any) { a.closePane() }},
-	"pane.zoom":           {"Zoom Pane", func(a *app, _ map[string]any) { a.send("session.zoom_block", map[string]any{}) }},
-	"pane.focus":          {"Focus Pane", (*app).focusPane},
-	"client.tab.previous": {"Previous Window", func(a *app, _ map[string]any) { a.send("session.focus_previous_window", map[string]any{"wrap": true}) }},
-	"client.tab.next":     {"Next Window", func(a *app, _ map[string]any) { a.send("session.focus_next_window", map[string]any{"wrap": true}) }},
-	"window.new":          {"New Window", func(a *app, _ map[string]any) { a.send("session.new_window", map[string]any{"layout": newBlock()}) }},
-	"window.rename":       {"Rename Window…", func(a *app, _ map[string]any) { a.renameWindow() }},
-	"window.close":        {"Close Window…", func(a *app, _ map[string]any) { a.closeWindow() }},
-	"session.pick":        {"Switch Session…", func(a *app, _ map[string]any) { a.pickSession() }},
-	"session.new":         {"New Session…", func(a *app, _ map[string]any) { a.newSession() }},
-	"session.rename":      {"Rename Session…", func(a *app, _ map[string]any) { a.renameSession() }},
-	"session.destroy":     {"Destroy Session…", func(a *app, _ map[string]any) { a.destroySession() }},
-	"copy.enter":          {"Copy Mode", func(a *app, _ map[string]any) { a.enterCopy() }},
-	"client.detach":       {"Detach", func(a *app, _ map[string]any) { a.quit = "detached" }},
+// actions is filled in init: some actions lead back to the key handling
+// that looks them up, which a variable initializer may not.
+var actions map[string]action
+
+func init() {
+	actions = map[string]action{
+		"pane.split":          {"Split Pane", (*app).splitPane},
+		"pane.close":          {"Close Pane", func(a *app, _ map[string]any) { a.closePane() }},
+		"pane.zoom":           {"Zoom Pane", func(a *app, _ map[string]any) { a.send("session.zoom_block", map[string]any{}) }},
+		"pane.focus":          {"Focus Pane", (*app).focusPane},
+		"client.tab.previous": {"Previous Window", func(a *app, _ map[string]any) { a.send("session.focus_previous_window", map[string]any{"wrap": true}) }},
+		"client.tab.next":     {"Next Window", func(a *app, _ map[string]any) { a.send("session.focus_next_window", map[string]any{"wrap": true}) }},
+		"window.new":          {"New Window", func(a *app, _ map[string]any) { a.send("session.new_window", map[string]any{"layout": newBlock()}) }},
+		"window.rename":       {"Rename Window…", func(a *app, _ map[string]any) { a.renameWindow() }},
+		"window.close":        {"Close Window…", func(a *app, _ map[string]any) { a.closeWindow() }},
+		"session.pick":        {"Switch Session…", func(a *app, _ map[string]any) { a.pickSession() }},
+		"session.new":         {"New Session…", func(a *app, _ map[string]any) { a.newSession() }},
+		"session.rename":      {"Rename Session…", func(a *app, _ map[string]any) { a.renameSession() }},
+		"session.destroy":     {"Destroy Session…", func(a *app, _ map[string]any) { a.destroySession() }},
+		"copy.enter":          {"Copy Mode", func(a *app, _ map[string]any) { a.enterCopy() }},
+		"client.detach":       {"Detach", func(a *app, _ map[string]any) { a.quit = "detached" }},
+	}
 }
 
 // actionArgs describes the arguments of the actions that take some, for
