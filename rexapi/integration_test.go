@@ -129,3 +129,78 @@ func TestClipboardWritten(t *testing.T) {
 		t.Fatalf("read %d bytes", len(text))
 	}
 }
+
+// TestStatusEvents is the specification of the block events that the
+// status line shows, and of the OSC 7501 report syntax, which the Rex API
+// docs do not describe: a title, a bell, and program status records that
+// a reset removes. The title and program_status methods return the same
+// state, for a client that attaches after the events.
+func TestStatusEvents(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := Dial(ctx, DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no server: %v", err)
+	}
+	defer c.Close()
+	sid, bid := scriptSession(t, ctx, c, `sleep 0.5; printf '\033]0;hello\a\a'; `+
+		`printf '\033]7501;state=working\033\\'; printf '\033]7501;id=x:state=blocked:kind=question\033\\'; `+
+		`sleep 0.5; printf '\033c'; sleep 10`)
+	want := []string{"title_changed", "bell", "program_status_changed", "program_status_changed", "program_status_removed"}
+	var got []BlockEvent
+	for len(got) < len(want) {
+		select {
+		case ev := <-c.Events:
+			var be BlockEvent
+			if ev.Type != "block_event" || ev.SessionID != sid || json.Unmarshal(ev.Payload, &be) != nil ||
+				be.BlockID != bid || be.Creator != TerminalCreator {
+				continue
+			}
+			switch be.Name {
+			case "title_changed", "bell", "program_status_changed", "program_status_removed":
+				got = append(got, be)
+			}
+			if len(got) == 4 { // read the state before the reset removes it
+				var title Title
+				var status struct {
+					Records []StatusRecord `json:"records"`
+				}
+				args := map[string]any{"session_id": sid, "block_id": bid, "args": map[string]any{}}
+				if err := c.Call(ctx, TerminalCreator+".title", args, &title); err != nil || title.Title != "hello" {
+					t.Fatalf("title method: %+v %v", title, err)
+				}
+				if err := c.Call(ctx, TerminalCreator+".program_status", args, &status); err != nil ||
+					len(status.Records) != 2 || status.Records[1].ID != "x" || status.Records[1].State != "blocked" {
+					t.Fatalf("program_status method: %+v %v", status, err)
+				}
+			}
+		case <-ctx.Done():
+			t.Fatalf("got %d status events, want %v", len(got), want)
+		}
+	}
+	for i, be := range got {
+		if be.Name != want[i] {
+			t.Fatalf("event %d is %s, want %s", i, be.Name, want[i])
+		}
+	}
+	var title Title
+	var root, child StatusChanged
+	var removed StatusRemoved
+	for _, p := range []struct {
+		raw []byte
+		v   any
+	}{{got[0].Payload, &title}, {got[2].Payload, &root}, {got[3].Payload, &child}, {got[4].Payload, &removed}} {
+		if err := json.Unmarshal(p.raw, p.v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if title.Title != "hello" {
+		t.Errorf("title %q", title.Title)
+	}
+	if root.ID != "" || root.Record.State != "working" || child.ID != "x" || child.Record.State != "blocked" {
+		t.Errorf("records %+v %+v", root, child)
+	}
+	if len(removed.IDs) != 2 {
+		t.Errorf("reset removed %v, want both records", removed.IDs)
+	}
+}
