@@ -138,3 +138,15 @@ func TestKeymapRunsServerActionsAndForwards(t *testing.T) {
 		t.Fatalf("queued actions sent %q", got)
 	}
 }
+
+// With no config file, trex binds no keys: each one goes to the pane.
+func TestNoConfigSendsEveryKeyToThePane(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	a.bindings = nil
+	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'h', Mods: tide.ModAlt}})
+	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'q', Mods: tide.ModAlt}})
+	a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: 'p'}})
+	if got := methods(*log); got != "client.key client.key client.key" {
+		t.Fatalf("sent %q, want three keys to the pane", got)
+	}
+}

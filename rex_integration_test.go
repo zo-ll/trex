@@ -279,3 +279,44 @@ rex.bind("alt+q>t", function(ctx) return true end)
 		t.Fatalf("alt+q t did not reach the Lua function: %v", err)
 	}
 }
+
+// TestUserConfigBindsTrexActions checks the user's Rex config file, such
+// as the one in the Dotfiles repo, if there is one: a server reads it with
+// no problems, and each of its bindings names a trex action.
+func TestUserConfigBindsTrexActions(t *testing.T) {
+	path := os.Getenv("REX_CONFIG")
+	if path == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			t.Skip(err)
+		}
+		path = filepath.Join(dir, "rex", "init.lua")
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Skipf("no config file: %v", err)
+	}
+	sock := scratchServer(t, string(src))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := rexapi.Dial(ctx, sock, "trex-test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var km rexapi.Keymap
+	if err := c.Call(ctx, "client.keymap", keymapRequest(), &km); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range km.Diagnostics {
+		t.Errorf("%s: %s: %s", path, d.Source, d.Message)
+	}
+	if len(km.Bindings) == 0 {
+		t.Fatalf("%s binds no keys", path)
+	}
+	for _, b := range km.Bindings {
+		if _, ok := actions[b.Action]; !ok {
+			t.Errorf("%s: %s binds %v to %s, which is not a trex action", path, b.Source, b.Keys, b.Action)
+		}
+	}
+}
