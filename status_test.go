@@ -1,0 +1,65 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/zo-ll/trex/rexapi"
+)
+
+// statusEvent delivers a terminal block event, as the server sends it.
+func statusEvent(a *app, block, name, payload string) {
+	a.handleEvent(rexapi.Event{SessionID: a.sid, Type: "block_event", Payload: []byte(`{"block_id":"` + block +
+		`","creator_name":"com.superlogical.terminal","name":"` + name + `","payload":` + payload + `}`)})
+}
+
+// twoWindows adds a second, inactive window with the block "other".
+func twoWindows(t *testing.T) *app {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.view.Windows = append(a.view.Windows, rexapi.Window{WindowID: "w2", Label: "agent", FocusedBlockID: "other",
+		Layers: []rexapi.Layer{{Kind: "tiled", Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "other"}}}})
+	return a
+}
+
+// A program that waits for the user marks its window, like the tab
+// indicator of Rex.app, until it reports something else or its status
+// is removed. A blocked record wins over a working one.
+func TestProgramStatusMarksWindow(t *testing.T) {
+	a := twoWindows(t)
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+		t.Fatalf("status %q: want an unmarked window 2", got)
+	}
+	statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"working"}}`)
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent… ") {
+		t.Fatalf("status %q: want window 2 marked working", got)
+	}
+	statusEvent(a, "other", "program_status_changed", `{"id":"x","record":{"id":"x","state":"blocked"}}`)
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent? ") {
+		t.Fatalf("status %q: want window 2 marked blocked", got)
+	}
+	statusEvent(a, "other", "program_status_removed", `{"ids":["","x"],"reason":"prompt"}`)
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+		t.Fatalf("status %q: want the marker gone", got)
+	}
+}
+
+// Events report only changes, so trex reads the status of each block it
+// has not seen, and of every block again after a reconnect, when events
+// were lost.
+func TestProgramStatusReadForNewBlocks(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	a.applyView(a.view)
+	if n := count(*log, "com.superlogical.terminal.program_status"); n != 2 {
+		t.Fatalf("first view read %d statuses, want 2", n)
+	}
+	*log = nil
+	a.applyView(a.view)
+	if n := count(*log, "com.superlogical.terminal.program_status"); n != 0 {
+		t.Fatalf("same view read %d statuses, want 0", n)
+	}
+	a.reconnecting = true
+	a.finishReconnect(reconnResult{c: &rexapi.Control{}, view: a.view})
+	if n := count(*log, "com.superlogical.terminal.program_status"); n != 2 {
+		t.Fatalf("view after a reconnect read %d statuses, want 2", n)
+	}
+}

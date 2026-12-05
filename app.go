@@ -27,6 +27,7 @@ type app struct {
 	opening   map[string]pendingOpen // streams being opened, by block
 	workers   int                    // last stream worker ID handed out
 	owned     map[string]bool
+	blocks    map[string]*blockInfo // status line state of the blocks in view
 	dataCh    chan paneMsg
 	viewCh    chan *rexapi.View
 	laterCh   chan func() // the main loop part of work started with later

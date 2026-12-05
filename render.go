@@ -280,11 +280,15 @@ func (a *app) drawStatus(f *tide.Frame) {
 		if label == "" {
 			label = "win"
 		}
+		sgr, text := base, fmt.Sprintf(" %d:%s", i+1, label)
 		if w.WindowID == a.view.ActiveWindowID {
-			x = textUpTo(f, x, y, limit, fmt.Sprintf(" • %d:%s ", i+1, label), "\x1b[1;37m")
-		} else {
-			x = textUpTo(f, x, y, limit, fmt.Sprintf(" %d:%s ", i+1, label), base)
+			sgr, text = "\x1b[1;37m", " •"+text
 		}
+		x = textUpTo(f, x, y, limit, text, sgr)
+		for _, m := range a.windowMarks(&w) {
+			x = textUpTo(f, x, y, limit, m.text, m.sgr)
+		}
+		x = textUpTo(f, x, y, limit, " ", sgr)
 	}
 }
 

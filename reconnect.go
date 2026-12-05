@@ -127,6 +127,7 @@ func (a *app) finishReconnect(res reconnResult) {
 	// server resumed this client, so send every pane size again.
 	a.forgetPaneSizes()
 	a.sendOwed()
+	a.blocks = map[string]*blockInfo{} // read the status again: events were lost
 	a.applyView(res.view)
 }
 

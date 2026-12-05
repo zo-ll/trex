@@ -49,7 +49,15 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		}
 		a.fetchView()
 	case ev.SessionID == a.sid && ev.Type == "block_event":
-		a.handleBlockEvent(ev.Payload)
+		var be rexapi.BlockEvent
+		if json.Unmarshal(ev.Payload, &be) != nil || be.Creator != rexapi.TerminalCreator {
+			return
+		}
+		if be.Name == "clipboard_written" {
+			a.clipboardWritten(be)
+		} else {
+			a.handleStatusEvent(be)
+		}
 	case ev.SessionID == a.sid:
 		a.fetchView()
 	}
@@ -82,6 +90,7 @@ func (a *app) applyView(v *rexapi.View) {
 			delete(a.opening, id)
 		}
 	}
+	a.trackBlocks(inView)
 	a.relayout()
 }
 

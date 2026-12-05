@@ -96,6 +96,7 @@ func run(sock, label string) error {
 		panes:    map[string]*pane{},
 		opening:  map[string]pendingOpen{},
 		owned:    map[string]bool{},
+		blocks:   map[string]*blockInfo{},
 		dataCh:   make(chan paneMsg, 256),
 		viewCh:   make(chan *rexapi.View, 4),
 		laterCh:  make(chan func()),
