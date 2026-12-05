@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/zo-ll/trex/rexapi"
 )
@@ -14,6 +15,9 @@ type blockInfo struct {
 	title  string
 	states map[string]string
 }
+
+// winMarks tells what happened in a window since the user was last in it.
+type winMarks struct{ activity, bell bool }
 
 func (a *app) block(id string) *blockInfo {
 	b := a.blocks[id]
@@ -33,6 +37,8 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 			return
 		}
 		a.block(be.BlockID).title = t.Title
+	case "bell":
+		a.markWindow(be.BlockID, func(m *winMarks) { m.bell = true })
 	case "program_status_changed":
 		var s rexapi.StatusChanged
 		if json.Unmarshal(be.Payload, &s) != nil {
@@ -53,10 +59,38 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 	a.dirty = true
 }
 
-// trackBlocks keeps status state for the blocks in view: it reads the
+// markWindow sets a mark on the window of a block, unless the window is
+// shown.
+func (a *app) markWindow(blockID string, set func(*winMarks)) {
+	for _, w := range a.view.Windows {
+		if w.WindowID == a.view.ActiveWindowID {
+			continue
+		}
+		for _, l := range w.Layers {
+			for _, lf := range l.Layout.Leaves() {
+				if lf.BlockID == blockID {
+					m := a.marks[w.WindowID]
+					set(&m)
+					a.marks[w.WindowID] = m
+					a.dirty = true
+					return
+				}
+			}
+		}
+	}
+}
+
+// trackView keeps status state for the view. It clears the marks of the
+// shown window, and forgets windows and blocks that left. It reads the
 // state of each new block from the server, because events only report
-// changes, and forgets blocks that left.
-func (a *app) trackBlocks(inView map[string]bool) {
+// changes.
+func (a *app) trackView(inView map[string]bool) {
+	delete(a.marks, a.view.ActiveWindowID)
+	for id := range a.marks {
+		if !slices.ContainsFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == id }) {
+			delete(a.marks, id)
+		}
+	}
 	for id := range a.blocks {
 		if !inView[id] {
 			delete(a.blocks, id)
@@ -129,12 +163,22 @@ func (a *app) programState(w *rexapi.Window) string {
 // mark is a marker after a window's label on the status line.
 type mark struct{ text, sgr string }
 
+// windowMarks returns the markers after window w's label: its program
+// status, then a bell (!) and activity (#) since the user was last there.
 func (a *app) windowMarks(w *rexapi.Window) []mark {
+	var ms []mark
 	switch a.programState(w) {
 	case "blocked":
-		return []mark{{"?", "\x1b[1;31m"}}
+		ms = append(ms, mark{"?", "\x1b[1;31m"})
 	case "working":
-		return []mark{{"…", "\x1b[36m"}}
+		ms = append(ms, mark{"…", "\x1b[36m"})
 	}
-	return nil
+	m := a.marks[w.WindowID]
+	if m.bell {
+		ms = append(ms, mark{"!", "\x1b[1;33m"})
+	}
+	if m.activity {
+		ms = append(ms, mark{"#", "\x1b[33m"})
+	}
+	return ms
 }

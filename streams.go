@@ -148,8 +148,12 @@ func (a *app) handlePane(m paneMsg) {
 	if !current {
 		return // data from a cancelled worker
 	}
+	live := p.ready() // past the snapshot: this is new output
 	if err := p.feed(m.data); err != nil {
 		a.msg = "snapshot: " + err.Error()
+	}
+	if live {
+		a.markWindow(m.blockID, func(w *winMarks) { w.activity = true })
 	}
 	a.dirty = true
 }

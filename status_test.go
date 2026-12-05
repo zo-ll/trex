@@ -98,3 +98,39 @@ func TestInactiveWindowStreams(t *testing.T) {
 		t.Fatal("claimed a block that is not shown")
 	}
 }
+
+// Output and a bell in a window that is not shown mark it; the snapshot
+// of a new stream does not. Going to the window clears its marks.
+func TestActivityAndBellMarkWindow(t *testing.T) {
+	a, _ := twoWindows(t)
+	a.panes["other"] = &pane{blockID: "other", snap: []byte{}} // its snapshot is not complete
+	a.handlePane(paneMsg{blockID: "other", data: []byte("GHOSTSNP")})
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+		t.Fatalf("status %q: a snapshot marked the window", got)
+	}
+	a.panes["other"] = testPane(t, "")
+	a.panes["left"] = testPane(t, "")
+	a.handlePane(paneMsg{blockID: "left", data: []byte("shown")})
+	statusEvent(a, "left", "bell", `{}`)
+	if got := statusLine(a, 60); !strings.Contains(got, " 1:win ") {
+		t.Fatalf("status %q: the shown window got a mark", got)
+	}
+	statusEvent(a, "other", "bell", `{}`)
+	a.handlePane(paneMsg{blockID: "other", data: []byte("output")})
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent!# ") {
+		t.Fatalf("status %q: want bell and activity on window 2", got)
+	}
+	a.view.ActiveWindowID = "w2" // the user goes to window 2, and back
+	a.applyView(a.view)
+	a.view.ActiveWindowID = "w"
+	a.applyView(a.view)
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+		t.Fatalf("status %q: the visit did not clear the marks", got)
+	}
+	a.handlePane(paneMsg{blockID: "other", data: []byte("output")})
+	a.view.Windows = a.view.Windows[:1] // window 2 closes
+	a.applyView(a.view)
+	if len(a.marks) != 0 {
+		t.Fatalf("marks of a closed window stay: %v", a.marks)
+	}
+}

@@ -28,6 +28,7 @@ type app struct {
 	workers   int                    // last stream worker ID handed out
 	owned     map[string]bool
 	blocks    map[string]*blockInfo // status line state of the blocks in view
+	marks     map[string]winMarks   // by window, for windows not shown
 	dataCh    chan paneMsg
 	viewCh    chan *rexapi.View
 	laterCh   chan func() // the main loop part of work started with later

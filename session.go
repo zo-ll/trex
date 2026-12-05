@@ -98,7 +98,7 @@ func (a *app) applyView(v *rexapi.View) {
 			a.openPane(id)
 		}
 	}
-	a.trackBlocks(inView)
+	a.trackView(inView)
 	a.relayout()
 }
 

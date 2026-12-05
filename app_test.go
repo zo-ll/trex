@@ -30,6 +30,7 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 		opening: map[string]pendingOpen{},
 		owned:   map[string]bool{},
 		blocks:  map[string]*blockInfo{},
+		marks:   map[string]winMarks{},
 		sendHook: func(m string, p map[string]any) {
 			log = append(log, sent{m, p})
 		},
