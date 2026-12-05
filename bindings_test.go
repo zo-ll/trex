@@ -3,8 +3,10 @@ package main
 import (
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,25 +23,46 @@ func press(a *app, seq string) {
 	}
 }
 
-func TestPrefixBindingsSendTheirRequests(t *testing.T) {
+// typeBinding types a binding's keys, as spelled in the keymap.
+func typeBinding(a *app, keys []string) {
+	for _, spelled := range keys {
+		parts := strings.Split(spelled, "+")
+		var k tide.Key
+		for _, m := range parts[:len(parts)-1] {
+			k.Mods |= map[string]tide.Mods{"ctrl": tide.ModCtrl, "alt": tide.ModAlt, "shift": tide.ModShift}[m]
+		}
+		if last := parts[len(parts)-1]; len([]rune(last)) == 1 {
+			k.Rune = []rune(last)[0]
+		} else {
+			k.Name = last
+		}
+		a.handleInput(tide.Event{Kind: tide.EventKey, Key: k})
+	}
+}
+
+func TestDefaultBindingsSendTheirRequests(t *testing.T) {
 	want := map[string]string{
-		"p 3": "session.new_split 0.7", "p 5": "session.new_split 0.5", "p 7": "session.new_split 0.3",
-		"p n": "session.new_split vertical", "p k": "block.close", "p q": "block.close",
-		"p z": "session.zoom_block", "w n": "session.new_window", "w k": "session.close_window",
-		"w q": "session.close_window", "w r": "session.set_window_label",
-		"s r": "session.set_label", "s k": "session.destroy", "s q": "session.destroy",
+		"alt+h": "session.focus_direction left", "alt+j": "session.focus_direction down",
+		"alt+k": "session.focus_direction up", "alt+l": "session.focus_direction right",
+		"alt+left": "session.focus_direction left", "alt+down": "session.focus_direction down",
+		"alt+up": "session.focus_direction up", "alt+right": "session.focus_direction right",
+		"alt+shift+h": "session.focus_previous_window", "alt+shift+left": "session.focus_previous_window",
+		"alt+shift+l": "session.focus_next_window", "alt+shift+right": "session.focus_next_window",
+		"alt+q p 3": "session.new_split 0.7", "alt+q p 5": "session.new_split 0.5", "alt+q p 7": "session.new_split 0.3",
+		"alt+q p n": "session.new_split vertical", "alt+q p k": "block.close", "alt+q p q": "block.close",
+		"alt+q p z": "session.zoom_block", "alt+q w n": "session.new_window", "alt+q w k": "session.close_window",
+		"alt+q w q": "session.close_window", "alt+q w r": "session.set_window_label",
+		"alt+q s r": "session.set_label", "alt+q s k": "session.destroy", "alt+q s q": "session.destroy",
 	}
 	for _, b := range defaults {
-		keys := strings.Join(b.Keys[1:], " ")
-		switch {
-		case b.Keys[0] != "alt+q":
-			continue
-		case keys == "d d", keys == "[", keys == "s s", keys == "s n": // no request, or one that needs a server
+		keys := strings.Join(b.Keys, " ")
+		switch keys {
+		case "alt+q d d", "alt+q [", "alt+q s s", "alt+q s n": // no request, or one that needs a server
 			continue
 		}
 		t.Run(keys, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
-			press(a, keys)
+			typeBinding(a, b.Keys)
 			if a.modal != nil { // answer the question or the prompt
 				typeKeys(a, "y")
 				if a.modal != nil {
@@ -49,15 +72,14 @@ func TestPrefixBindingsSendTheirRequests(t *testing.T) {
 			if len(*log) != 1 {
 				t.Fatalf("sent %d requests, want 1", len(*log))
 			}
-			got := (*log)[0].method
-			switch got {
-			case "session.new_split":
-				p := (*log)[0].payload
-				if p["direction"] == "vertical" {
-					got += " vertical"
-				} else {
-					got += fmt.Sprint(" ", p["ratio"])
-				}
+			got, p := (*log)[0].method, (*log)[0].payload
+			switch {
+			case got == "session.new_split" && p["direction"] == "vertical":
+				got += " vertical"
+			case got == "session.new_split":
+				got += fmt.Sprint(" ", p["ratio"])
+			case got == "session.focus_direction":
+				got += fmt.Sprint(" ", p["direction"])
 			}
 			if got != want[keys] {
 				t.Fatalf("got %q, want %q", got, want[keys])
@@ -110,54 +132,11 @@ func TestPrefixNoBreakSpaceCancels(t *testing.T) {
 	}
 }
 
-// directHelp is prose, so each of its rows, keys and action text, is the
-// key of a check here that does what the row says through handleInput or
-// handleMouse. A changed or new row needs its check changed or added.
-func TestDirectHelpMatchesBehavior(t *testing.T) {
-	key := func(a *app, r rune, name string, mods tide.Mods) {
-		a.handleInput(tide.Event{Kind: tide.EventKey, Key: tide.Key{Rune: r, Name: name, Mods: mods}})
-	}
-	methods := func(log []sent) []string {
-		var out []string
-		for _, s := range log {
-			out = append(out, s.method+" "+fmt.Sprint(s.payload["direction"]))
-		}
-		return out
-	}
+// mouseHelp is prose, so each of its rows is the key of a check here that
+// does what the row says through handleMouse. A changed or new row needs
+// its check changed or added.
+func TestMouseHelpMatchesBehavior(t *testing.T) {
 	checks := map[[2]string]func(t *testing.T){
-		{"`M-h/j/k/l`, `M-arrows`", "Focus the pane in that direction"}: func(t *testing.T) {
-			a, log := testApp(t, twoPanes(), "left")
-			for _, r := range "hjkl" {
-				key(a, r, "", tide.ModAlt)
-			}
-			for _, n := range []string{tide.KeyLeft, tide.KeyDown, tide.KeyUp, tide.KeyRight} {
-				key(a, 0, n, tide.ModAlt)
-			}
-			d := []string{"left", "down", "up", "right"}
-			var want []string
-			for _, dir := range append(d, d...) {
-				want = append(want, "session.focus_direction "+dir)
-			}
-			if got := methods(*log); !reflect.DeepEqual(got, want) {
-				t.Fatalf("got %v, want %v", got, want)
-			}
-		},
-		{"`M-H` / `M-L`", "Previous / next window"}: func(t *testing.T) {
-			a, log := testApp(t, twoPanes(), "left")
-			key(a, 'H', "", tide.ModAlt)
-			key(a, 'l', "", tide.ModAlt|tide.ModShift)
-			want := []string{"session.focus_previous_window <nil>", "session.focus_next_window <nil>"}
-			if got := methods(*log); !reflect.DeepEqual(got, want) {
-				t.Fatalf("got %v, want %v", got, want)
-			}
-		},
-		{"`M-q`", "Start a key sequence from the table below"}: func(t *testing.T) {
-			a, log := testApp(t, twoPanes(), "left")
-			key(a, 'q', "", tide.ModAlt)
-			if len(a.pending) == 0 || len(*log) != 0 {
-				t.Fatalf("pending=%v sent=%v", a.pending, *log)
-			}
-		},
 		{"Click", "Focus a pane"}: func(t *testing.T) {
 			a, log := mouseApp(t)
 			a.handleMouse(tide.Mouse{Press: true, X: 50, Y: 2}) // "right", not focused
@@ -201,7 +180,7 @@ func TestDirectHelpMatchesBehavior(t *testing.T) {
 			}
 		},
 	}
-	for _, h := range directHelp {
+	for _, h := range mouseHelp {
 		check, ok := checks[h]
 		if !ok {
 			t.Errorf("README row %q has no check", h)
@@ -220,14 +199,42 @@ const keysStart, keysEnd = "<!-- keys: generated by go test -run Readme -update 
 func keysSection() string {
 	var sb strings.Builder
 	sb.WriteString(keysStart + "\n\n| Keys | Action |\n| --- | --- |\n")
-	for _, h := range directHelp {
+	// rows writes the direct keys with prefix "", or the keys after
+	// prefix, with one row for the keys of the same help.
+	rows := func(prefix string) {
+		in := func(b defaultBinding) bool {
+			if prefix == "" {
+				return len(b.Keys) == 1
+			}
+			return len(b.Keys) > 1 && b.Keys[0] == prefix
+		}
+		var keys []string
+		for i, b := range defaults {
+			if !in(b) {
+				continue
+			}
+			k := b.Keys
+			if prefix != "" {
+				k = k[1:]
+			}
+			keys = append(keys, "`"+strings.Join(k, " ")+"`")
+			if i+1 < len(defaults) && in(defaults[i+1]) && defaults[i+1].help == b.help {
+				continue
+			}
+			fmt.Fprintf(&sb, "| %s | %s |\n", strings.Join(keys, ", "), b.help)
+			keys = nil
+		}
+	}
+	rows("")
+	sb.WriteString("| `alt+q` | Start a key sequence from the table below |\n")
+	for _, h := range mouseHelp {
 		fmt.Fprintf(&sb, "| %s | %s |\n", h[0], h[1])
 	}
-	sb.WriteString("\nAfter `M-q`:\n\n| Keys | Action |\n| --- | --- |\n")
-	for _, b := range defaults {
-		if b.Keys[0] == "alt+q" {
-			fmt.Fprintf(&sb, "| `%s` | %s |\n", strings.Join(b.Keys[1:], " "), b.help)
-		}
+	sb.WriteString("\nAfter `alt+q`:\n\n| Keys | Action |\n| --- | --- |\n")
+	rows("alt+q")
+	sb.WriteString("\nActions that `init.lua` can bind:\n\n| Action | What it does | Arguments |\n| --- | --- | --- |\n")
+	for _, name := range slices.Sorted(maps.Keys(actions)) {
+		fmt.Fprintf(&sb, "| `%s` | %s | %s |\n", name, actions[name].title, actionArgs[name])
 	}
 	sb.WriteString("\n" + keysEnd)
 	return sb.String()

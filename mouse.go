@@ -260,3 +260,12 @@ func mouseRequest(pl placed, m tide.Mouse) (map[string]any, bool) {
 		"block_id": pl.blockID, "event": map[string]any{"type": typ, "payload": payload},
 	}, true
 }
+
+// mouseHelp describes what the mouse does, for the README.
+// TestMouseHelpMatchesBehavior checks each row against handleMouse.
+var mouseHelp = [][2]string{
+	{"Click", "Focus a pane"},
+	{"Mouse in a program that asks for it (vim `mouse=a`, htop)", "Goes to the program"},
+	{"Wheel elsewhere, Shift+mouse, or a pane scrolled back", "Local scrollback; trex keeps the mouse"},
+	{"Left-button drag that trex keeps", "Select text; the release copies it"},
+}

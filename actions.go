@@ -25,6 +25,13 @@ var actions = map[string]action{
 	"client.detach":       {"Detach", func(a *app, _ map[string]any) { a.quit = "detached" }},
 }
 
+// actionArgs describes the arguments of the actions that take some, for
+// the README.
+var actionArgs = map[string]string{
+	"pane.split": "`direction`: `right` or `down`; `size`: the new pane's share in percent, 50 if left out",
+	"pane.focus": "`direction`: `left`, `down`, `up` or `right`",
+}
+
 // splitPane splits the focused pane. direction is right (side by side) or
 // down; size is the new pane's share in percent, 50 if left out.
 func (a *app) splitPane(args map[string]any) {
