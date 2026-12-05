@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+	"strings"
 	"unicode"
 
 	"github.com/zo-ll/tide"
@@ -90,4 +92,42 @@ func rexKey(k tide.Key) (*keyEvent, bool) {
 	}
 	ev.Mods = mods.String()
 	return ev, true
+}
+
+// Rex spells these keys by name; tide names the others the same way.
+var keyNames = map[string]string{
+	tide.KeyEscape: "esc", tide.KeyPageUp: "pageup", tide.KeyPageDown: "pagedown",
+}
+
+// keySpellings returns the spellings of a key that a binding may use, as
+// the server spells them: the modifiers in the order ctrl, alt, shift,
+// cmd, then the key as it types without shift, such as alt+shift+h for
+// both alt+H and alt+shift+h. The second spelling names the physical key,
+// such as alt+[KeyH].
+func keySpellings(k tide.Key) []string {
+	ev, ok := rexKey(k)
+	if !ok {
+		return nil
+	}
+	var mods strings.Builder
+	for _, m := range []string{"ctrl", "alt", "shift", "super"} {
+		if slices.Contains(strings.Split(ev.Mods, "+"), m) {
+			mods.WriteString(strings.Replace(m, "super", "cmd", 1) + "+")
+		}
+	}
+	base := k.Name
+	if base == "" {
+		base = string(unicode.ToLower(rune(ev.Unshifted)))
+	} else if n, ok := keyNames[base]; ok {
+		base = n
+	}
+	out := []string{mods.String() + base}
+	if ev.Key != "unidentified" {
+		var code strings.Builder
+		for _, w := range strings.Split(ev.Key, "_") {
+			code.WriteString(strings.ToUpper(w[:1]) + w[1:])
+		}
+		out = append(out, mods.String()+"["+code.String()+"]")
+	}
+	return out
 }

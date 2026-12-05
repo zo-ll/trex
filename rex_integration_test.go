@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -112,5 +113,70 @@ func TestRexEncodesMousePayloads(t *testing.T) {
 	}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("the program read\n  %v\nwant\n  %v", got, want)
+	}
+}
+
+// TestKeymapMatchesLikeServer is the specification of how a binding's keys
+// match a key press, which the Rex API docs do not describe: for each key,
+// a Lua binding to each spelling that keySpellings gives takes the key that
+// rexKey sends, and a binding to the same key with other modifiers does not.
+func TestKeymapMatchesLikeServer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := rexapi.Dial(ctx, rexapi.DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no server: %v", err)
+	}
+	defer c.Close()
+	var created struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := c.Call(ctx, "session.create", map[string]any{
+		"label": "trex-integration",
+		"initial_windows": []any{map[string]any{"layout": map[string]any{"block": map[string]any{
+			"flavor": shellFlavor, "options": map[string]any{"shell": "none", "command": []string{"/bin/sh", "-c", "sleep 30"}},
+		}}}},
+	}, &created); err != nil {
+		t.Fatal(err)
+	}
+	sid := created.SessionID
+	defer c.Call(context.Background(), "session.destroy", map[string]any{"session_id": sid}, nil)
+	if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	handled := func(binding string, k tide.Key) bool {
+		t.Helper()
+		var set struct {
+			Diagnostics []any `json:"diagnostics"`
+		}
+		src := fmt.Sprintf("rex.bind(%q, function() return true end)", binding)
+		if err := c.Call(ctx, "client.set_script", map[string]any{"scripts": []any{map[string]any{"name": "t.lua", "source": src}}}, &set); err != nil || len(set.Diagnostics) > 0 {
+			t.Fatalf("bind %q: %v %v", binding, err, set.Diagnostics)
+		}
+		ev, _ := rexKey(k)
+		var r struct {
+			Handled bool `json:"handled"`
+		}
+		if err := c.Call(ctx, "client.key", map[string]any{"session_id": sid, "key": ev}, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r.Handled
+	}
+	for _, k := range []tide.Key{
+		{Rune: 'h', Mods: tide.ModAlt}, {Rune: 'H', Mods: tide.ModAlt}, {Rune: 'l', Mods: tide.ModAlt | tide.ModShift},
+		{Rune: 'q', Mods: tide.ModAlt}, {Rune: '?'}, {Rune: '['}, {Rune: '3'}, {Rune: 'x', Mods: tide.ModCtrl | tide.ModAlt},
+		{Name: tide.KeyEscape}, {Name: tide.KeyEnter}, {Name: tide.KeySpace},
+		{Name: tide.KeyLeft, Mods: tide.ModAlt}, {Name: tide.KeyRight, Mods: tide.ModAlt | tide.ModShift},
+		{Name: tide.KeyPageUp}, {Name: tide.KeyDelete}, {Name: "f5"},
+	} {
+		spellings := keySpellings(k)
+		for _, s := range spellings {
+			if !handled(s, k) {
+				t.Errorf("%+v: a binding to %q does not take it", k, s)
+			}
+		}
+		if other := "ctrl+" + spellings[0]; k.Mods&tide.ModCtrl == 0 && handled(other, k) {
+			t.Errorf("%+v: a binding to %q takes it", k, other)
+		}
 	}
 }

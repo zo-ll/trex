@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/zo-ll/tide"
@@ -28,6 +29,31 @@ func TestRexKey(t *testing.T) {
 		}
 		if got.Key != c.key || got.Mods != c.mods || got.Text != c.text || got.Unshifted != c.unshifted {
 			t.Errorf("%v: got %+v", c.in, *got)
+		}
+	}
+}
+
+// Bindings name keys as the server spells them; see
+// TestKeymapMatchesLikeServer for the server's own matching.
+func TestKeySpellings(t *testing.T) {
+	cases := []struct {
+		in   tide.Key
+		want []string
+	}{
+		{tide.Key{Rune: 'h', Mods: tide.ModAlt}, []string{"alt+h", "alt+[KeyH]"}},
+		{tide.Key{Rune: 'H', Mods: tide.ModAlt}, []string{"alt+shift+h", "alt+shift+[KeyH]"}},
+		{tide.Key{Rune: 'h', Mods: tide.ModAlt | tide.ModShift}, []string{"alt+shift+h", "alt+shift+[KeyH]"}},
+		{tide.Key{Rune: '?'}, []string{"shift+/", "shift+[Slash]"}},
+		{tide.Key{Rune: '['}, []string{"[", "[BracketLeft]"}},
+		{tide.Key{Rune: 'x', Mods: tide.ModCtrl | tide.ModAlt | tide.ModSuper}, []string{"ctrl+alt+cmd+x", "ctrl+alt+cmd+[KeyX]"}},
+		{tide.Key{Name: tide.KeyEscape}, []string{"esc", "[Escape]"}},
+		{tide.Key{Name: tide.KeyLeft, Mods: tide.ModAlt}, []string{"alt+left", "alt+[ArrowLeft]"}},
+		{tide.Key{Name: tide.KeyPageUp}, []string{"pageup", "[PageUp]"}},
+		{tide.Key{Rune: 'é'}, []string{"é"}},
+	}
+	for _, c := range cases {
+		if got := keySpellings(c.in); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: got %q, want %q", c.in, got, c.want)
 		}
 	}
 }
