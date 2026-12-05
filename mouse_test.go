@@ -54,7 +54,8 @@ func testPane(t *testing.T, setup string) *pane {
 		t.Fatal(err)
 	}
 	term.VTWrite([]byte(setup))
-	p := &pane{term: term}
+	p := newPane("", 1, nil) // with a stream marker, so handlePane can feed it
+	p.term = term
 	t.Cleanup(p.close)
 	return p
 }

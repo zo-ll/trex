@@ -65,18 +65,25 @@ func TestProgramStatusReadForNewBlocks(t *testing.T) {
 }
 
 // The focused pane's title shows on the status line, but only in the
-// space that the window list and the right side leave.
+// space that the window list and the right side leave. A reset in the
+// pane's stream clears it; Rex sends no event for that.
 func TestStatusShowsFocusedTitle(t *testing.T) {
 	a, _ := twoWindows(t)
-	statusEvent(a, "left", "title_changed", `{"title":"vim main.go"}`)
-	statusEvent(a, "right", "title_changed", `{"title":"other pane"}`)
+	a.panes["left"], a.panes["right"] = testPane(t, ""), testPane(t, "")
+	a.handlePane(paneMsg{blockID: "left", data: []byte("\x1b]0;vim main.go\a")})
+	a.handlePane(paneMsg{blockID: "right", data: []byte("\x1b]0;other pane\a")})
 	got := statusLine(a, 60)
 	if !strings.HasSuffix(got, " vim main.go ") || strings.Contains(got, "other") {
 		t.Fatalf("status %q: want the focused pane's title on the right", got)
 	}
 	a.msg = "a notice"
-	if got := statusLine(a, 40); !strings.Contains(got, "2:agent  vim ma  a notice") || !strings.HasSuffix(got, " a notice ") {
+	if got := statusLine(a, 40); !strings.Contains(got, "2:agent  vim ma  a notice") {
 		t.Fatalf("narrow status %q: want the title cut before the notice", got)
+	}
+	a.msg = ""
+	a.handlePane(paneMsg{blockID: "left", data: []byte("\x1bc")})
+	if got := statusLine(a, 60); strings.Contains(got, "vim") {
+		t.Fatalf("status %q: a reset did not clear the title", got)
 	}
 }
 

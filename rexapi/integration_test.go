@@ -7,6 +7,7 @@
 package rexapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -134,7 +135,8 @@ func TestClipboardWritten(t *testing.T) {
 // status line shows, and of the OSC 7501 report syntax, which the Rex API
 // docs do not describe: a title, a bell, and program status records that
 // a reset removes. The title and program_status methods return the same
-// state, for a client that attaches after the events.
+// state, for a client that attaches after the events. A reset clears the
+// title with no title_changed event.
 func TestStatusEvents(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -161,7 +163,9 @@ func TestStatusEvents(t *testing.T) {
 				got = append(got, be)
 			}
 			if len(got) == 4 { // read the state before the reset removes it
-				var title Title
+				var title struct {
+					Title string `json:"title"`
+				}
 				var status struct {
 					Records []StatusRecord `json:"records"`
 				}
@@ -183,7 +187,9 @@ func TestStatusEvents(t *testing.T) {
 			t.Fatalf("event %d is %s, want %s", i, be.Name, want[i])
 		}
 	}
-	var title Title
+	var title struct {
+		Title string `json:"title"`
+	}
 	var root, child StatusChanged
 	var removed StatusRemoved
 	for _, p := range []struct {
@@ -202,5 +208,48 @@ func TestStatusEvents(t *testing.T) {
 	}
 	if len(removed.IDs) != 2 {
 		t.Errorf("reset removed %v, want both records", removed.IDs)
+	}
+	args := map[string]any{"session_id": sid, "block_id": bid, "args": map[string]any{}}
+	if err := c.Call(ctx, TerminalCreator+".title", args, &title); err != nil || title.Title != "" {
+		t.Errorf("title after the reset: %q %v", title.Title, err)
+	}
+}
+
+// TestResetReachesStream is the specification of how a client sees a
+// reset that the terminal's reset method makes, which the Rex API docs do
+// not describe: the data stream carries it as ESC c, so the client's own
+// terminal clears its title too.
+func TestResetReachesStream(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := Dial(ctx, DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no server: %v", err)
+	}
+	defer c.Close()
+	sid, bid := scriptSession(t, ctx, c, `printf '\033]0;hello\a'; sleep 10`)
+	var tk struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := c.Call(ctx, "data.connect", map[string]any{"session_id": sid, "block_id": bid,
+		"data_ref_id": "terminal", "subprotocol": "rex.data.terminal.v1"}, &tk); err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.OpenTerminal(ctx, tk.Ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	time.Sleep(300 * time.Millisecond) // past the snapshot
+	if err := c.Call(ctx, TerminalCreator+".reset", map[string]any{"session_id": sid, "block_id": bid, "args": map[string]any{}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for !bytes.Contains(got, []byte("\x1bc")) {
+		b, err := s.Read(ctx)
+		if err != nil {
+			t.Fatalf("no ESC c in the stream after the reset: %v", err)
+		}
+		got = append(got, b...)
 	}
 }

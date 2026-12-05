@@ -67,6 +67,16 @@ func (p *pane) showsHistory() bool {
 	return err == nil && !live
 }
 
+// title is the title that a program in the pane set, or "". The snapshot
+// carries it, and a reset in the stream clears it.
+func (p *pane) title() string {
+	if !p.ready() {
+		return ""
+	}
+	t, _ := p.term.Title()
+	return t
+}
+
 func (p *pane) close() {
 	if p.cancel != nil {
 		p.cancel()

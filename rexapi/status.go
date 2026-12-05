@@ -19,9 +19,3 @@ type StatusChanged struct {
 type StatusRemoved struct {
 	IDs []string `json:"ids"`
 }
-
-// Title is the payload of a title_changed block event and the result of
-// the terminal's title method.
-type Title struct {
-	Title string `json:"title"`
-}
