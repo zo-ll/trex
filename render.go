@@ -255,18 +255,35 @@ func (a *app) drawStatus(f *tide.Frame) {
 	for x := 0; x < f.Cols; x++ {
 		f.Set(x, y, tide.Cell{SGR: base})
 	}
-	// The right side (reconnect state, key table, messages) gets its space
-	// first, so a long window list cannot push it off a narrow screen.
-	right := a.msg
-	if a.copy != nil { // a notice comes first: it may say why a selection ended
-		right = strings.TrimSpace(a.msg + " [copy]")
-	}
-	if a.prefix {
-		right = "[M-q " + a.seq + "]"
-	}
+	// The right side gets its space first, so a long window list cannot
+	// push it off a narrow screen. In it, the indicators (reconnect state,
+	// key sequence, [copy]) say what the keys do now, so a notice gets
+	// only the space that they leave. The notice comes before [copy]: it
+	// may say why a selection ended.
+	var lead, mode string
+	notice := a.msg
 	if a.reconnecting { // from the state, so no key or table can hide it
-		right = strings.TrimSpace("reconnecting… " + right)
+		lead = "reconnecting…"
 	}
+	switch {
+	case a.prefix:
+		mode, notice = "[M-q "+a.seq+"]", ""
+	case a.copy != nil:
+		mode = "[copy]"
+	}
+	room := f.Cols - 1 - tide.DisplayWidth(lead) - tide.DisplayWidth(mode)
+	for _, s := range []string{lead, mode} {
+		if s != "" {
+			room-- // the space after it, or before it
+		}
+	}
+	var parts []string
+	for _, s := range []string{lead, strings.TrimRight(fit(notice, room), " "), mode} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	right := strings.Join(parts, " ")
 	limit := f.Cols
 	if right != "" {
 		start := max(0, f.Cols-tide.DisplayWidth(right)-1)
@@ -302,17 +319,20 @@ func (a *app) drawStatus(f *tide.Frame) {
 // from column x, and returns the column after it. It writes the prefix in
 // one Frame.Text call, so combining marks stay on their base rune.
 func textUpTo(f *tide.Frame, x, y, limit int, s, sgr string) int {
-	end, w := 0, x
-	for i, r := range s {
-		rw := tide.DisplayWidth(string(r))
-		if w+rw > limit {
-			break
-		}
-		w += rw
-		end = i + len(string(r))
-	}
-	if end == 0 {
+	if s = fit(s, limit-x); s == "" {
 		return x
 	}
-	return f.Text(x, y, s[:end], sgr)
+	return f.Text(x, y, s, sgr)
+}
+
+// fit returns the longest prefix of s that is at most w cells wide. A
+// combining mark stays with its base rune.
+func fit(s string, w int) string {
+	n := 0
+	for i, r := range s {
+		if n += tide.DisplayWidth(string(r)); n > w {
+			return s[:i]
+		}
+	}
+	return s
 }

@@ -275,6 +275,22 @@ func TestStatusKeepsReconnectVisibleWhenNarrow(t *testing.T) {
 	}
 }
 
+// A notice is cut, not [copy]: copy mode still takes the keys, so the
+// status line must say so, also on a narrow screen.
+func TestStatusKeepsCopyIndicatorWhenNarrow(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.copy = &copyMode{}
+	a.msg = "selection cleared: the pane was resized"
+	got := statusLine(a, 36)
+	if !strings.HasSuffix(got, "the pane [copy] ") || !strings.Contains(got, "selection cleared") {
+		t.Fatalf("status %q: want the cut notice and [copy]", got)
+	}
+	a.reconnecting = true
+	if got := statusLine(a, 36); !strings.Contains(got, "reconnecting… selection") || !strings.HasSuffix(got, " [copy] ") {
+		t.Fatalf("status %q: want the reconnect state, the cut notice and [copy]", got)
+	}
+}
+
 func TestStatusKeepsCombiningMarks(t *testing.T) {
 	a, _ := testApp(t, twoPanes(), "left")
 	a.view.Windows[0].Label = "Café"
