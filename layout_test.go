@@ -203,3 +203,50 @@ func TestFloatingLayerHidesCursorBehindIt(t *testing.T) {
 		})
 	}
 }
+
+// smallSplitWindow has a floating layer at [0.2 0.2 0.45 0.23] split
+// 80/20 one above the other, as the critic's real layer: on a short host
+// the lower pane rounds to no row.
+func smallSplitWindow() *rexapi.Window {
+	return &rexapi.Window{FocusedBlockID: "top", Layers: []rexapi.Layer{
+		{Kind: "tiled", Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "t"}},
+		{Kind: "floating", Bounds: [4]float64{0.2, 0.2, 0.45, 0.23}, Layout: &rexapi.Node{Rect: [4]float64{0.2, 0.2, 0.45, 0.23},
+			Split: &rexapi.Split{Direction: "vertical", Ratio: 0.8,
+				Before: &rexapi.Node{Rect: [4]float64{0.2, 0.2, 0.45, 0.184}, BlockID: "top"},
+				After:  &rexapi.Node{Rect: [4]float64{0.2, 0.384, 0.45, 0.046}, BlockID: "bottom"}}}},
+	}}
+}
+
+// At every host size, each pane of a floating layer stays inside the
+// layer's frame, so it can neither draw over the frame nor take clicks
+// on it.
+func TestFloatingPanesStayInsideTheirFrame(t *testing.T) {
+	for W := 10; W <= 100; W++ {
+		for H := 4; H <= 40; H++ {
+			got, boxes := placeWindow(smallSplitWindow(), W, H)
+			for _, pl := range got {
+				if pl.layer == 0 {
+					continue
+				}
+				o := boxes[0].outer
+				in := rect{o.x + 1, o.y + 1, o.w - 2, o.h - 2}
+				if pl.r.x < in.x || pl.r.y < in.y || pl.r.x+pl.r.w > in.x+in.w || pl.r.y+pl.r.h > in.y+in.h {
+					t.Fatalf("%dx%d: pane %s at %+v is outside the frame interior %+v", W, H, pl.blockID, pl.r, in)
+				}
+			}
+		}
+	}
+}
+
+// After a resize to a short host, a click on the frame below the small
+// pane reaches no pane: the critic clicked at 20,7 on an 80x20 host.
+func TestFrameClickAfterNarrowResize(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.sizeHook = func() tide.Size { return tide.Size{Cols: 80, Rows: 20} }
+	a.view.Windows[0] = *smallSplitWindow()
+	a.view.Windows[0].WindowID = "w"
+	a.relayout()
+	if pl, ok := a.paneAt(20, 7); ok {
+		t.Fatalf("a click on the frame reached %s at %+v", pl.blockID, pl.r)
+	}
+}

@@ -122,7 +122,8 @@ func cells(f [4]float64, area rect, frame [4]float64) rect {
 }
 
 // placeLeaves places the leaves of one layer in area, which shows the
-// part of the window at frame.
+// part of the window at frame. A leaf whose share rounds to no content
+// cell is left out, so no pane ever reaches past its area.
 func placeLeaves(leaves []rexapi.Leaf, area rect, frame [4]float64, layer int) []placed {
 	var out []placed
 	for _, lf := range leaves {
@@ -134,7 +135,9 @@ func placeLeaves(leaves []rexapi.Leaf, area rect, frame [4]float64, layer int) [
 		if outer.y+outer.h < area.y+area.h {
 			ch--
 		}
-		cw, ch = max(cw, 1), max(ch, 1)
+		if cw < 1 || ch < 1 {
+			continue // no cell for its content at this size: not placed
+		}
 		out = append(out, placed{blockID: lf.BlockID, r: rect{outer.x, outer.y, cw, ch}, outer: outer, layer: layer})
 	}
 	return out
