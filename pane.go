@@ -114,39 +114,43 @@ func snapshotEnd(b []byte) int {
 	return -1
 }
 
-func (p *pane) feed(data []byte) error {
-	if !p.ready() {
+// feed passes stream bytes to the pane: the snapshot first, then live
+// output. output reports program output after the snapshot, not counting
+// Rex's own messages, such as a resize.
+func (p *pane) feed(data []byte) (output bool, err error) {
+	live := p.ready()
+	if !live {
 		p.snap = append(p.snap, data...)
 		end := snapshotEnd(p.snap)
 		if end < 0 {
-			return nil
+			return false, nil
 		}
 		d, err := libghostty.NewSnapshotDecoderBytes(p.snap[:end])
 		if err != nil {
-			return err
+			return false, err
 		}
 		term, err := d.Decode()
 		d.Close()
 		if err != nil {
-			return err
+			return false, err
 		}
 		rs, err := libghostty.NewRenderState()
 		if err != nil {
 			term.Close()
-			return err
+			return false, err
 		}
 		p.term, p.rs = term, rs
 		rest := append([]byte(nil), p.snap[end:]...)
 		p.snap = nil
 		data = rest
 	}
-	p.write(data)
-	return nil
+	return p.write(data) > 0 && live, nil
 }
 
 // write sends program output to the terminal and applies Rex's own APC
-// messages, which mark where a resize takes effect in the byte stream.
-func (p *pane) write(data []byte) {
+// messages, which mark where a resize takes effect in the byte stream. It
+// returns how many bytes of program output it sent.
+func (p *pane) write(data []byte) (n int) {
 	buf := data
 	if len(p.pending) > 0 {
 		buf = append(p.pending, data...)
@@ -161,18 +165,20 @@ func (p *pane) write(data []byte) {
 			if keep > 0 {
 				p.pending = append([]byte(nil), buf[len(buf)-keep:]...)
 			}
-			return
+			return n + len(buf) - keep
 		}
 		p.term.VTWrite(buf[:i])
+		n += i
 		rest := buf[i+len(p.marker):]
 		j := bytes.Index(rest, []byte("\x1b\\"))
 		if j < 0 {
 			p.pending = append([]byte(nil), buf[i:]...)
-			return
+			return n
 		}
 		p.handleRex(rest[:j])
 		buf = rest[j+2:]
 	}
+	return n
 }
 
 // partialSuffix returns the length of the longest suffix of b that is a

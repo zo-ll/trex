@@ -141,3 +141,19 @@ func TestActivityAndBellMarkWindow(t *testing.T) {
 		t.Fatalf("marks of a closed window stay: %v", a.marks)
 	}
 }
+
+// Rex writes its own resize messages into the stream. They are not output
+// of the program, so they do not mark the window.
+func TestResizeMessageIsNotActivity(t *testing.T) {
+	a, _ := twoWindows(t)
+	a.panes["other"] = testPane(t, "")
+	resize := "\x1b_rex1;1;{\"type\":\"resize\",\"cols\":93,\"rows\":30}\x1b\\"
+	a.handlePane(paneMsg{blockID: "other", data: []byte(resize)})
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+		t.Fatalf("status %q: a resize marked the window", got)
+	}
+	a.handlePane(paneMsg{blockID: "other", data: []byte(resize + "output")})
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent# ") {
+		t.Fatalf("status %q: output after a resize did not mark the window", got)
+	}
+}
