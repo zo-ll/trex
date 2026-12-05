@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -251,5 +253,65 @@ func TestResetReachesStream(t *testing.T) {
 			t.Fatalf("no ESC c in the stream after the reset: %v", err)
 		}
 		got = append(got, b...)
+	}
+}
+
+// TestPerformRequested is the specification of client.perform as the
+// performing client sees it: the event carries the call, the action, its
+// arguments and the requester's user, and client.reply answers the
+// caller, with the error code when the client refuses.
+func TestPerformRequested(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	performer, err := Dial(ctx, DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no server: %v", err)
+	}
+	defer performer.Close()
+	caller, err := Dial(ctx, DefaultSocket(), "trex-test-caller", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer caller.Close()
+	if err := performer.Call(ctx, "client.keymap", map[string]any{"actions": []any{
+		map[string]any{"name": "pane.zoom", "kind": "client"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, refuse := range []bool{false, true} {
+		done := make(chan error, 1)
+		go func() {
+			done <- caller.Call(ctx, "client.perform", map[string]any{"client_id": performer.ClientID,
+				"action": "pane.zoom", "args": map[string]any{"n": 1}, "timeout_ms": 5000}, nil)
+		}()
+		var r PerformRequest
+		for r.CallID == "" {
+			select {
+			case ev := <-performer.Events:
+				if ev.Type == "client_perform_requested" && json.Unmarshal(ev.Payload, &r) != nil {
+					t.Fatal("bad payload")
+				}
+			case <-ctx.Done():
+				t.Fatal("no client_perform_requested event")
+			}
+		}
+		if r.Action != "pane.zoom" || r.Args["n"] != 1.0 || r.Requester.Principal.Kind != "peer" ||
+			r.Requester.Principal.UID == nil || *r.Requester.Principal.UID != os.Getuid() {
+			t.Fatalf("request %+v", r)
+		}
+		reply := map[string]any{"call_id": r.CallID, "result": nil}
+		if refuse {
+			reply = map[string]any{"call_id": r.CallID, "error": map[string]any{"code": "refused", "message": "no"}}
+		}
+		if err := performer.Call(ctx, "client.reply", reply, nil); err != nil {
+			t.Fatal(err)
+		}
+		err := <-done
+		var rerr *Error
+		switch {
+		case !refuse && err != nil:
+			t.Fatalf("performed, but the caller got %v", err)
+		case refuse && (!errors.As(err, &rerr) || rerr.Code != "refused"):
+			t.Fatalf("refused, but the caller got %v", err)
+		}
 	}
 }
