@@ -27,10 +27,15 @@ type paneMsg struct {
 	err     error
 }
 
+// openPane starts a stream worker for a block. Tests see it as a send.
 func (a *app) openPane(blockID string) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.workers++
 	a.opening[blockID] = pendingOpen{worker: a.workers, cancel: cancel}
+	if a.sendHook != nil {
+		a.sendHook("data.connect", map[string]any{"block_id": blockID})
+		return
+	}
 	go a.streamPane(ctx, cancel, blockID, a.workers)
 }
 

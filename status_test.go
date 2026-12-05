@@ -14,18 +14,18 @@ func statusEvent(a *app, block, name, payload string) {
 }
 
 // twoWindows adds a second, inactive window with the block "other".
-func twoWindows(t *testing.T) *app {
-	a, _ := testApp(t, twoPanes(), "left")
+func twoWindows(t *testing.T) (*app, *[]sent) {
+	a, log := testApp(t, twoPanes(), "left")
 	a.view.Windows = append(a.view.Windows, rexapi.Window{WindowID: "w2", Label: "agent", FocusedBlockID: "other",
 		Layers: []rexapi.Layer{{Kind: "tiled", Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "other"}}}})
-	return a
+	return a, log
 }
 
 // A program that waits for the user marks its window, like the tab
 // indicator of Rex.app, until it reports something else or its status
 // is removed. A blocked record wins over a working one.
 func TestProgramStatusMarksWindow(t *testing.T) {
-	a := twoWindows(t)
+	a, _ := twoWindows(t)
 	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
 		t.Fatalf("status %q: want an unmarked window 2", got)
 	}
@@ -67,7 +67,7 @@ func TestProgramStatusReadForNewBlocks(t *testing.T) {
 // The focused pane's title shows on the status line, but only in the
 // space that the window list and the right side leave.
 func TestStatusShowsFocusedTitle(t *testing.T) {
-	a := twoWindows(t)
+	a, _ := twoWindows(t)
 	statusEvent(a, "left", "title_changed", `{"title":"vim main.go"}`)
 	statusEvent(a, "right", "title_changed", `{"title":"other pane"}`)
 	got := statusLine(a, 60)
@@ -77,5 +77,24 @@ func TestStatusShowsFocusedTitle(t *testing.T) {
 	a.msg = "a notice"
 	if got := statusLine(a, 40); !strings.Contains(got, "2:agent  vim ma  a notice") || !strings.HasSuffix(got, " a notice ") {
 		t.Fatalf("narrow status %q: want the title cut before the notice", got)
+	}
+}
+
+// A block in a window that is not shown streams too, so its output can
+// mark the window, and the window shows at once when the user goes to it.
+func TestInactiveWindowStreams(t *testing.T) {
+	a, log := twoWindows(t)
+	a.applyView(a.view)
+	var opened []any
+	for _, s := range *log {
+		if s.method == "data.connect" {
+			opened = append(opened, s.payload["block_id"])
+		}
+	}
+	if len(opened) != 1 || opened[0] != "other" {
+		t.Fatalf("opened streams for %v, want only other", opened)
+	}
+	if count(*log, "session.own_block") != 0 {
+		t.Fatal("claimed a block that is not shown")
 	}
 }

@@ -14,9 +14,8 @@ type placed struct {
 	outer   rect // content plus the right and bottom border
 }
 
-// relayout places the active window's panes (placeWindow), claims and
-// opens streams for new panes, and asks the server to size each pane to
-// its rect.
+// relayout places the active window's panes (placeWindow), claims new
+// panes, and asks the server to size each pane to its rect.
 func (a *app) relayout() {
 	if a.view == nil {
 		return
@@ -37,10 +36,6 @@ func (a *app) relayout() {
 		if !a.owned[pl.blockID] {
 			a.owned[pl.blockID] = true
 			claim = append(claim, pl.blockID)
-		}
-		_, pending := a.opening[pl.blockID]
-		if _, ok := a.panes[pl.blockID]; !ok && !pending {
-			a.openPane(pl.blockID)
 		}
 	}
 	if len(claim) > 0 {

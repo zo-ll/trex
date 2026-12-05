@@ -90,6 +90,14 @@ func (a *app) applyView(v *rexapi.View) {
 			delete(a.opening, id)
 		}
 	}
+	// Every block streams, also in windows that are not shown, so a
+	// window switch shows its panes at once and output marks activity.
+	for id := range inView {
+		_, pending := a.opening[id]
+		if _, ok := a.panes[id]; !ok && !pending {
+			a.openPane(id)
+		}
+	}
 	a.trackBlocks(inView)
 	a.relayout()
 }
