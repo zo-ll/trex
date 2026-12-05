@@ -7,9 +7,11 @@ import (
 	"github.com/zo-ll/trex/rexapi"
 )
 
-// blockInfo is what the status line shows of one block: the program
-// status records that its programs reported, by record ID.
+// blockInfo is what the status line shows of one block: the title that
+// a program set, and the program status records that its programs
+// reported, by record ID.
 type blockInfo struct {
+	title  string
 	states map[string]string
 }
 
@@ -25,6 +27,12 @@ func (a *app) block(id string) *blockInfo {
 // handleStatusEvent applies a terminal's block event to the status line.
 func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 	switch be.Name {
+	case "title_changed":
+		var t rexapi.Title
+		if json.Unmarshal(be.Payload, &t) != nil {
+			return
+		}
+		a.block(be.BlockID).title = t.Title
 	case "program_status_changed":
 		var s rexapi.StatusChanged
 		if json.Unmarshal(be.Payload, &s) != nil {
@@ -62,27 +70,35 @@ func (a *app) trackBlocks(inView map[string]bool) {
 	}
 }
 
-// loadBlock reads a block's program status. A block that is not a
-// terminal has none, and the call fails.
+// loadBlock reads a block's title and program status. A block that is
+// not a terminal has neither, and the calls fail.
 func (a *app) loadBlock(id string) {
 	args := map[string]any{"session_id": a.sid, "block_id": id, "args": map[string]any{}}
 	if a.sendHook != nil {
+		a.sendHook(rexapi.TerminalCreator+".title", args)
 		a.sendHook(rexapi.TerminalCreator+".program_status", args)
 		return
 	}
 	sid := a.sid
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		var t rexapi.Title
 		var s struct {
 			Records []rexapi.StatusRecord `json:"records"`
 		}
-		err := c.Call(ctx, rexapi.TerminalCreator+".program_status", args, &s)
+		terr := c.Call(ctx, rexapi.TerminalCreator+".title", args, &t)
+		serr := c.Call(ctx, rexapi.TerminalCreator+".program_status", args, &s)
 		return func() {
 			b := a.blocks[id]
-			if err != nil || sid != a.sid || b == nil {
+			if sid != a.sid || b == nil {
 				return
 			}
-			for _, r := range s.Records {
-				b.states[r.ID] = r.State
+			if terr == nil {
+				b.title = t.Title
+			}
+			if serr == nil {
+				for _, r := range s.Records {
+					b.states[r.ID] = r.State
+				}
 			}
 			a.dirty = true
 		}

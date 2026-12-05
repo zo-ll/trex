@@ -63,3 +63,19 @@ func TestProgramStatusReadForNewBlocks(t *testing.T) {
 		t.Fatalf("view after a reconnect read %d statuses, want 2", n)
 	}
 }
+
+// The focused pane's title shows on the status line, but only in the
+// space that the window list and the right side leave.
+func TestStatusShowsFocusedTitle(t *testing.T) {
+	a := twoWindows(t)
+	statusEvent(a, "left", "title_changed", `{"title":"vim main.go"}`)
+	statusEvent(a, "right", "title_changed", `{"title":"other pane"}`)
+	got := statusLine(a, 60)
+	if !strings.HasSuffix(got, " vim main.go ") || strings.Contains(got, "other") {
+		t.Fatalf("status %q: want the focused pane's title on the right", got)
+	}
+	a.msg = "a notice"
+	if got := statusLine(a, 40); !strings.Contains(got, "2:agent  vim ma  a notice") || !strings.HasSuffix(got, " a notice ") {
+		t.Fatalf("narrow status %q: want the title cut before the notice", got)
+	}
+}

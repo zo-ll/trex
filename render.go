@@ -290,6 +290,10 @@ func (a *app) drawStatus(f *tide.Frame) {
 		}
 		x = textUpTo(f, x, y, limit, " ", sgr)
 	}
+	// The focused pane's title gets the space that is left, if any.
+	if b := a.blocks[a.focusedBlock()]; b != nil && b.title != "" {
+		textUpTo(f, max(x+1, limit-1-tide.DisplayWidth(b.title)), y, limit-1, b.title, base)
+	}
 }
 
 // textUpTo writes the longest prefix of s that ends before column limit,
