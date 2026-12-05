@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -240,5 +241,23 @@ func TestNarrowStatusKeepsMarksWithTheLabel(t *testing.T) {
 	}
 	if got := statusLine(a, 36); !strings.HasSuffix(got, " 2:agen?") {
 		t.Errorf("36 columns: status %q, want the label cut before the mark", got)
+	}
+}
+
+// A mark shows only with its own window number. Where a mark fits but the
+// number does not, the window and its marks are left out, so the mark of
+// a hidden window never shows beside the label of another.
+func TestMarksNeedTheirWindowNumber(t *testing.T) {
+	a, _ := twoWindows(t)
+	a.view.Windows[0].Label = "frontend-dev"
+	a.marks["w2"] = winMarks{activity: true, bell: true}
+	statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"blocked"}}`)
+	numbered := regexp.MustCompile(`\d:[^ ]*[?…!#]+ `)
+	for cols := 10; cols <= 60; cols++ {
+		got := statusLine(a, cols)
+		rest := numbered.ReplaceAllString(got+" ", "")
+		if strings.ContainsAny(rest, "?…!#") {
+			t.Errorf("%d columns: status %q shows marks without their window number", cols, got)
+		}
 	}
 }

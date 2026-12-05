@@ -297,18 +297,23 @@ func (a *app) drawStatus(f *tide.Frame) {
 		if label == "" {
 			label = "win"
 		}
-		sgr, text := base, fmt.Sprintf(" %d:%s", i+1, label)
+		sgr, num := base, fmt.Sprintf(" %d:", i+1)
 		if w.WindowID == a.view.ActiveWindowID {
-			sgr, text = "\x1b[1;37m", " •"+text
+			sgr, num = "\x1b[1;37m", " •"+num
 		}
 		// A label and its marks fit as one: the label is cut first, so a
-		// whole label never shows without its marks.
+		// whole label never shows without its marks. Marks need their
+		// window number: where the number does not fit with them, the
+		// list ends, so no mark shows beside another window's label.
 		marks := a.windowMarks(&w)
 		mw := 0
 		for _, m := range marks {
 			mw += tide.DisplayWidth(m.text)
 		}
-		x = textUpTo(f, x, y, limit-mw, text, sgr)
+		if x+tide.DisplayWidth(num)+mw > limit {
+			break
+		}
+		x = textUpTo(f, x, y, limit-mw, num+label, sgr)
 		for _, m := range marks {
 			x = textUpTo(f, x, y, limit, m.text, m.sgr)
 		}
