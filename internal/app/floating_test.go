@@ -8,6 +8,7 @@ import (
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/term"
+	"github.com/zo-ll/trex/internal/pane"
 	"github.com/zo-ll/trex/internal/rexapi"
 	"go.mitchellh.com/libghostty"
 )
@@ -95,13 +96,10 @@ func floatingApp(t *testing.T, focused string) *app {
 func withRenderer(t *testing.T, a *app) {
 	t.Helper()
 	var err error
-	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
+	if a.renderer, err = pane.NewRenderer(); err != nil {
 		t.Fatal(err)
 	}
-	if a.rc, err = libghostty.NewRenderStateRowCells(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { a.ri.Close(); a.rc.Close() })
+	t.Cleanup(a.renderer.Close)
 }
 
 // screenRow writes a frame to a terminal, as the host gets it, and
@@ -116,35 +114,21 @@ func screenRow(t *testing.T, f *screen.Frame, y int) []string {
 	}
 	defer term.Close()
 	term.VTWrite([]byte(sb.String()))
-	rs, err := libghostty.NewRenderState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rs.Close()
-	a := &app{}
-	withRenderer(t, a)
-	if err := rs.Update(term); err != nil {
-		t.Fatal(err)
-	}
-	if err := rs.RowIterator(a.ri); err != nil {
-		t.Fatal(err)
-	}
 	var row []string
-	for i := 0; a.ri.Next(); i++ {
-		if i != y {
-			continue
-		}
-		if err := a.ri.Cells(a.rc); err != nil {
+	for x := range f.Cols {
+		ref, err := term.GridRef(libghostty.Point{Tag: libghostty.PointTagActive, X: uint16(x), Y: uint32(y)})
+		if err != nil {
 			t.Fatal(err)
 		}
-		for a.rc.Next() {
-			g, _ := a.rc.Graphemes()
-			var cell strings.Builder
-			for _, cp := range g {
-				cell.WriteRune(rune(cp))
-			}
-			row = append(row, cell.String())
+		g, err := ref.Graphemes()
+		if err != nil {
+			t.Fatal(err)
 		}
+		var cell strings.Builder
+		for _, cp := range g {
+			cell.WriteRune(rune(cp))
+		}
+		row = append(row, cell.String())
 	}
 	return row
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/pane"
 	"github.com/zo-ll/trex/internal/rexapi"
-	"go.mitchellh.com/libghostty"
 )
 
 // app is the state of a running trex.
@@ -76,8 +75,7 @@ type app struct {
 	sendHook func(method string, payload map[string]any)
 	sizeHook func() term.Size
 
-	ri *libghostty.RenderStateRowIterator
-	rc *libghostty.RenderStateRowCells
+	renderer *pane.Renderer
 }
 
 // control returns the current control connection. Stream goroutines call

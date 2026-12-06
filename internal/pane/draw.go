@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/trex/internal/layout"
@@ -81,14 +82,56 @@ func styleSGR(s *libghostty.Style) string {
 	return "\x1b[" + strings.Join(ps, ";") + "m"
 }
 
+// Renderer reads the screens of panes and draws them. One Renderer serves all
+// panes. Like them, it belongs to the main loop.
+type Renderer struct {
+	ri *libghostty.RenderStateRowIterator
+	rc *libghostty.RenderStateRowCells
+	// plain holds the cells without a style that were read, and styled those
+	// with a style in the row that is being read, by their packed value.
+	// Equal values look the same, so each needs its calls into C only once.
+	// A style is a number that has a meaning only near its row.
+	plain, styled map[uint64]cell
+	text          []byte // scratch space for the text of a cell
+}
+
+// cell is a cell as it looks without a selection.
+type cell struct {
+	screen.Cell
+	inverse bool
+	spacer  bool // no character of its own: it belongs to a wide one
+}
+
+// maxPlain limits the memory of Renderer.plain.
+const maxPlain = 4096
+
+// NewRenderer returns a Renderer, which the caller must close.
+func NewRenderer() (*Renderer, error) {
+	ri, err := libghostty.NewRenderStateRowIterator()
+	if err != nil {
+		return nil, err
+	}
+	rc, err := libghostty.NewRenderStateRowCells()
+	if err != nil {
+		ri.Close()
+		return nil, err
+	}
+	return &Renderer{ri: ri, rc: rc, plain: map[uint64]cell{}, styled: map[uint64]cell{}}, nil
+}
+
+// Close frees the state in libghostty.
+func (d *Renderer) Close() {
+	d.ri.Close()
+	d.rc.Close()
+}
+
 // update brings p.rows up to date with the terminal. It reads only the rows
-// that changed since the last update: each cell takes several calls into C,
-// and a key often changes one row.
-func (p *Pane) update(ri *libghostty.RenderStateRowIterator, rc *libghostty.RenderStateRowCells) error {
+// that changed since the last update: a key often changes one row.
+func (d *Renderer) update(p *Pane) error {
 	if err := p.rs.Update(p.Term); err != nil {
 		return err
 	}
-	if err := p.rs.RowIterator(ri); err != nil {
+	if err := p.rs.RowIterator(d.ri); err != nil {
 		return err
 	}
 	n, err := p.rs.Rows()
@@ -100,77 +143,115 @@ func (p *Pane) update(ri *libghostty.RenderStateRowIterator, rc *libghostty.Rend
 	}
 	p.rows = p.rows[:n]
 	for {
-		y, ok := ri.NextDirty()
+		y, ok := d.ri.NextDirty()
 		if !ok {
 			break
 		}
 		if int(y) >= len(p.rows) {
 			continue
 		}
-		if err := ri.Cells(rc); err != nil {
-			return err // the rows stay dirty, so the next update reads them
+		// After an error the rows stay dirty, so the next update reads them.
+		if p.rows[y], err = d.readRow(p.rows[y][:0]); err != nil {
+			return err
 		}
-		p.rows[y] = p.readRow(p.rows[y][:0], rc)
 	}
 	return p.rs.Clean()
 }
 
-// ascii holds the text of the ASCII cells, so that they need no allocation.
-var ascii = func() (a [128]string) {
-	for i := range a {
-		a[i] = string(rune(i))
+// readRow appends the cells of the current row to row.
+func (d *Renderer) readRow(row []screen.Cell) ([]screen.Cell, error) {
+	raw, err := d.ri.CellsRaw()
+	if err != nil {
+		return row, err
 	}
-	return a
-}()
-
-// readRow appends the cells of a row to row.
-func (p *Pane) readRow(row []screen.Cell, rc *libghostty.RenderStateRowCells) []screen.Cell {
-	for rc.Next() {
-		var c screen.Cell
-		if raw, err := rc.Raw(); err == nil {
-			wd, err := raw.Wide()
-			if err == nil && (wd == libghostty.CellWideSpacerTail || wd == libghostty.CellWideSpacerHead) {
-				c.Cont = wd == libghostty.CellWideSpacerTail
-				row = append(row, c)
-				continue
+	if err := d.ri.Cells(d.rc); err != nil {
+		return row, err
+	}
+	sel, err := d.ri.Selection()
+	if err != nil {
+		return row, err
+	}
+	clear(d.styled)
+	for x := range raw.Len() {
+		v := raw.Cell(x).PackedValue()
+		c, ok := d.plain[v]
+		if !ok {
+			c, ok = d.styled[v]
+		}
+		if !ok {
+			if c, err = d.readCell(x, v); err != nil {
+				return row, err
 			}
 		}
-		if b, err := rc.AppendGraphemes(p.text[:0]); err == nil {
-			p.text = b
-			if len(b) == 1 && b[0] < 128 {
-				c.Ch = ascii[b[0]]
-			} else {
-				c.Ch = string(b)
-			}
-		}
-		inverse := false
-		if styled, err := rc.HasStyling(); err != nil || styled {
-			if st, err := rc.Style(); err == nil {
-				c.SGR = styleSGR(st)
-				inverse = st.Inverse()
-			}
-		}
-		if sel, err := rc.Selected(); err == nil && sel {
+		if sel != nil && x >= int(sel.StartX) && x <= int(sel.EndX) && !c.spacer {
 			// The selection flips inverse video, so it also shows on
 			// text that is already inverse.
-			if inverse {
+			if c.inverse {
 				c.SGR += "\x1b[27m"
 			} else {
 				c.SGR += "\x1b[7m"
 			}
 		}
-		row = append(row, c)
+		row = append(row, c.Cell)
 	}
-	return row
+	return row, nil
+}
+
+// readCell reads the cell in column x of the current row, whose packed value
+// is v, and remembers it.
+func (d *Renderer) readCell(x int, v uint64) (c cell, err error) {
+	if err := d.rc.Select(uint16(x)); err != nil {
+		return c, err
+	}
+	raw, err := d.rc.Raw()
+	if err != nil {
+		return c, err
+	}
+	wide, err := raw.Wide()
+	if err != nil {
+		return c, err
+	}
+	styled := false
+	switch wide {
+	case libghostty.CellWideSpacerTail:
+		c.Cont, c.spacer = true, true
+	case libghostty.CellWideSpacerHead:
+		c.spacer = true
+	default:
+		if d.text, err = d.rc.AppendGraphemes(d.text[:0]); err != nil {
+			return c, err
+		}
+		c.Ch = string(d.text)
+		st, err := d.rc.Style()
+		if err != nil {
+			return c, err
+		}
+		c.SGR, c.inverse = styleSGR(st), st.Inverse()
+		if styled, err = d.rc.HasStyling(); err != nil {
+			return c, err
+		}
+		if utf8.RuneCount(d.text) > 1 {
+			return c, nil // the value has only the first rune of the text
+		}
+	}
+	if styled {
+		d.styled[v] = c
+		return c, nil
+	}
+	if len(d.plain) >= maxPlain {
+		clear(d.plain)
+	}
+	d.plain[v] = c
+	return c, nil
 }
 
 // Draw draws pane p at r. For the focused pane, it sets cur to its cursor.
-func Draw(f *screen.Frame, p *Pane, r layout.Rect, ri *libghostty.RenderStateRowIterator, rc *libghostty.RenderStateRowCells, focused bool, cur *screen.Cursor) {
+func (d *Renderer) Draw(f *screen.Frame, p *Pane, r layout.Rect, focused bool, cur *screen.Cursor) {
 	if !p.Ready() {
 		f.Text(r.X, r.Y, "connecting…", "\x1b[2m")
 		return
 	}
-	if err := p.update(ri, rc); err != nil {
+	if err := d.update(p); err != nil {
 		return
 	}
 	for y := 0; y < min(r.H, len(p.rows)); y++ {

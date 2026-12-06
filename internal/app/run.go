@@ -13,7 +13,6 @@ import (
 	"github.com/zo-ll/trex/internal/pane"
 	"github.com/zo-ll/trex/internal/rexapi"
 	"github.com/zo-ll/trex/internal/session"
-	"go.mitchellh.com/libghostty"
 )
 
 // Run shows session label of the server at sock until the user detaches or
@@ -78,14 +77,10 @@ func Run(sock, label string) error {
 		viewCh:   make(chan *rexapi.View, 4),
 		laterCh:  make(chan func()),
 	}
-	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
+	if a.renderer, err = pane.NewRenderer(); err != nil {
 		return err
 	}
-	defer a.ri.Close()
-	if a.rc, err = libghostty.NewRenderStateRowCells(); err != nil {
-		return err
-	}
-	defer a.rc.Close()
+	defer a.renderer.Close()
 	defer func() {
 		// Close the pane streams together: each close may wait up to a
 		// second for the server. The terminal is restored by now.

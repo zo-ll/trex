@@ -12,18 +12,13 @@ import (
 )
 
 // Draw reads only the rows that changed. After any activity, its result must
-// be the same as that of a new render state, which reads every row.
+// be the same as that of a new Renderer and render state, which read every row.
 func TestDrawMatchesFullRead(t *testing.T) {
-	ri, err := libghostty.NewRenderStateRowIterator()
+	d, err := NewRenderer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ri.Close()
-	rc, err := libghostty.NewRenderStateRowCells()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rc.Close()
+	defer d.Close()
 	term, err := libghostty.NewTerminal(libghostty.WithSize(20, 8), libghostty.WithMaxScrollbackLines(1000))
 	if err != nil {
 		t.Fatal(err)
@@ -76,18 +71,23 @@ func TestDrawMatchesFullRead(t *testing.T) {
 		// The area can be smaller or larger than the terminal, as during a
 		// resize.
 		r := layout.Rect{X: 1, Y: 1, W: max(1, w+rnd.Intn(5)-2), H: max(1, h+rnd.Intn(3)-1)}
-		draw := func(p *Pane) (*screen.Frame, screen.Cursor) {
+		draw := func(d *Renderer, p *Pane) (*screen.Frame, screen.Cursor) {
 			f := screen.NewFrame(r.W+2, r.H+2)
 			var cur screen.Cursor
-			Draw(f, p, r, ri, rc, true, &cur)
+			d.Draw(f, p, r, true, &cur)
 			return f, cur
 		}
-		got, gotCur := draw(p)
+		got, gotCur := draw(d, p)
 		rs, err := libghostty.NewRenderState()
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, wantCur := draw(&Pane{Term: term, rs: rs})
+		fresh, err := NewRenderer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, wantCur := draw(fresh, &Pane{Term: term, rs: rs})
+		fresh.Close()
 		rs.Close()
 		if !slices.Equal(got.Cells, want.Cells) || gotCur != wantCur {
 			t.Fatalf("step %d, after %q: the frame differs from a full read", i, op)
@@ -107,5 +107,43 @@ func selectCells(t *testing.T, term *libghostty.Terminal, rnd *rand.Rand, w, h i
 	}
 	if a, b := at(), at(); a != nil && b != nil {
 		_ = term.SetSelection(&libghostty.Selection{Start: *a, End: *b})
+	}
+}
+
+// BenchmarkDraw draws a full 120x40 screen after one key, and after a change
+// of every row.
+func BenchmarkDraw(b *testing.B) {
+	for _, c := range []struct {
+		name  string
+		write func(i int) string
+	}{
+		{"one row", func(i int) string { return "\r" + string(rune('a'+i%26)) }},
+		{"all rows", func(i int) string { return fmt.Sprintf("\r\n%06d \x1b[%dmsome more text in color\x1b[0m", i, 31+i%7) }},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			d, err := NewRenderer()
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer d.Close()
+			term, err := libghostty.NewTerminal(libghostty.WithSize(120, 40))
+			if err != nil {
+				b.Fatal(err)
+			}
+			p := New("", 1, nil)
+			if err := p.SetTerminal(term); err != nil {
+				b.Fatal(err)
+			}
+			defer p.Close()
+			for i := range 60 {
+				term.VTWrite(fmt.Appendf(nil, "\r\n%06d the quick brown fox jumps over the lazy dog, again and again", i))
+			}
+			f := screen.NewFrame(120, 40)
+			var cur screen.Cursor
+			for i := range b.N {
+				term.VTWrite([]byte(c.write(i)))
+				d.Draw(f, p, layout.Rect{W: 120, H: 40}, true, &cur)
+			}
+		})
 	}
 }

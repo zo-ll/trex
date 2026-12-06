@@ -23,7 +23,6 @@ type Pane struct {
 	Term    *libghostty.Terminal
 	rs      *libghostty.RenderState
 	rows    [][]screen.Cell // the screen as of the last update
-	text    []byte          // scratch space of readRow
 	pending []byte          // stream bytes held back because they may start a Rex APC
 
 	ReqCols int // size last requested with terminal.resize

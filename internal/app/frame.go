@@ -8,7 +8,6 @@ import (
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/layout"
-	"github.com/zo-ll/trex/internal/pane"
 )
 
 // frameInterval is the shortest time between two frames while the screen
@@ -103,7 +102,7 @@ func (a *app) frame() *screen.Frame {
 				f.Text(pl.R.X, pl.R.Y, "connecting…", "\x1b[2m")
 				continue
 			}
-			pane.Draw(f, p, pl.R, a.ri, a.rc, pl.BlockID == focused, &f.Cursor)
+			a.renderer.Draw(f, p, pl.R, pl.BlockID == focused, &f.Cursor)
 		}
 	}
 	cursorLayer := -1 // of the pane that gives the cursor
