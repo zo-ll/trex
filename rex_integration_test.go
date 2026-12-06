@@ -187,6 +187,16 @@ func TestKeymapMatchesLikeServer(t *testing.T) {
 			t.Errorf("%+v: a binding to %q takes it", k, other)
 		}
 	}
+	// trex names no physical key for punctuation: on an Italian keyboard
+	// the backslash key is not the US Backslash key, so a binding to
+	// ctrl+[Backslash] must not take the backslash that trex sends.
+	backslash := tide.Key{Rune: '\\', Mods: tide.ModCtrl}
+	if handled("ctrl+[Backslash]", backslash) {
+		t.Error("a binding to ctrl+[Backslash] takes ctrl and the backslash character")
+	}
+	if !handled("ctrl+\\", backslash) {
+		t.Error("a binding to ctrl+\\ does not take ctrl and the backslash character")
+	}
 }
 
 // scratchServer runs a Rex server of its own for the test, with config as
@@ -464,58 +474,65 @@ func odBytes(out string) []byte {
 }
 
 // TestCtrlPunctuationBytes is the specification of ctrl chords on
-// punctuation, which the Rex API docs do not describe: Rex builds the
-// legacy control byte from the key, so a program without the kitty
-// keyboard protocol reads 0x1f for ctrl+/, 0x1d for ctrl+] and 0x1c for
-// ctrl+\ when trex names the US key of the character.
+// punctuation that trex sends as unidentified keys with their character
+// as text, which the Rex API docs do not describe: Rex builds the legacy
+// control byte from that text, so a program without the kitty keyboard
+// protocol reads 0x1f for ctrl+/, 0x1d for ctrl+] and 0x1c for ctrl+\,
+// and a program with it reads the CSI u of each.
 func TestCtrlPunctuationBytes(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c, err := rexapi.Dial(ctx, rexapi.DefaultSocket(), "trex-test", "0", "")
 	if err != nil {
 		t.Skipf("no server: %v", err)
 	}
 	defer c.Close()
-	var created struct {
-		SessionID      string `json:"session_id"`
-		InitialWindows []struct {
-			BlockIDs []string `json:"block_ids"`
-		} `json:"initial_windows"`
-	}
-	if err := c.Call(ctx, "session.create", map[string]any{
-		"label": "trex-integration",
-		"initial_windows": []any{map[string]any{"layout": map[string]any{"block": map[string]any{
-			"flavor": shellFlavor, "options": map[string]any{"shell": "none", "command": []string{"/bin/sh", "-c",
-				"stty raw -echo; head -c 3 | od -An -tx1"}},
-		}}}},
-	}, &created); err != nil {
-		t.Fatal(err)
-	}
-	sid, bid := created.SessionID, created.InitialWindows[0].BlockIDs[0]
-	defer c.Call(context.Background(), "session.destroy", map[string]any{"session_id": sid}, nil)
-	if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(500 * time.Millisecond)
-	for _, r := range "/]\\" {
-		ev, _ := rexKey(tide.Key{Rune: r, Mods: tide.ModCtrl})
-		if err := c.Call(ctx, "client.key", map[string]any{"session_id": sid, "key": ev}, nil); err != nil {
+	for _, tc := range []struct{ name, setup, want string }{
+		{"no kitty", "", "1f 1d 1c"},
+		{"kitty", `printf '\033[>1u'; `, "1b 5b 34 37 3b 35 75 1b 5b 39 33 3b 35 75 1b 5b 39 32 3b 35 75"},
+	} {
+		var created struct {
+			SessionID      string `json:"session_id"`
+			InitialWindows []struct {
+				BlockIDs []string `json:"block_ids"`
+			} `json:"initial_windows"`
+		}
+		n := len(strings.Fields(tc.want))
+		if err := c.Call(ctx, "session.create", map[string]any{
+			"label": "trex-integration",
+			"initial_windows": []any{map[string]any{"layout": map[string]any{"block": map[string]any{
+				"flavor": shellFlavor, "options": map[string]any{"shell": "none", "command": []string{"/bin/sh", "-c",
+					fmt.Sprintf("%sstty raw -echo; head -c %d | od -An -tx1; sleep 10", tc.setup, n)}},
+			}}}},
+		}, &created); err != nil {
 			t.Fatal(err)
 		}
-	}
-	var got string
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		var screen struct {
-			Content string `json:"content"`
-		}
-		if err := c.Call(ctx, rexapi.TerminalCreator+".format", map[string]any{"session_id": sid, "block_id": bid, "args": map[string]any{}}, &screen); err != nil {
+		sid, bid := created.SessionID, created.InitialWindows[0].BlockIDs[0]
+		defer c.Call(context.Background(), "session.destroy", map[string]any{"session_id": sid}, nil)
+		if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
 			t.Fatal(err)
 		}
-		if got = strings.Join(strings.Fields(screen.Content), " "); got != "" {
-			break
+		time.Sleep(500 * time.Millisecond)
+		for _, r := range "/]\\" {
+			ev, _ := rexKey(tide.Key{Rune: r, Mods: tide.ModCtrl})
+			if err := c.Call(ctx, "client.key", map[string]any{"session_id": sid, "key": ev}, nil); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	if got != "1f 1d 1c" {
-		t.Fatalf("the program read %q, want 1f 1d 1c", got)
+		var got string
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			var screen struct {
+				Content string `json:"content"`
+			}
+			if err := c.Call(ctx, rexapi.TerminalCreator+".format", map[string]any{"session_id": sid, "block_id": bid, "args": map[string]any{}}, &screen); err != nil {
+				t.Fatal(err)
+			}
+			if got = strings.Join(strings.Fields(screen.Content), " "); got != "" {
+				break
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s: the program read %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

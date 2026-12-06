@@ -23,12 +23,11 @@ func TestRexKey(t *testing.T) {
 		{tide.Key{Rune: '+'}, "unidentified", "", "+", '+'},
 		{tide.Key{Rune: 'ì'}, "unidentified", "", "ì", 'ì'},
 		{tide.Key{Rune: '\'', Mods: tide.ModAlt}, "unidentified", "alt", "", '\''},
-		// Rex builds the control byte of a ctrl chord from the key, and
-		// the byte depends only on the character: the US key names it.
-		{tide.Key{Rune: '/', Mods: tide.ModCtrl}, "slash", "ctrl", "", '/'},
-		{tide.Key{Rune: ']', Mods: tide.ModCtrl}, "bracket_right", "ctrl", "", ']'},
-		{tide.Key{Rune: '\\', Mods: tide.ModCtrl}, "backslash", "ctrl", "", '\\'},
-		{tide.Key{Rune: '?', Mods: tide.ModCtrl}, "slash", "shift+ctrl", "", '/'},
+		// A ctrl chord on punctuation carries its character as text:
+		// Rex builds the control byte from it.
+		{tide.Key{Rune: '/', Mods: tide.ModCtrl}, "unidentified", "ctrl", "/", '/'},
+		{tide.Key{Rune: ']', Mods: tide.ModCtrl}, "unidentified", "ctrl", "]", ']'},
+		{tide.Key{Rune: '\\', Mods: tide.ModCtrl}, "unidentified", "ctrl", "\\", '\\'},
 		{tide.Key{Rune: 'c', Mods: tide.ModCtrl}, "key_c", "ctrl", "", 'c'},
 		{tide.Key{Rune: 'é'}, "unidentified", "", "é", 'é'},
 		{tide.Key{Name: tide.KeyUp, Mods: tide.ModAlt}, "arrow_up", "alt", "", 0},
@@ -59,6 +58,9 @@ func TestKeySpellings(t *testing.T) {
 		{tide.Key{Rune: '?'}, []string{"?"}},
 		{tide.Key{Rune: '['}, []string{"["}},
 		{tide.Key{Rune: '\'', Mods: tide.ModAlt}, []string{"alt+'"}},
+		// No physical code for punctuation: ctrl+[Backslash] names the US
+		// key, which is not the Italian backslash key.
+		{tide.Key{Rune: '\\', Mods: tide.ModCtrl}, []string{"ctrl+\\"}},
 		{tide.Key{Rune: 'x', Mods: tide.ModCtrl | tide.ModAlt | tide.ModSuper}, []string{"ctrl+alt+cmd+x", "ctrl+alt+cmd+[KeyX]"}},
 		{tide.Key{Name: tide.KeyEscape}, []string{"esc", "[Escape]"}},
 		{tide.Key{Name: tide.KeyLeft, Mods: tide.ModAlt}, []string{"alt+left", "alt+[ArrowLeft]"}},
