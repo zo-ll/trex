@@ -30,21 +30,14 @@ var namedKeys = map[string]string{
 	"f7": "f7", "f8": "f8", "f9": "f9", "f10": "f10", "f11": "f11", "f12": "f12",
 }
 
-// US layout: shifted punctuation and the key it is typed on.
-var shifted = map[rune]rune{
-	'~': '`', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7',
-	'*': '8', '(': '9', ')': '0', '_': '-', '+': '=', '{': '[', '}': ']', '|': '\\',
-	':': ';', '"': '\'', '<': ',', '>': '.', '?': '/',
-}
-
-var punctKey = map[rune]string{
-	'`': "backquote", '-': "minus", '=': "equal", '[': "bracket_left", ']': "bracket_right",
-	'\\': "backslash", ';': "semicolon", '\'': "quote", ',': "comma", '.': "period", '/': "slash",
-}
-
-// physicalKey maps a typed rune to its key on a US layout, the rune that key
-// types without shift, and whether shift produced r. Other runes are
-// "unidentified"; the server then uses the text.
+// physicalKey maps a typed rune to its physical key, the rune that key
+// types without shift, and whether shift produced r. The terminal sends
+// a typed character, not the key that typed it, so trex knows the key only
+// where layouts agree: letters and digits are where they are on a US
+// keyboard on the user's layouts. Every other rune, such as punctuation,
+// is "unidentified", with the rune itself as its unshifted rune: on an
+// Italian keyboard "?" is shift+' and "[" is AltGr+è, so a US guess, such
+// as shift+/, would be a wrong key. The server then uses the text.
 func physicalKey(r rune) (key string, base rune, shift bool) {
 	switch {
 	case r >= 'a' && r <= 'z':
@@ -54,13 +47,6 @@ func physicalKey(r rune) (key string, base rune, shift bool) {
 		return "key_" + string(lr), lr, true
 	case r >= '0' && r <= '9':
 		return "digit_" + string(r), r, false
-	}
-	if k, ok := punctKey[r]; ok {
-		return k, r, false
-	}
-	if b, ok := shifted[r]; ok {
-		k, _, _ := physicalKey(b)
-		return k, b, true
 	}
 	return "unidentified", r, false
 }

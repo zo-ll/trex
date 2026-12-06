@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -170,7 +171,8 @@ func TestKeymapMatchesLikeServer(t *testing.T) {
 	}
 	for _, k := range []tide.Key{
 		{Rune: 'h', Mods: tide.ModAlt}, {Rune: 'H', Mods: tide.ModAlt}, {Rune: 'l', Mods: tide.ModAlt | tide.ModShift},
-		{Rune: 'q', Mods: tide.ModAlt}, {Rune: '?'}, {Rune: '['}, {Rune: '3'}, {Rune: 'x', Mods: tide.ModCtrl | tide.ModAlt},
+		{Rune: 'q', Mods: tide.ModAlt}, {Rune: '['}, {Rune: '3'}, {Rune: 'x', Mods: tide.ModCtrl | tide.ModAlt},
+		{Rune: '\'', Mods: tide.ModAlt}, {Rune: ','}, {Rune: '-', Mods: tide.ModCtrl},
 		{Name: tide.KeyEscape}, {Name: tide.KeyEnter}, {Name: tide.KeySpace},
 		{Name: tide.KeyLeft, Mods: tide.ModAlt}, {Name: tide.KeyRight, Mods: tide.ModAlt | tide.ModShift},
 		{Name: tide.KeyPageUp}, {Name: tide.KeyDelete}, {Name: "f5"},
@@ -373,4 +375,90 @@ end }
 	if len(r.ClientActions) != 1 || r.ClientActions[0].Action != "pane.zoom" {
 		t.Fatalf("queued %+v, want the action to go on after the question", r.ClientActions)
 	}
+}
+
+// TestTypedTextArrivesUnchanged is the specification of how Rex types a
+// key that trex sends as unidentified: the program reads its text
+// unchanged, here every character of an Italian keyboard that is not a
+// letter or a digit, and alt with punctuation reads as ESC and the
+// character.
+func TestTypedTextArrivesUnchanged(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := rexapi.Dial(ctx, rexapi.DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no server: %v", err)
+	}
+	defer c.Close()
+	var created struct {
+		SessionID      string `json:"session_id"`
+		InitialWindows []struct {
+			BlockIDs []string `json:"block_ids"`
+		} `json:"initial_windows"`
+	}
+	typed := "'?`ì^èé[+*]òç@à°#\\|ù§,;.:-_<>/"
+	keys := []tide.Key{}
+	for _, r := range typed {
+		keys = append(keys, tide.Key{Rune: r})
+	}
+	keys = append(keys, tide.Key{Rune: '.', Mods: tide.ModAlt})
+	var want []byte
+	want = append(want, typed...)
+	want = append(want, 0x1b, '.')
+	// The program prints the bytes it reads once it has read them all.
+	if err := c.Call(ctx, "session.create", map[string]any{
+		"label": "trex-integration",
+		"initial_windows": []any{map[string]any{"layout": map[string]any{"block": map[string]any{
+			"flavor": shellFlavor, "options": map[string]any{"shell": "none", "command": []string{"/bin/sh", "-c",
+				fmt.Sprintf("stty raw -echo; head -c %d | od -An -c", len(want))}},
+		}}}},
+	}, &created); err != nil {
+		t.Fatal(err)
+	}
+	sid, bid := created.SessionID, created.InitialWindows[0].BlockIDs[0]
+	defer c.Call(context.Background(), "session.destroy", map[string]any{"session_id": sid}, nil)
+	if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	for _, k := range keys {
+		ev, _ := rexKey(k)
+		if err := c.Call(ctx, "client.key", map[string]any{"session_id": sid, "key": ev}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []byte
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		var screen struct {
+			Content string `json:"content"`
+		}
+		if err := c.Call(ctx, rexapi.TerminalCreator+".format", map[string]any{"session_id": sid, "block_id": bid, "args": map[string]any{}}, &screen); err != nil {
+			t.Fatal(err)
+		}
+		if got = odBytes(screen.Content); len(got) >= len(want) {
+			break
+		}
+	}
+	if string(got) != string(want) {
+		t.Fatalf("the program read\n  %q\nwant\n  %q", got, want)
+	}
+}
+
+// odBytes reads back the bytes that od -c printed.
+func odBytes(out string) []byte {
+	var b []byte
+	for _, f := range strings.Fields(out) {
+		switch {
+		case f == `\\`:
+			b = append(b, '\\')
+		case f == "033":
+			b = append(b, 0x1b)
+		case len(f) == 3 && f[0] >= '0' && f[0] <= '3':
+			n, _ := strconv.ParseUint(f, 8, 8)
+			b = append(b, byte(n))
+		case len(f) == 1:
+			b = append(b, f[0])
+		}
+	}
+	return b
 }
