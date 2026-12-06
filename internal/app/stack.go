@@ -7,7 +7,6 @@ import (
 
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/rexapi"
-	"github.com/zo-ll/trex/internal/session"
 )
 
 // masterStack is the name of the default layout of pane.split.
@@ -36,7 +35,7 @@ const settleTime = 2 * time.Second
 // those actions, and followStacks moves the new pane when it appears.
 func (a *app) newPane() {
 	split := map[string]any{"direction": layout.Stacked, "side": "after", "ratio": 0.5,
-		"layout": session.NewShell(), "focus": true}
+		"layout": a.newShell(), "focus": true}
 	if w := a.view.Active(); w != nil && a.viewIsCurrent() {
 		tiled := w.Tiled()
 		if blocks := layout.Blocks(tiled); len(blocks) > 0 {

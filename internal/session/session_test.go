@@ -85,7 +85,7 @@ func TestRecoverSession(t *testing.T) {
 // New shells must carry DOTFILES_NO_AUTO_TMUX=1: the user's bashrc then
 // skips attaching tmux inside a Rex pane (see their Dotfiles).
 func TestNewBlockOptsOutOfAutoTmux(t *testing.T) {
-	opts := NewShell()["block"].(map[string]any)["options"].(map[string]any)
+	opts := NewShell("", nil)["block"].(map[string]any)["options"].(map[string]any)
 	if env := opts["env"].(map[string]any); env["DOTFILES_NO_AUTO_TMUX"] != "1" {
 		t.Fatalf("env = %v", env)
 	}

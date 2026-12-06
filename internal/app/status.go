@@ -4,15 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
-// blockInfo is what the status line shows of one block: the program
-// status records that its programs reported, by record ID, and the name
-// of its program.
+// blockInfo is what trex knows about the programs of one block.
 type blockInfo struct {
-	states map[string]string
+	// states holds the program status records that its programs reported,
+	// by record ID.
+	states map[string]rexapi.StatusRecord
 	// inView: the block is in the view and its state was read. An event
 	// can make a blockInfo for a block out of the view, such as one that
 	// is detached; the block is read when it enters the view.
@@ -20,12 +21,10 @@ type blockInfo struct {
 	// changed holds the record IDs that events changed while a read of
 	// the state is open, or nil.
 	changed map[string]bool
-	// program is the name of the program in the foreground, or "" before
-	// the first read; reads is how many reads of it are due, and reading
-	// tells that one is open.
-	program string
-	reads   int
-	reading bool
+	// program and cwd are the name and the folder of the process in the
+	// foreground, or "" if not known. processes counts their changes.
+	program, cwd string
+	processes    int
 }
 
 // winMarks tells what happened in a window since the user was last in it.
@@ -34,7 +33,7 @@ type winMarks struct{ activity, bell bool }
 func (a *app) block(id string) *blockInfo {
 	b := a.blocks[id]
 	if b == nil {
-		b = &blockInfo{states: map[string]string{}, reads: nameReads}
+		b = &blockInfo{states: map[string]rexapi.StatusRecord{}}
 		a.blocks[id] = b
 	}
 	return b
@@ -47,6 +46,11 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 	switch be.Name {
 	case "bell":
 		a.markWindow(be.BlockID, func(m *winMarks) { m.bell = true })
+	case "process_changed":
+		var p rexapi.ProcessChanged
+		if json.Unmarshal(be.Payload, &p) == nil {
+			a.setProcess(a.block(be.BlockID), p.Foreground)
+		}
 	case "program_status_changed":
 		var s rexapi.StatusChanged
 		if json.Unmarshal(be.Payload, &s) != nil {
@@ -55,9 +59,15 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		b := a.block(be.BlockID)
 		b.change(s.ID)
 		states := b.states
-		if old, ok := states[s.ID]; !ok || old != s.Record.State {
-			states[s.ID] = s.Record.State
+		old, ok := states[s.ID]
+		states[s.ID] = s.Record
+		// A program that is done again is news, also after the same state.
+		news := s.Record.State == "done" || s.Record.State == "error"
+		if !ok || old.State != s.Record.State || news {
 			a.dirty = true
+		}
+		if w := a.view.Active(); news && w != nil && slices.Contains(w.Blocks(), be.BlockID) {
+			a.saveVisits() // the user saw it, also if the terminal closes now
 		}
 	case "program_status_removed":
 		var s rexapi.StatusRemoved
@@ -112,6 +122,11 @@ func (a *app) markWindow(blockID string, set func(*winMarks)) {
 // report changes, and some came while the block was out of the view.
 func (a *app) trackView(inView map[string]bool) {
 	delete(a.marks, a.view.ActiveWindowID)
+	if a.shown != a.view.ActiveWindowID {
+		a.saveVisits() // of the window before the switch
+		a.shown = a.view.ActiveWindowID
+		a.visited[a.shown] = time.Now()
+	}
 	for id := range a.marks {
 		if !slices.ContainsFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == id }) {
 			delete(a.marks, id)
@@ -126,9 +141,9 @@ func (a *app) trackView(inView map[string]bool) {
 		if b := a.block(id); !b.inView {
 			b.inView = true
 			a.loadBlock(id)
+			a.loadProcess(id)
 		}
 	}
-	a.readNames() // now, so a new window does not show its ID for long
 }
 
 // loadBlock reads a block's program status. A block that is not a
@@ -168,9 +183,9 @@ func (a *app) applyStatus(id string, records []rexapi.StatusRecord, ok bool) {
 	if !ok {
 		return
 	}
-	states := map[string]string{}
+	states := map[string]rexapi.StatusRecord{}
 	for _, r := range records {
-		states[r.ID] = r.State
+		states[r.ID] = r
 	}
 	for rid := range changed {
 		if s, ok := b.states[rid]; ok {
@@ -183,21 +198,25 @@ func (a *app) applyStatus(id string, records []rexapi.StatusRecord, ok bool) {
 	a.dirty = true
 }
 
-// programState returns the most urgent program status in window w:
-// blocked (a program waits for the user), then working, or "".
+// programState returns the most urgent program status in window w: blocked (a
+// program waits for the user), error, working, done, or "". An error and the
+// end of some work are news, so they count only in a window that the user was
+// not in since.
 func (a *app) programState(w *rexapi.Window) string {
+	urgency := map[string]int{"done": 1, "working": 2, "error": 3, "blocked": 4}
 	state := ""
-	for _, l := range w.Layers {
-		for _, lf := range l.Layout.Leaves() {
-			if b := a.blocks[lf.BlockID]; b != nil {
-				for _, s := range b.states {
-					switch s {
-					case "blocked":
-						return s
-					case "working":
-						state = s
-					}
-				}
+	for _, id := range w.Blocks() {
+		b := a.blocks[id]
+		if b == nil {
+			continue
+		}
+		for _, r := range b.states {
+			news := r.State == "done" || r.State == "error"
+			if news && (w.WindowID == a.view.ActiveWindowID || !r.UpdatedAt.After(a.visited[w.WindowID])) {
+				continue
+			}
+			if urgency[r.State] > urgency[state] {
+				state = r.State
 			}
 		}
 	}
@@ -214,8 +233,12 @@ func (a *app) windowMarks(w *rexapi.Window) []mark {
 	switch a.programState(w) {
 	case "blocked":
 		ms = append(ms, mark{"?", "\x1b[1;31m"})
+	case "error":
+		ms = append(ms, mark{"✗", "\x1b[1;31m"})
 	case "working":
 		ms = append(ms, mark{"…", "\x1b[36m"})
+	case "done":
+		ms = append(ms, mark{"✓", "\x1b[1;32m"})
 	}
 	m := a.marks[w.WindowID]
 	if m.bell {

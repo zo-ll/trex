@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/zo-ll/trex/internal/layout"
-	"github.com/zo-ll/trex/internal/session"
 )
 
 // action is something trex does itself. Key bindings name it. The names
@@ -22,7 +21,7 @@ var actions = map[string]action{
 	"client.tab.previous": {"Previous Window", func(a *app, _ map[string]any) { a.send("session.focus_previous_window", map[string]any{"wrap": true}) }},
 	"client.tab.next":     {"Next Window", func(a *app, _ map[string]any) { a.send("session.focus_next_window", map[string]any{"wrap": true}) }},
 	"window.new": {"New Window", func(a *app, _ map[string]any) {
-		a.send("session.new_window", map[string]any{"layout": session.NewShell()})
+		a.send("session.new_window", map[string]any{"layout": a.newShell()})
 	}},
 	"window.focus":    {"Focus Window", (*app).focusWindow},
 	"window.rename":   {"Rename Window…", func(a *app, _ map[string]any) { a.renameWindow() }},
@@ -80,7 +79,7 @@ func (a *app) splitPane(args map[string]any) {
 	}
 	a.send("session.new_split", map[string]any{
 		"direction": lay, "side": "after", "ratio": (100 - size) / 100,
-		"layout": session.NewShell(), "focus": true,
+		"layout": a.newShell(), "focus": true,
 	})
 }
 

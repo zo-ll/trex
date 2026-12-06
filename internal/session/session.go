@@ -16,13 +16,19 @@ const version = "0.0.1-spike"
 // ShellFlavor is the kind of block that runs a shell.
 const ShellFlavor = "com.superlogical.terminal.shell"
 
-// NewShell is the layout node for a new shell. DOTFILES_NO_AUTO_TMUX stops
-// the user's bashrc from attaching the new shell to tmux.
-func NewShell() map[string]any {
-	return map[string]any{"block": map[string]any{
-		"flavor":  ShellFlavor,
-		"options": map[string]any{"env": map[string]any{"DOTFILES_NO_AUTO_TMUX": "1"}},
-	}}
+// NewShell is the layout node for a new shell, which starts in the folder cwd
+// and with the colors theme, as set_theme takes them. Empty ones are left to
+// the server. DOTFILES_NO_AUTO_TMUX stops the user's bashrc from attaching the
+// new shell to tmux.
+func NewShell(cwd string, theme map[string]any) map[string]any {
+	opts := map[string]any{"env": map[string]any{"DOTFILES_NO_AUTO_TMUX": "1"}}
+	if cwd != "" {
+		opts["cwd"] = cwd
+	}
+	if theme != nil {
+		opts["theme"] = theme
+	}
+	return map[string]any{"block": map[string]any{"flavor": ShellFlavor, "options": opts}}
 }
 
 // Dial connects to the server. With autostart, if the personal server is
@@ -67,7 +73,7 @@ func Pick(ctx context.Context, c *rexapi.Control, label string) (string, error) 
 			return s.SessionID, nil
 		}
 	}
-	req := map[string]any{"initial_windows": []any{map[string]any{"layout": NewShell()}}}
+	req := map[string]any{"initial_windows": []any{map[string]any{"layout": NewShell("", nil)}}}
 	if label != "" {
 		req["label"] = label
 	}

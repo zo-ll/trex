@@ -50,7 +50,7 @@ func (a *app) pickSession() {
 func (a *app) newSession() {
 	a.prompt("New session", "", func(label string) {
 		a.later(func(ctx context.Context, c *rexapi.Control) func() {
-			req := map[string]any{"initial_windows": []any{map[string]any{"layout": session.NewShell()}}}
+			req := map[string]any{"initial_windows": []any{map[string]any{"layout": session.NewShell("", a.theme)}}}
 			if label = strings.TrimSpace(label); label != "" {
 				req["label"] = label
 			}

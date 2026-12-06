@@ -39,12 +39,12 @@ func namedApp(t *testing.T) (*app, *[]sent) {
 
 func TestWindowNameFollowsTheFocusedProgram(t *testing.T) {
 	a, _ := namedApp(t)
-	a.setProgram(a.block("left"), "bash")
-	a.setProgram(a.block("right"), "pi")
+	a.setProcess(a.block("left"), &rexapi.Process{Name: "bash"})
+	a.setProcess(a.block("right"), &rexapi.Process{Name: "pi"})
 	if got := statusLine(a, 60); !strings.Contains(got, "1:bash") {
 		t.Fatalf("status %q, want bash", got)
 	}
-	a.setProgram(a.block("left"), "claude")
+	a.setProcess(a.block("left"), &rexapi.Process{Name: "claude"})
 	if got := statusLine(a, 60); !strings.Contains(got, "1:claude") {
 		t.Fatalf("status %q, want claude", got)
 	}
@@ -58,32 +58,53 @@ func TestWindowNameFollowsTheFocusedProgram(t *testing.T) {
 	}
 }
 
-// An idle pane is not read again, and neither is a window that the user
-// named.
-func TestProgramReadOnlyAfterOutput(t *testing.T) {
+// The event of a new process names the window, and new shells start in the
+// folder of the focused pane.
+func TestProcessEvent(t *testing.T) {
+	a, log := namedApp(t)
+	a.setProcess(a.block("right"), &rexapi.Process{Name: "bash", Cwd: "/other"})
+	event := func(payload string) { statusEvent(a, "left", "process_changed", payload) }
+	event(`{"generation":1,"foreground":{"pid":1,"name":"vim","argv0":"vim","cwd":"/src/trex"}}`)
+	event(`{"generation":2,"foreground":null}`) // it cannot be read: keep the last one
+	if got := statusLine(a, 60); !strings.Contains(got, "1:vim") {
+		t.Errorf("status %q, want vim", got)
+	}
+	*log = nil
+	actions["window.new"].run(a, nil)
+	a.splitPane(nil)
+	a.splitPane(map[string]any{"layout": "vertical"})
+	n := 0
+	for _, s := range *log {
+		lay, ok := s.payload["layout"].(map[string]any)
+		if !ok {
+			continue
+		}
+		n++
+		if cwd := lay["block"].(map[string]any)["options"].(map[string]any)["cwd"]; cwd != "/src/trex" {
+			t.Errorf("%s starts in %v", s.method, cwd)
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d new shells, want 3", n)
+	}
+}
+
+// Each block is read once when it enters the view, and again after an outage.
+func TestProcessReadOnce(t *testing.T) {
 	const method = rexapi.TerminalCreator + ".process"
 	a, log := namedApp(t)
-	b := a.block("left")
-	ticks := func() int {
-		*log = nil
-		for range 5 {
-			a.readNames()
-		}
-		return count(*log, method)
+	v := *a.view
+	a.applyView(&v)
+	a.applyView(&v)
+	if n := count(*log, method); n != 2 {
+		t.Errorf("%d reads of 2 blocks", n)
 	}
-	if n := ticks(); n != nameReads {
-		t.Fatalf("a new block: %d reads, want %d", n, nameReads)
+	a.setProcess(a.block("left"), &rexapi.Process{Name: "vim"})
+	a.finishReconnect(reconnResult{c: &rexapi.Control{}, view: &v})
+	if n := count(*log, method); n != 4 {
+		t.Errorf("%d reads after a reconnect, want 4", n)
 	}
-	if n := ticks(); n != 0 {
-		t.Fatalf("an idle block: %d reads", n)
-	}
-	b.reads = nameReads // as output does
-	a.view.Windows[0].Label = "mine"
-	if n := ticks(); n != 0 {
-		t.Fatalf("a named window: %d reads", n)
-	}
-	a.view.Windows[0].Label = "Window 89abcdef"
-	if n := ticks(); n != nameReads {
-		t.Fatalf("after output: %d reads, want %d", n, nameReads)
+	if got := statusLine(a, 60); !strings.Contains(got, "1:vim") {
+		t.Errorf("status %q lost the name", got)
 	}
 }

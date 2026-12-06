@@ -4,18 +4,10 @@ import (
 	"context"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/session"
 )
-
-// nameInterval is the time between two reads of a block's program.
-const nameInterval = 500 * time.Millisecond
-
-// nameReads is how many times trex reads a block's program after output.
-// The first read can come after the shell echoed a command line but before
-// it started the command, which may then write nothing.
-const nameReads = 2
 
 // autoNamed reports whether window w has the label that Rex makes from its
 // ID, such as "Window 89abcdef". The user did not name such a window.
@@ -38,48 +30,49 @@ func (a *app) windowName(w *rexapi.Window) string {
 	return w.Label
 }
 
-// readNames reads the program of each focused pane that names its window
-// and that wrote output lately. Rex sends no event when the program in the
-// foreground changes; an idle pane is not read.
-func (a *app) readNames() {
-	if a.reconnecting || a.view == nil {
-		return
+// newShell is the layout node for a new shell. It starts in the folder of the
+// focused pane, with the colors of the host terminal.
+func (a *app) newShell() map[string]any {
+	cwd := ""
+	if b := a.blocks[a.focusedBlock()]; b != nil {
+		cwd = b.cwd
 	}
-	for i := range a.view.Windows {
-		w := &a.view.Windows[i]
-		b := a.blocks[w.FocusedBlockID]
-		if !autoNamed(w) || b == nil || b.reads == 0 || b.reading {
-			continue
-		}
-		b.reads--
-		a.readProgram(w.FocusedBlockID, b)
-	}
+	return session.NewShell(cwd, a.theme)
 }
 
-func (a *app) readProgram(id string, b *blockInfo) {
+// loadProcess reads the process in the foreground of a block that enters the
+// view. After that, process_changed events report it.
+func (a *app) loadProcess(id string) {
 	const method = rexapi.TerminalCreator + ".process"
 	args := map[string]any{"session_id": a.sid, "block_id": id, "args": map[string]any{}}
 	if a.sendHook != nil {
 		a.sendHook(method, args)
 		return
 	}
-	b.reading = true
+	b := a.blocks[id]
+	n := b.processes
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		var p struct {
-			Foreground *rexapi.Process `json:"foreground"`
-		}
+		var p rexapi.ProcessChanged
 		err := c.Call(ctx, method, args, &p)
 		return func() {
-			b.reading = false
-			if err == nil && p.Foreground != nil {
-				a.setProgram(b, programName(p.Foreground))
+			if err == nil && n == b.processes { // else an event is newer
+				a.setProcess(b, p.Foreground)
 			}
 		}
 	})
 }
 
-func (a *app) setProgram(b *blockInfo, name string) {
-	if name != "" && name != b.program {
+// setProcess takes over the name and the folder of the process in the
+// foreground. One that the server cannot read changes nothing.
+func (a *app) setProcess(b *blockInfo, p *rexapi.Process) {
+	b.processes++
+	if p == nil {
+		return
+	}
+	if p.Cwd != "" {
+		b.cwd = p.Cwd
+	}
+	if name := programName(p); name != "" && name != b.program {
 		b.program = name
 		a.dirty = true
 	}

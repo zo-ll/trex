@@ -59,6 +59,7 @@ func Run(sock, label string) error {
 	tt.EnterAltScreen()
 	tt.EnableMouseDrag()
 	tt.EnableKittyKeys(term.KittyDisambiguate)
+	tt.EnableThemeReports()
 	defer func() {
 		io.WriteString(os.Stdout, "\x1b[0 q\x1b[0m")
 		term.ShowCursor(os.Stdout)
@@ -74,10 +75,14 @@ func Run(sock, label string) error {
 		blocks:   map[string]*blockInfo{},
 		marks:    map[string]winMarks{},
 		stacks:   map[string]*stack{},
+		colors:   map[int]input.Color{},
+		themed:   map[string]bool{},
 		dataCh:   make(chan paneMsg, 256),
 		viewCh:   make(chan *rexapi.View, 4),
 		laterCh:  make(chan func()),
 	}
+	a.visitsFile = visitsPath()
+	a.visited = loadVisits(a.visitsFile)
 	if a.renderer, err = pane.NewRenderer(); err != nil {
 		return err
 	}
@@ -112,10 +117,12 @@ func Run(sock, label string) error {
 
 	a.applyView(&att.View)
 	a.loadKeymap()
+	term.QueryColors(a.out)
+	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)
 	defer frameTimer.Stop()
 	var frameDue <-chan time.Time // frameTimer's channel while a frame waits, or nil
-	slowTick := time.NewTicker(nameInterval)
+	slowTick := time.NewTicker(500 * time.Millisecond)
 	defer slowTick.Stop()
 
 	for a.quit == "" {
@@ -157,14 +164,16 @@ func Run(sock, label string) error {
 		case <-resize:
 			a.relayout()
 		case <-slowTick.C:
-			a.readNames()
 			a.findIdle()
 		case <-a.idleWork():
 			a.idleStep()
+		case <-noColors:
+			a.noHostColors()
 		case <-frameDue: // the top of the loop draws
 			frameDue = nil
 		}
 	}
+	a.saveVisits()
 	// Give the terminal back first: the network cleanup below can wait
 	// for the server, and the user should not sit in raw mode meanwhile.
 	io.WriteString(os.Stdout, "\x1b[0 q\x1b[0m")

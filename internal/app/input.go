@@ -2,10 +2,19 @@ package app
 
 import (
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/rexinput"
 )
 
 func (a *app) handleInput(ev input.Event) {
+	switch ev.Kind {
+	case input.EventColor:
+		a.hostColor(ev.Color)
+		return
+	case input.EventTheme:
+		term.QueryColors(a.out)
+		return
+	}
 	if a.modal != nil { // it takes the keys; new gestures and pastes wait
 		switch m := ev.Mouse; {
 		case ev.Kind == input.EventKey:

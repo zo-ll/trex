@@ -127,8 +127,14 @@ Marks after a window label:
 | --- | --- |
 | `?` | A program waits for you (it reported "blocked" with OSC 7501) |
 | `…` | A program works (it reported "working" with OSC 7501) |
+| `✓` | A program is done since you were last in the window ("done" with OSC 7501) |
+| `✗` | A program failed since you were last in the window ("error" with OSC 7501) |
 | `!` | A program rang the bell since you were last in the window |
 | `#` | A pane wrote output since you were last in the window |
+
+trex saves when you were last in each window, in
+`~/.local/state/trex/visits.json`, so that old marks do not come back when you
+attach again.
 
 ## Code
 
@@ -152,7 +158,7 @@ The files of `app`:
 | Keys and mouse | `input.go`, `keymap.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
-| Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go` |
+| Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |
 | Work while idle | `idle.go` |
 
 ## Developing

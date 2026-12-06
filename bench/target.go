@@ -155,7 +155,7 @@ func (t *trex) setup(flood bool, windows int) (err error) {
 }
 
 func (t *trex) client() (env, argv []string) {
-	return nil, []string{t.bin, "-S", t.sock(), "bench"}
+	return []string{"XDG_STATE_HOME=" + t.dir}, []string{t.bin, "-S", t.sock(), "bench"}
 }
 
 func (t *trex) server() int { return t.cmd.Process.Pid }

@@ -1,10 +1,12 @@
 package app
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zo-ll/trex/internal/pane"
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -44,6 +46,45 @@ func TestProgramStatusMarksWindow(t *testing.T) {
 	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
 		t.Fatalf("status %q: want the marker gone", got)
 	}
+}
+
+// The end of some work and an error are news: they mark a window that the user
+// is not in, until the user goes there. Later news marks it again.
+func TestNewsMarksWindow(t *testing.T) {
+	a, _ := twoWindows(t)
+	a.applyView(a.view)
+	report := func(block, state string) {
+		statusEvent(a, block, "program_status_changed", fmt.Sprintf(`{"id":"","record":{"state":%q,"updated_at":%q}}`,
+			state, time.Now().Format(time.RFC3339Nano)))
+	}
+	show := func(window string) {
+		v := *a.view
+		v.ActiveWindowID = window
+		a.applyView(&v)
+	}
+	check := func(when, want string) {
+		t.Helper()
+		if got := statusLine(a, 60); !strings.Contains(got, want) {
+			t.Errorf("%s: status %q, want %q", when, got, want)
+		}
+	}
+	report("left", "done")
+	check("done in the shown window", " 1:win ")
+	report("other", "done")
+	check("done", " 2:agent✓ ")
+	report("other", "error")
+	check("an error", " 2:agent✗ ")
+	report("other", "working")
+	check("working again", " 2:agent… ")
+	report("other", "done")
+	show("w2")
+	check("the user is there", " 2:agent ")
+	show("w")
+	check("the user was there", " 2:agent ")
+	report("other", "done")
+	check("done again", " 2:agent✓ ")
+	a.finishReconnect(reconnResult{c: &rexapi.Control{}, view: a.view})
+	check("after a reconnect", " 2:agent✓ ")
 }
 
 // Events report only changes, so trex reads the status of each block it
@@ -211,7 +252,11 @@ func TestStatusReadKeepsLaterEvents(t *testing.T) {
 	statusEvent(a, "other", "program_status_removed", `{"ids":[""],"reason":"clear"}`)
 	a.applyStatus("other", []rexapi.StatusRecord{{ID: "", State: "blocked"}, {ID: "x", State: "blocked"}, {ID: "y", State: "working"}}, true)
 	want := map[string]string{"x": "working", "y": "working"}
-	if got := a.blocks["other"].states; !reflect.DeepEqual(got, want) {
+	got := map[string]string{}
+	for id, r := range a.blocks["other"].states {
+		got[id] = r.State
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("states %v, want %v", got, want)
 	}
 }

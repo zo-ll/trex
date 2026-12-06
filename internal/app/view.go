@@ -103,6 +103,7 @@ func (a *app) applyView(v *rexapi.View) {
 		}
 	}
 	a.trackView(inView)
+	a.sendTheme(inView)
 	a.followStacks(old)
 	a.relayout()
 }

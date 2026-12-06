@@ -93,7 +93,10 @@ func (a *app) finishReconnect(res reconnResult) {
 	// server resumed this client, so send every pane size again.
 	a.forgetPaneSizes()
 	a.sendOwed()
-	a.blocks = map[string]*blockInfo{} // read the status again: events were lost
+	for _, b := range a.blocks {
+		b.inView = false // read it again: events were lost
+	}
+	a.themed = map[string]bool{}
 	a.splitting, a.changed = 0, 0
 	a.applyView(res.view)
 	a.loadKeymap() // the server may have restarted with another config file

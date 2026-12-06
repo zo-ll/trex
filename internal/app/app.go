@@ -32,17 +32,20 @@ type app struct {
 	ended        string // the session that ended, while trex looks for another
 	view         *rexapi.View
 
-	panes     map[string]*pane.Pane
-	opening   map[string]pendingOpen // streams being opened, by block
-	workers   int                    // last stream worker ID handed out
-	owned     map[string]bool
-	blocks    map[string]*blockInfo // status line state of the blocks in view
-	marks     map[string]winMarks   // by window, for windows not shown
-	dataCh    chan paneMsg
-	viewCh    chan *rexapi.View
-	laterCh   chan func() // the main loop part of work started with later
-	fetchIn   bool
-	fetchMore bool
+	panes      map[string]*pane.Pane
+	opening    map[string]pendingOpen // streams being opened, by block
+	workers    int                    // last stream worker ID handed out
+	owned      map[string]bool
+	blocks     map[string]*blockInfo // status line state of the blocks in view
+	marks      map[string]winMarks   // by window, for windows not shown
+	visited    map[string]time.Time  // by window, when the user was last in it
+	shown      string                // the active window of the last view
+	visitsFile string                // keeps visited between runs, or ""
+	dataCh     chan paneMsg
+	viewCh     chan *rexapi.View
+	laterCh    chan func() // the main loop part of work started with later
+	fetchIn    bool
+	fetchMore  bool
 
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout
@@ -79,6 +82,10 @@ type app struct {
 	splitting int               // panes of newPane that are not in the view yet
 	changing  int               // requests that change the view, without an answer
 	changed   int64             // the highest revision in their answers
+
+	colors map[int]input.Color // of the host terminal, by index
+	theme  map[string]any      // the same for set_theme, or nil
+	themed map[string]bool     // the blocks that got the theme
 
 	renderer *pane.Renderer
 	idle     []string // quiet panes with scrollback to compress

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/screen"
@@ -35,6 +36,9 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 		blocks:  map[string]*blockInfo{},
 		marks:   map[string]winMarks{},
 		stacks:  map[string]*stack{},
+		visited: map[string]time.Time{},
+		colors:  map[int]input.Color{},
+		themed:  map[string]bool{},
 		sendHook: func(m string, p map[string]any) {
 			log = append(log, sent{m, p})
 		},
