@@ -14,6 +14,7 @@ concurrency:
 
 env:
   ZIG_VERSION: 0.17.1
+  LGV_CPU: baseline
 
 jobs:
   check:
@@ -31,6 +32,6 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .deps
-          key: deps-${{ runner.os }}-${{ runner.arch }}-lgv-${{ steps.lgv.outputs.version }}-zig-${{ env.ZIG_VERSION }}
+          key: deps-${{ runner.os }}-${{ runner.arch }}-lgv-${{ steps.lgv.outputs.version }}-zig-${{ env.ZIG_VERSION }}-baseline
       - run: make ci
       - run: make release

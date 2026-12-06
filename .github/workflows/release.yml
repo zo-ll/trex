@@ -26,7 +26,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .deps
-          key: deps-${{ runner.os }}-${{ runner.arch }}-lgv-${{ steps.lgv.outputs.version }}-zig-${{ env.ZIG_VERSION }}
+          key: deps-${{ runner.os }}-${{ runner.arch }}-lgv-${{ steps.lgv.outputs.version }}-zig-${{ env.ZIG_VERSION }}-baseline
       - run: make release
       - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
         env:

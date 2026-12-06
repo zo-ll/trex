@@ -1,6 +1,9 @@
 # libghostty-vt is built with Zig 0.17 into .deps/ and linked statically.
 LGV_VERSION := 1.0.2
 ZIG_VERSION := 0.17
+# The CPU that the local libghostty-vt is for. CI sets baseline: it caches
+# the library, and the next run can get a machine with an older CPU.
+LGV_CPU ?= native
 DEPS := $(CURDIR)/.deps
 LGV_SRC := $(DEPS)/src/libghostty-vt-$(LGV_VERSION)
 # The version in the path makes a version change rebuild the release libraries.
@@ -53,7 +56,7 @@ $(LGV_SRC)/build.zig:
 
 $(DEPS)/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
 	$(ZIG_CHECK)
-	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast --prefix $(DEPS)
+	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast -Dcpu=$(LGV_CPU) --prefix $(DEPS)
 
 $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
 	$(ZIG_CHECK)
