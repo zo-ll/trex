@@ -377,3 +377,21 @@ func TestWideGlyphAtPaneEdgeKeepsTheBorder(t *testing.T) {
 		t.Fatalf("host row 0 has %q at the border column %d: %q", row[edge], edge, row[edge-2:edge+3])
 	}
 }
+
+// The tiled layer places its panes as trex always has, also a split that
+// rounds to no row: that pane keeps one row (over its neighbor), and no
+// fallback replaces the window. The values are those of 16377f5.
+func TestTiledSplitRoundingToZeroAsBefore(t *testing.T) {
+	w := &rexapi.Window{FocusedBlockID: "tiny", Layers: []rexapi.Layer{{Kind: "tiled",
+		Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, Split: &rexapi.Split{Direction: "vertical",
+			Before: &rexapi.Node{Rect: [4]float64{0, 0, 1, 0.02}, BlockID: "tiny"},
+			After:  &rexapi.Node{Rect: [4]float64{0, 0.02, 1, 0.98}, BlockID: "main"}}}}}}
+	got, _ := placeWindow(w, 80, 19)
+	want := []placed{
+		{blockID: "tiny", r: rect{0, 0, 80, 1}, outer: rect{0, 0, 80, 0}},
+		{blockID: "main", r: rect{0, 0, 80, 19}, outer: rect{0, 0, 80, 19}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("placed\n%+v\nwant\n%+v", got, want)
+	}
+}

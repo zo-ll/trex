@@ -87,7 +87,7 @@ func (a *app) placedBlock(id string) (placed, bool) {
 func placeWindow(w *rexapi.Window, W, H int) ([]placed, []box) {
 	whole, all := rect{0, 0, W, H}, [4]float64{0, 0, 1, 1}
 	if z := w.ZoomedBlockID; z != "" && z != w.TiledZoomedBlockID {
-		return placeLeaves([]rexapi.Leaf{{BlockID: z, Rect: all}}, whole, all, 0), nil
+		return placeTiled([]rexapi.Leaf{{BlockID: z, Rect: all}}, whole), nil
 	}
 	var out []placed
 	var boxes []box
@@ -98,7 +98,7 @@ func placeWindow(w *rexapi.Window, W, H int) ([]placed, []box) {
 			if w.TiledZoomedBlockID != "" {
 				leaves = []rexapi.Leaf{{BlockID: w.TiledZoomedBlockID, Rect: all}}
 			}
-			out = append(out, placeLeaves(leaves, whole, all, i)...)
+			out = append(out, placeTiled(leaves, whole)...)
 		case l.State == "minimized":
 		default: // floating, or a kind that this trex does not know
 			o := cells(l.Bounds, whole, all)
@@ -106,14 +106,14 @@ func placeWindow(w *rexapi.Window, W, H int) ([]placed, []box) {
 				continue // no room inside a frame
 			}
 			boxes = append(boxes, box{i, o})
-			out = append(out, placeLeaves(l.Layout.Leaves(), rect{o.x + 1, o.y + 1, o.w - 2, o.h - 2}, l.Bounds, i)...)
+			out = append(out, placeFloating(l.Layout.Leaves(), rect{o.x + 1, o.y + 1, o.w - 2, o.h - 2}, l.Bounds, i)...)
 		}
 	}
 	// The focused pane gets the keys, so it must show: where its layer
 	// has no room for it at this size, it shows over the window, as a
 	// zoom does.
 	if f := w.FocusedBlockID; f != "" && !slices.ContainsFunc(out, func(pl placed) bool { return pl.blockID == f }) {
-		return placeLeaves([]rexapi.Leaf{{BlockID: f, Rect: all}}, whole, all, 0), nil
+		return placeTiled([]rexapi.Leaf{{BlockID: f, Rect: all}}, whole), nil
 	}
 	return out, boxes
 }
@@ -129,10 +129,30 @@ func cells(f [4]float64, area rect, frame [4]float64) rect {
 	return rect{area.x + c0, area.y + r0, c1 - c0, r1 - r0}
 }
 
-// placeLeaves places the leaves of one layer in area, which shows the
-// part of the window at frame. A leaf whose share rounds to no cell is
-// left out, so no pane ever reaches past its area.
-func placeLeaves(leaves []rexapi.Leaf, area rect, frame [4]float64, layer int) []placed {
+// placeTiled places the leaves of the tiled layer in area, which is the
+// whole window, as trex always has: a pane keeps at least one cell, even
+// where its share rounds to none.
+func placeTiled(leaves []rexapi.Leaf, area rect) []placed {
+	var out []placed
+	for _, lf := range leaves {
+		outer := cells(lf.Rect, area, [4]float64{0, 0, 1, 1})
+		cw, ch := outer.w, outer.h
+		if outer.x+outer.w < area.x+area.w {
+			cw--
+		}
+		if outer.y+outer.h < area.y+area.h {
+			ch--
+		}
+		cw, ch = max(cw, 1), max(ch, 1)
+		out = append(out, placed{blockID: lf.BlockID, r: rect{outer.x, outer.y, cw, ch}, outer: outer})
+	}
+	return out
+}
+
+// placeFloating places the leaves of a floating layer in area, the inside
+// of its frame, which shows the part of the window at frame. A leaf whose
+// share rounds to no cell is left out, so no pane reaches past the frame.
+func placeFloating(leaves []rexapi.Leaf, area rect, frame [4]float64, layer int) []placed {
 	var out []placed
 	for _, lf := range leaves {
 		outer := cells(lf.Rect, area, frame)
