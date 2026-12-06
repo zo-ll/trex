@@ -81,8 +81,8 @@ func (a *app) placedBlock(id string) (placed, bool) {
 // back to front. The tiled layer fills the area, or shows its zoomed
 // block. Each floating layer that is not minimized gets a frame at its
 // bounds, with its panes inside. A zoom in a floating layer shows only
-// that block, over the whole area, and so does a focused pane that has no
-// room in its layer. Each pane gets a right and a bottom
+// that block, over the whole area, and so does a focused floating pane
+// that cannot be seen. Each pane gets a right and a bottom
 // border column or row, except at the edge of its area.
 func placeWindow(w *rexapi.Window, W, H int) ([]placed, []box) {
 	whole, all := rect{0, 0, W, H}, [4]float64{0, 0, 1, 1}
@@ -109,13 +109,53 @@ func placeWindow(w *rexapi.Window, W, H int) ([]placed, []box) {
 			out = append(out, placeFloating(l.Layout.Leaves(), rect{o.x + 1, o.y + 1, o.w - 2, o.h - 2}, l.Bounds, i)...)
 		}
 	}
-	// The focused pane gets the keys, so it must show: where its layer
-	// has no room for it at this size, it shows over the window, as a
-	// zoom does.
-	if f := w.FocusedBlockID; f != "" && !slices.ContainsFunc(out, func(pl placed) bool { return pl.blockID == f }) {
+	// The focused pane gets the keys, so it must show. A focused pane of
+	// a floating layer with no cell in sight, because its layer has no
+	// room at this size or layers in front cover it, shows over the
+	// window, as a zoom does.
+	if f := w.FocusedBlockID; f != "" && floats(w, f) && !inSight(out, boxes, f) {
 		return placeTiled([]rexapi.Leaf{{BlockID: f, Rect: all}}, whole), nil
 	}
 	return out, boxes
+}
+
+// floats reports whether block id is in a floating layer of w.
+func floats(w *rexapi.Window, id string) bool {
+	for _, l := range w.Layers {
+		if l.Kind != "tiled" && slices.ContainsFunc(l.Layout.Leaves(), func(lf rexapi.Leaf) bool { return lf.BlockID == id }) {
+			return true
+		}
+	}
+	return false
+}
+
+// inSight reports whether the pane of block id is placed and has a cell
+// that no frame of a layer in front covers.
+func inSight(out []placed, boxes []box, id string) bool {
+	for _, pl := range out {
+		if pl.blockID != id {
+			continue
+		}
+		for y := pl.r.y; y < pl.r.y+pl.r.h; y++ {
+			for x := pl.r.x; x < pl.r.x+pl.r.w; x++ {
+				if !coveredBy(boxes, pl.layer, x, y) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// coveredBy reports whether the frame of a layer in front of layer
+// covers the cell x, y.
+func coveredBy(boxes []box, layer, x, y int) bool {
+	for _, b := range boxes {
+		if b.layer > layer && b.outer.has(x, y) {
+			return true
+		}
+	}
+	return false
 }
 
 // cells maps f, as fractions of the window, to the cells of area, which

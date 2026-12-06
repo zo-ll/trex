@@ -241,14 +241,7 @@ func (a *app) paneAt(x, y int) (placed, bool) {
 
 // covered reports whether the frame of a floating layer in front of
 // layer covers the cell x, y.
-func (a *app) covered(layer, x, y int) bool {
-	for _, b := range a.boxes {
-		if b.layer > layer && b.outer.has(x, y) {
-			return true
-		}
-	}
-	return false
-}
+func (a *app) covered(layer, x, y int) bool { return coveredBy(a.boxes, layer, x, y) }
 
 // forwardMouse sends a mouse event to the program in a pane. block.event
 // runs in order with keys and focus changes, and the server encodes the

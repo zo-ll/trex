@@ -395,3 +395,22 @@ func TestTiledSplitRoundingToZeroAsBefore(t *testing.T) {
 		t.Fatalf("placed\n%+v\nwant\n%+v", got, want)
 	}
 }
+
+// A focused floating pane that layers in front cover completely cannot be
+// seen, so it shows over the window, like one that has no room; a pane
+// with one cell in sight stays in its layer.
+func TestCoveredFocusedFloatShowsOverTheWindow(t *testing.T) {
+	w := floatingWindow()
+	w.Layers[2].Bounds = [4]float64{0, 0, 1, 1} // "c" covers the whole window
+	w.Layers[2].Layout.Rect = w.Layers[2].Bounds
+	w.FocusedBlockID = "a"
+	got, boxes := placeWindow(w, 80, 24)
+	if want := []placed{{blockID: "a", r: rect{0, 0, 80, 24}, outer: rect{0, 0, 80, 24}}}; !reflect.DeepEqual(got, want) || boxes != nil {
+		t.Fatalf("covered focused float: %+v %+v", got, boxes)
+	}
+	w = floatingWindow() // "c" covers part of "b" only
+	w.FocusedBlockID = "b"
+	if got, _ = placeWindow(w, 80, 24); len(got) != 4 {
+		t.Fatalf("a partly covered focused float needs no fallback: %+v", got)
+	}
+}
