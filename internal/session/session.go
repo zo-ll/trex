@@ -1,0 +1,146 @@
+// Package session connects to a Rex server, and finds, creates and recovers
+// sessions there.
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/zo-ll/trex/internal/rexapi"
+)
+
+const version = "0.0.1-spike"
+
+// ShellFlavor is the kind of block that runs a shell.
+const ShellFlavor = "com.superlogical.terminal.shell"
+
+// NewShell is the layout node for a new shell. DOTFILES_NO_AUTO_TMUX stops
+// the user's bashrc from attaching the new shell to tmux.
+func NewShell() map[string]any {
+	return map[string]any{"block": map[string]any{
+		"flavor":  ShellFlavor,
+		"options": map[string]any{"env": map[string]any{"DOTFILES_NO_AUTO_TMUX": "1"}},
+	}}
+}
+
+// Dial connects to the server. With autostart, if the personal server is
+// not running, it starts it first, as the rex CLI does, because the server
+// exits on its own once it has no sessions.
+func Dial(ctx context.Context, sock, token string, autostart bool) (*rexapi.Control, error) {
+	try := func() (*rexapi.Control, error) {
+		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return rexapi.Dial(dctx, sock, "trex", version, token)
+	}
+	c, err := try()
+	if err == nil {
+		return c, nil
+	}
+	if !autostart || sock != rexapi.DefaultSocket() || !rexapi.AutostartAllowed() {
+		return nil, fmt.Errorf("connect to %s: %w", sock, err)
+	}
+	if serr := rexapi.StartServer(); serr != nil {
+		return nil, fmt.Errorf("connect to %s: %w; starting the server failed: %v", sock, err, serr)
+	}
+	if c, err = try(); err != nil {
+		return nil, fmt.Errorf("connect to %s after starting the server: %w", sock, err)
+	}
+	return c, nil
+}
+
+// Pick finds the session named label, or the first session, creating
+// one if there is none.
+func Pick(ctx context.Context, c *rexapi.Control, label string) (string, error) {
+	var list struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+			Label     string `json:"label"`
+		} `json:"sessions"`
+	}
+	if err := c.Call(ctx, "session.list", map[string]any{}, &list); err != nil {
+		return "", err
+	}
+	for _, s := range list.Sessions {
+		if label == "" || s.Label == label || s.SessionID == label {
+			return s.SessionID, nil
+		}
+	}
+	req := map[string]any{"initial_windows": []any{map[string]any{"layout": NewShell()}}}
+	if label != "" {
+		req["label"] = label
+	}
+	var created struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := c.Call(ctx, "session.create", req, &created); err != nil {
+		return "", fmt.Errorf("create session: %w", err)
+	}
+	return created.SessionID, nil
+}
+
+// Caller sends a request to the server and waits for the answer.
+type Caller interface {
+	Call(ctx context.Context, method string, payload, out any) error
+}
+
+// Recover makes a reconnected client usable again. A client that is
+// not attached (attach is true) attaches to the session again. Every client then reads the view: the
+// server can resume a client whose session was destroyed meanwhile, and only
+// the view tells. gone reports a session that no longer exists; err is a
+// failure worth another reconnect, such as the connection dropping again.
+func Recover(ctx context.Context, c Caller, sid string, attach bool) (v *rexapi.View, gone bool, err error) {
+	notFound := func(err error) bool {
+		var rerr *rexapi.Error
+		return errors.As(err, &rerr) && rerr.Code == "session_not_found"
+	}
+	if attach {
+		err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil)
+		if notFound(err) {
+			return nil, true, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	v = &rexapi.View{}
+	err = c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v)
+	if notFound(err) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return v, false, nil
+}
+
+// Next attaches to the first session other than old that has a
+// window. It returns a nil view if there is none.
+func Next(ctx context.Context, c Caller, old string) (string, *rexapi.View) {
+	var list struct {
+		Sessions []struct {
+			ID string `json:"session_id"`
+		} `json:"sessions"`
+	}
+	if c.Call(ctx, "session.list", map[string]any{}, &list) != nil {
+		return "", nil
+	}
+	for _, s := range list.Sessions {
+		if s.ID == old {
+			continue
+		}
+		var att struct {
+			View rexapi.View `json:"view"`
+		}
+		req := map[string]any{"session_id": s.ID}
+		if c.Call(ctx, "session.attach", req, &att) != nil {
+			continue // it may have closed meanwhile
+		}
+		if len(att.View.Windows) > 0 {
+			return s.ID, &att.View
+		}
+		_ = c.Call(ctx, "session.detach", req, nil)
+	}
+	return "", nil
+}
