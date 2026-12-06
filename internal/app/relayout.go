@@ -18,7 +18,9 @@ func (a *app) relayout() {
 		a.layout = nil
 		return
 	}
+	before := a.layout
 	a.layout, a.boxes = layout.Place(w, W, H)
+	opened := a.openedHere(w.WindowID, before)
 	var claim []string
 	for _, pl := range a.layout {
 		if !a.owned[pl.BlockID] {
@@ -30,16 +32,14 @@ func (a *app) relayout() {
 		// The client that opens a pane owns it from the start. The others
 		// only get in line for it.
 		mode := "request"
-		if a.acted() {
+		if opened {
 			mode = "take"
 		}
 		a.send("session.own_block", map[string]any{"block_ids": claim, "mode": mode})
 	}
-	if w.WindowID != a.laidOut {
-		a.laidOut = w.WindowID
-		if a.acted() {
-			a.takeBack() // the user switched to this window
-		}
+	a.laidOut = w.WindowID
+	if opened {
+		a.takeBack()
 	}
 	for _, pl := range a.layout {
 		p := a.panes[pl.BlockID]

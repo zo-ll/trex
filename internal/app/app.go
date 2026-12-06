@@ -38,6 +38,7 @@ type app struct {
 	owned      map[string]bool
 	taking     map[string]bool       // the panes that takeBack took since the last view
 	actedAt    time.Time             // when the user last did something that can change the window
+	changedAt  time.Time             // when the user last did something that changes the view
 	laidOut    string                // the window of the last relayout
 	blocks     map[string]*blockInfo // status line state of the blocks in view
 	marks      map[string]winMarks   // by window, for windows not shown
@@ -108,6 +109,9 @@ func (a *app) send(method string, payload map[string]any) {
 	payload["session_id"] = a.sid
 	if changesWindow[method] {
 		a.actedAt = time.Now()
+	}
+	if changesView[method] {
+		a.changedAt = time.Now()
 	}
 	if a.sendHook != nil {
 		a.sendHook(method, payload)

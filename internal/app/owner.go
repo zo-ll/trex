@@ -1,9 +1,11 @@
 package app
 
 import (
+	"slices"
 	"time"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/trex/internal/layout"
 )
 
 // A terminal has the size and the colors of the client that owns it. trex takes
@@ -58,11 +60,20 @@ var changesWindow = map[string]bool{
 	"session.focus_previous_window": true, "session.focus_window": true, "session.new_window": true,
 }
 
-// recentAction is how long after such an action another window counts as its
-// effect. All clients of a session show the same window.
+// recentAction is how long after an action of the user a change of the view
+// counts as its effect. All clients of a session show the same windows.
 const recentAction = 300 * time.Millisecond
 
-// acted reports whether the user just did something here that can change the
-// window. Typed text and a click in the window do not count: the change can then
-// come from another client. The start of trex counts.
-func (a *app) acted() bool { return time.Since(a.actedAt) < recentAction }
+// openedHere reports whether the user just made panes appear in this client:
+// another window, for an action that can change the window, or panes that were
+// not among before in the same window, such as after a zoom, for any action that
+// changes the view. The start of trex counts. Typed text does not, and neither
+// does a click for another window: those changes come from another client.
+func (a *app) openedHere(window string, before []layout.Placed) bool {
+	if window != a.laidOut {
+		return time.Since(a.actedAt) < recentAction
+	}
+	return time.Since(a.changedAt) < recentAction && slices.ContainsFunc(a.layout, func(pl layout.Placed) bool {
+		return !slices.ContainsFunc(before, func(b layout.Placed) bool { return b.BlockID == pl.BlockID })
+	})
+}

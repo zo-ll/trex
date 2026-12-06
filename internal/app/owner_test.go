@@ -115,3 +115,26 @@ func TestClickIsNoWindowSwitch(t *testing.T) {
 		t.Errorf("%d claims", n)
 	}
 }
+
+// A zoom that ends here shows panes that another client owns: they get the size
+// of this client at once. A zoom that ends in the other client changes nothing.
+func TestUnzoomTakesThePanes(t *testing.T) {
+	for _, here := range []bool{true, false} {
+		a, log := testApp(t, twoPanes(), "left")
+		a.c = &rexapi.Control{ClientID: "me"}
+		zoomed := ownedBy(a, "you")
+		zoomed.Windows[0].ZoomedBlockID, zoomed.Windows[0].TiledZoomedBlockID = "left", "left"
+		a.applyView(zoomed)
+		a.actedAt, a.changedAt = time.Time{}, time.Time{}
+		if here {
+			actions["pane.zoom"].run(a, nil)
+		}
+		*log = nil
+		all := ownedBy(a, "you")
+		all.Windows[0].ZoomedBlockID, all.Windows[0].TiledZoomedBlockID = "", ""
+		a.applyView(all)
+		if n := count(*log, own); (n == 1) != here {
+			t.Errorf("zoom ended here: %v, %d claims", here, n)
+		}
+	}
+}
