@@ -264,3 +264,21 @@ func TestFocusedPaneShowsWhenItsLayerHasNoRoom(t *testing.T) {
 		t.Fatalf("a placed focused pane needs no fallback: %+v", got)
 	}
 }
+
+// A thin tiled pane that rounds to one row keeps that row for its content
+// and gives up its border, as before floating layers came: it must not
+// vanish, or make the focused pane replace the window.
+func TestThinTiledPaneKeepsItsRow(t *testing.T) {
+	w := &rexapi.Window{FocusedBlockID: "thin", Layers: []rexapi.Layer{{Kind: "tiled",
+		Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, Split: &rexapi.Split{Direction: "vertical",
+			Before: &rexapi.Node{Rect: [4]float64{0, 0, 1, 0.06}, BlockID: "thin"},
+			After:  &rexapi.Node{Rect: [4]float64{0, 0.06, 1, 0.94}, BlockID: "main"}}}}}}
+	got, _ := placeWindow(w, 80, 19) // an 80x20 host
+	want := []placed{
+		{blockID: "thin", r: rect{0, 0, 80, 1}, outer: rect{0, 0, 80, 1}},
+		{blockID: "main", r: rect{0, 1, 80, 18}, outer: rect{0, 1, 80, 18}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("placed\n%+v\nwant\n%+v", got, want)
+	}
+}
