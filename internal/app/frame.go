@@ -104,7 +104,7 @@ func (a *app) frame() *screen.Frame {
 			}
 			a.renderer.Draw(f, p, pl.R, pl.BlockID == focused, &f.Cursor)
 			if a.copy != nil && !a.copy.mouse && a.copy.blockID == pl.BlockID && a.search.s != nil {
-				markMatches(f, pl.R, a.search.text)
+				markMatches(f, pl.R, a.search.text, wraps(p))
 			}
 		}
 	}

@@ -83,6 +83,7 @@ func (a *app) followStacks(old *rexapi.View) {
 			delete(a.stacks, id)
 		}
 	}
+	back := a.putBack()
 	for i := range a.view.Windows {
 		w := &a.view.Windows[i]
 		tiled := w.Tiled()
@@ -90,7 +91,7 @@ func (a *app) followStacks(old *rexapi.View) {
 		var gained, lost []string
 		if old != nil && old.SessionID == a.view.SessionID {
 			if was := old.Window(w.WindowID); was != nil {
-				gained = layout.Missing(w.Blocks(), was.Blocks())
+				gained = layout.Missing(layout.Missing(w.Blocks(), was.Blocks()), back)
 				lost = layout.Missing(layout.Blocks(was.Tiled()), blocks)
 			}
 		}
@@ -171,7 +172,7 @@ func (a *app) resizeSplits(rs []layout.Resize) {
 // changesView names the requests of trex that change the active window, the
 // focus or the panes. Their answers have the revision of the view after them.
 var changesView = map[string]bool{
-	"block.close": true, "session.close_window": true, "session.focus_block": true,
+	"block.close": true, "client.undo_close": true, "session.close_window": true, "session.focus_block": true,
 	"session.focus_direction": true, "session.focus_next_window": true,
 	"session.focus_previous_window": true, "session.focus_window": true,
 	"session.move_block": true, "session.new_layer": true, "session.new_split": true,
@@ -191,17 +192,29 @@ func (a *app) sendChange(method string, payload map[string]any) {
 	}
 	a.changing++
 	sid := a.sid
-	a.later(func(ctx context.Context, _ *rexapi.Control) func() {
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		var res struct {
-			Revision int64 `json:"revision"`
+			Revision  int64  `json:"revision"`
+			SessionID string `json:"session_id"`
 		}
 		err := wait(ctx, &res)
+		if method == "client.undo_close" && err == nil && res.SessionID == sid {
+			// This answer has no revision, so ask for one.
+			_ = c.Call(ctx, "session.view", map[string]any{"session_id": sid}, &res)
+		}
 		return func() {
 			a.changing--
 			if sid != a.sid {
 				return
 			}
 			a.changed = max(a.changed, res.Revision)
+			if a.returning && a.changing == 0 {
+				a.fetchView()
+			}
+			if method == "client.undo_close" {
+				a.undone(res.SessionID, err)
+				return
+			}
 			if err == nil {
 				return
 			}

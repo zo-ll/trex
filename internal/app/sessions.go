@@ -103,11 +103,14 @@ func (a *app) enterSession(sid string, v *rexapi.View) {
 		a.exitCopy()
 	}
 	old := a.sid
+	// trex stays attached to a session that lost its last pane. The server ends
+	// that pane for good when trex leaves, and the user may want it back.
+	empty := a.view != nil && len(a.view.Windows) == 0
 	a.sid = sid
 	a.splitting, a.changed = 0, 0 // revisions belong to one session
 	a.actedAt = time.Now()
 	a.applyView(v)
-	if old != sid {
+	if old != sid && !empty {
 		a.call("session.detach", map[string]any{"session_id": old}, func(error) {})
 	}
 }
@@ -192,7 +195,7 @@ func (a *app) destroySession() {
 	sid := a.sid
 	a.confirm("Destroy session "+a.view.Label+"? Its programs end.", func() {
 		if sid == a.sid { // never another session than the one named
-			a.send("session.destroy", map[string]any{})
+			a.send("session.destroy", undoable(map[string]any{}))
 		}
 	})
 }

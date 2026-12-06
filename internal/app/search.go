@@ -171,8 +171,9 @@ func (a *app) closeSearch() {
 const matchSGR = "\x1b[0;7;33m"
 
 // markMatches marks the matches in the cells at r. It finds them in what the
-// user sees, so a match over two rows has no mark.
-func markMatches(f *screen.Frame, r layout.Rect, find string) {
+// user sees, so a match over two rows has no mark. wraps reports whether the line
+// in a row goes on in the next one.
+func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int) bool) {
 	find = lowerASCII(find)
 	if find == "" {
 		return
@@ -194,12 +195,15 @@ func markMatches(f *screen.Frame, r layout.Rect, find string) {
 			for range len(ch) {
 				cells = append(cells, x)
 			}
-			if c.Ch != "" {
+			if ch != " " {
 				end = row.Len()
 			}
 		}
-		// Cells after the last character are no text, also for the search.
-		line := row.String()[:end]
+		// The search ignores the spaces at the end of a line.
+		line := row.String()
+		if !wraps(y - r.Y) {
+			line = line[:end]
+		}
 		for from := 0; ; {
 			i := strings.Index(line[from:], find)
 			if i < 0 {
@@ -222,4 +226,20 @@ func lowerASCII(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// wraps reports whether the line in a row of the viewport goes on in the next.
+func wraps(p *pane.Pane) func(row int) bool {
+	return func(row int) bool {
+		ref, err := p.Term.GridRef(libghostty.Point{Tag: libghostty.PointTagViewport, Y: uint32(row)})
+		if err != nil {
+			return false
+		}
+		r, err := ref.Row()
+		if err != nil {
+			return false
+		}
+		w, err := r.Wrap()
+		return err == nil && w
+	}
 }

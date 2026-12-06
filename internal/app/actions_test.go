@@ -57,6 +57,7 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"window.close", nil, "session.close_window"},
 		{"session.rename", nil, "session.set_label"},
 		{"session.destroy", nil, "session.destroy"},
+		{"session.undo_close", nil, "client.undo_close"},
 		{"session.pick", nil, ""}, // needs a server: see the session tests
 		{"session.new", nil, ""},
 		{"copy.enter", nil, "copy mode"},

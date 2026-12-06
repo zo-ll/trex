@@ -56,7 +56,7 @@ func (a *app) takeBack() {
 
 // changesWindow names the requests of trex that can change the active window.
 var changesWindow = map[string]bool{
-	"block.close": true, "session.close_window": true, "session.focus_next_window": true,
+	"block.close": true, "client.undo_close": true, "session.close_window": true, "session.focus_next_window": true,
 	"session.focus_previous_window": true, "session.focus_window": true, "session.new_window": true,
 }
 

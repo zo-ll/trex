@@ -117,6 +117,19 @@ func Arrange(blocks []string, fixed string, share float64, extra int) []Move {
 	return out
 }
 
+// Insert returns blocks with id at the place that it had in was: after the
+// nearest pane above it that is still there, or else at the top.
+func Insert(blocks []string, id string, was []string) []string {
+	at := 0
+	for _, b := range slices.Backward(was[:max(slices.Index(was, id), 0)]) {
+		if i := slices.Index(blocks, b); i >= 0 {
+			at = i + 1
+			break
+		}
+	}
+	return slices.Insert(slices.Clone(blocks), at, id)
+}
+
 // Blocks returns the IDs of the blocks in a layout, in layout order.
 func Blocks(n *rexapi.Node) []string {
 	var ids []string

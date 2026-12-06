@@ -98,6 +98,7 @@ Actions that `init.lua` can bind:
 | `session.new` | New Session… |  |
 | `session.pick` | Switch Session… |  |
 | `session.rename` | Rename Session… |  |
+| `session.undo_close` | Undo Close |  |
 | `window.close` | Close Window… |  |
 | `window.focus` | Focus Window | `number`: the window's number on the status line, from 1 |
 | `window.new` | New Window |  |
@@ -132,6 +133,17 @@ programs keep running. Each window has its own.
 
 ```lua
 rex.bind("alt+f", "pane.toggle_floating", { width = 80, height = 70 })
+```
+
+## Undo a close
+
+`session.undo_close` brings back the pane, window or session that you closed last,
+with its programs still running. Use it again for the one before. This works for
+about a minute, and only until trex leaves the session or quits. Until then the
+programs of a closed pane run on, and keep their ports and files.
+
+```lua
+rex.bind("alt+q>u", "session.undo_close")
 ```
 
 ## Key modes
@@ -209,6 +221,7 @@ The files of `app`:
 | Copy mode, clipboard and questions | `copymode.go`, `search.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
 | Floating terminals | `floating.go` |
+| Undo of a close | `undo.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |
 | Work while idle | `idle.go` |
 

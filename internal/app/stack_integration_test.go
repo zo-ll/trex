@@ -386,3 +386,85 @@ func TestMasterStackOnServer(t *testing.T) {
 	a.splitPane(nil)
 	check("from another layout", 5, top)
 }
+
+// A pane that the user closed comes back to its place in the stack, also if trex
+// arranged the window again after the close.
+func TestUndoClosePane(t *testing.T) {
+	s := newStackServer(t)
+	for range 3 {
+		s.a.splitPane(nil)
+		s.settle()
+	}
+	want := s.panes(0)
+	closeAt := func(i int) {
+		s.call("session.focus_block", map[string]any{"block_id": want[i]})
+		s.settle()
+		s.a.closePane()
+	}
+	undo := func() { s.a.send("client.undo_close", map[string]any{}) }
+	check := func(name, focused string) {
+		t.Helper()
+		s.settle()
+		w := s.a.view.Windows[0]
+		if len(s.a.view.Windows) != 1 || !slices.Equal(s.panes(0), want) || !layout.IsExact(w.Tiled(), .7) || w.FocusedBlockID != focused {
+			t.Fatalf("%s: %d windows, panes %v of %v, focus %s, layout %+v", name, len(s.a.view.Windows), s.panes(0), want, w.FocusedBlockID, w.Tiled().Split)
+		}
+	}
+	tiled := s.a.view.Windows[0].Tiled()
+	s.call("session.resize_pane", map[string]any{"before_block_id": want[0], "after_block_id": layout.Blocks(tiled.Split.After)[0],
+		"direction": layout.SideBySide, "ratio": .7})
+	for _, st := range s.a.stacks {
+		st.until = time.Time{} // the user resized it long after the last change
+	}
+	s.settle()
+	for i := range want {
+		for _, st := range s.a.stacks {
+			st.until = time.Time{}
+		}
+		closeAt(i)
+		s.settle()
+		if len(s.panes(0)) != 3 {
+			t.Fatalf("pane %d did not close", i)
+		}
+		for _, st := range s.a.stacks {
+			st.until = time.Time{}
+		}
+		undo()
+		check(fmt.Sprint("pane ", i), want[i])
+		closeAt(i)
+		undo() // before a view comes
+		check(fmt.Sprint("pane ", i, " at once"), want[i])
+	}
+	for _, p := range [][2]int{{0, 1}, {1, 0}, {2, 3}, {3, 1}, {0, 3}} {
+		closeAt(p[0])
+		s.settle()
+		closeAt(p[1])
+		s.settle()
+		undo()
+		s.settle()
+		undo()
+		check(fmt.Sprint("panes ", p), want[p[0]])
+		closeAt(p[0])
+		s.settle()
+		closeAt(p[1])
+		s.settle()
+		undo()
+		undo()
+		check(fmt.Sprint("panes ", p, " at once"), want[p[0]])
+	}
+}
+
+// trex leaves the place to the server in a layout that the user made.
+func TestUndoCloseInOtherLayout(t *testing.T) {
+	s := newStackServer(t)
+	s.split(s.panes(0)[0], "vertical", .3)
+	s.split(s.panes(0)[1], "horizontal", .6)
+	want, before := s.panes(0), s.a.view.Windows[0].Tiled().Leaves()
+	s.a.closePane()
+	s.settle()
+	s.a.send("client.undo_close", map[string]any{})
+	s.settle()
+	if got := s.a.view.Windows[0].Tiled().Leaves(); !slices.Equal(s.panes(0), want) || !slices.Equal(got, before) {
+		t.Errorf("got %v, want %v", got, before)
+	}
+}

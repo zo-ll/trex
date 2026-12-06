@@ -34,6 +34,7 @@ var actions = map[string]action{
 	"session.new":          {"New Session…", func(a *app, _ map[string]any) { a.newSession() }},
 	"session.rename":       {"Rename Session…", func(a *app, _ map[string]any) { a.renameSession() }},
 	"session.destroy":      {"Destroy Session…", func(a *app, _ map[string]any) { a.destroySession() }},
+	"session.undo_close":   {"Undo Close", func(a *app, _ map[string]any) { a.send("client.undo_close", map[string]any{}) }},
 	"copy.enter":           {"Copy Mode", func(a *app, _ map[string]any) { a.enterCopy() }},
 	"client.mode.enter":    {"Enter Mode", (*app).enterMode},
 	"client.mode.exit":     {"Exit Mode", func(a *app, _ map[string]any) { a.exitMode() }},
@@ -112,7 +113,8 @@ func (a *app) focusWindow(args map[string]any) {
 
 func (a *app) closePane() {
 	if b := a.focusedBlock(); b != "" {
-		a.send("block.close", map[string]any{"block_id": b})
+		a.rememberPlace(b)
+		a.send("block.close", undoable(map[string]any{"block_id": b}))
 	}
 }
 
@@ -125,6 +127,6 @@ func (a *app) closeWindow() {
 	}
 	id := w.WindowID
 	a.confirm("Close window "+a.windowName(w)+"? Its programs end.", func() {
-		a.send("session.close_window", map[string]any{"window_id": id})
+		a.send("session.close_window", undoable(map[string]any{"window_id": id}))
 	})
 }
