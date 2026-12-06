@@ -52,11 +52,17 @@ func (a *app) takeBack() {
 	}
 }
 
-// recentAction is how long after an action of the user a pane or window that
-// shows up counts as its effect. All clients of a session show the same window.
+// changesWindow names the requests of trex that can change the active window.
+var changesWindow = map[string]bool{
+	"block.close": true, "session.close_window": true, "session.focus_next_window": true,
+	"session.focus_previous_window": true, "session.focus_window": true, "session.new_window": true,
+}
+
+// recentAction is how long after such an action another window counts as its
+// effect. All clients of a session show the same window.
 const recentAction = 300 * time.Millisecond
 
-// acted reports whether the user just did something here that can open a pane
-// or change the window. Typed text does not count: the change can then come from
-// another client. The start of trex counts.
+// acted reports whether the user just did something here that can change the
+// window. Typed text and a click in the window do not count: the change can then
+// come from another client. The start of trex counts.
 func (a *app) acted() bool { return time.Since(a.actedAt) < recentAction }

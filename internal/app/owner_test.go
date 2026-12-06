@@ -96,3 +96,22 @@ func TestNewPanesOfOtherClients(t *testing.T) {
 		}
 	}
 }
+
+// A click in the old window does not make a switch in another client this one's.
+func TestClickIsNoWindowSwitch(t *testing.T) {
+	a, log := twoWindows(t)
+	a.c = &rexapi.Control{ClientID: "me"}
+	a.owned["other"] = true
+	a.applyView(ownedBy(a, "me"))
+	a.handleInput(input.Event{Kind: input.EventMouse, Mouse: input.Mouse{Press: true, X: 60, Y: 5}})
+	if count(*log, "session.focus_block") != 1 {
+		t.Fatal("the click did not focus the pane")
+	}
+	*log = nil
+	v := ownedBy(a, "you")
+	v.ActiveWindowID = "w2"
+	a.applyView(v)
+	if n := count(*log, own); n != 0 {
+		t.Errorf("%d claims", n)
+	}
+}

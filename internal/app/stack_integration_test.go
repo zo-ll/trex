@@ -116,14 +116,17 @@ func (s *stackServer) focus(i int) {
 	s.settle()
 }
 
-// A master of another width gets its half with the next pane.
-func TestStackTakesOverOtherWidth(t *testing.T) {
+// A master keeps the width that it has when trex starts: the user resized it
+// before a detach, or in another client.
+func TestStackKeepsWidthFromBefore(t *testing.T) {
 	s := newStackServer(t)
 	s.split(s.panes(0)[0], "horizontal", .7)
+	s.a.stacks = map[string]*stack{} // a new trex
+	s.settle()
 	s.a.splitPane(nil)
 	s.settle()
-	if !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) {
-		t.Errorf("the master has the share %v", s.a.view.Windows[0].Tiled().Split.Ratio)
+	if tiled := s.a.view.Windows[0].Tiled(); !layout.IsExact(tiled, .7) || len(s.panes(0)) != 3 {
+		t.Errorf("the master has the share %v, want 0.7", tiled.Split.Ratio)
 	}
 }
 

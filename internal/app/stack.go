@@ -14,8 +14,8 @@ const masterStack = "master-stack"
 
 // stack is the state of a window with the master and stack layout. trex keeps
 // the layout of such a window when its panes change. A window gets a stack
-// when it has exactly that layout, also one that trex made before a detach, or
-// when trex adds a pane to it.
+// when it has an even layout, also one that trex made before a detach, or when
+// trex adds a pane to it.
 type stack struct {
 	// manual: the user split a pane in another way, so trex leaves the window
 	// alone until newPane adds a pane to it, also if the sizes are the same.
@@ -23,7 +23,7 @@ type stack struct {
 	// until is how long other layouts can show up, because trex's own changes
 	// arrive one by one. After that, another layout is someone's choice.
 	until time.Time
-	// share is the width that the user gave the master with pane.resize, or 0.
+	// share is the width of the master, or 0 for layout.MasterShare.
 	// resized: the panes of the stack have other heights, until a pane comes or
 	// goes.
 	share   float64
@@ -105,9 +105,15 @@ func (a *app) followStacks(old *rexapi.View) {
 			a.expectChange(w.WindowID)
 			a.repairStack(w, gained)
 		case st != nil && st.manual:
-		case layout.IsExact(tiled, a.masterShare(w.WindowID)):
+		case layout.IsEven(tiled):
+			// The width of the master is the user's, also from another
+			// client or from before a detach.
 			if st == nil {
-				a.stacks[w.WindowID] = &stack{}
+				st = &stack{}
+				a.stacks[w.WindowID] = st
+			}
+			if time.Now().After(st.until) {
+				st.share, st.resized = tiled.Split.Ratio, false
 			}
 		case st != nil && len(lost) > 0:
 			// Of several clients, only the one that owns the panes does it.
@@ -116,9 +122,9 @@ func (a *app) followStacks(old *rexapi.View) {
 				a.repairStack(w, nil)
 			}
 		case st != nil && time.Now().After(st.until) && len(gained)+len(lost) == 0 && layout.IsMasterStack(tiled):
-			// The same panes with other sizes: the user resized them in
+			// The same panes with other sizes: the user resized the stack in
 			// another client.
-			st.share, st.resized = tiled.Split.Ratio, layout.EvenStack(tiled.Split.After, 0) != nil
+			st.share, st.resized = tiled.Split.Ratio, true
 		case st != nil && !st.resized && len(blocks) > 1 && time.Now().After(st.until):
 			delete(a.stacks, w.WindowID) // someone chose another layout
 		}

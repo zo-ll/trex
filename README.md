@@ -117,8 +117,8 @@ rex.bind("alt+q>p>n", "pane.split")
 rex.bind("alt+q>p>v", "pane.split", { layout = "vertical", size = 30 })
 ```
 
-`pane.resize` moves a border of the focused pane. trex keeps the width that you
-give the master when panes come and go, until you detach.
+`pane.resize` moves a border of the focused pane. The master keeps the width that
+you give it when panes come and go.
 
 ## Key modes
 

@@ -42,11 +42,15 @@ func IsMasterStack(n *rexapi.Node) bool {
 		n.Split.Before != nil && n.Split.Before.Split == nil && isStack(n.Split.After)
 }
 
-// IsExact reports whether a tiled layout is a master and a stack with exactly
-// the sizes that trex gives them, for a master with the given share. A layout
-// that someone else made or resized is not.
+// IsEven reports whether a tiled layout is a master of any width and a stack of
+// equally high panes, as trex makes them.
+func IsEven(n *rexapi.Node) bool {
+	return IsMasterStack(n) && EvenStack(n.Split.After, 0) == nil
+}
+
+// IsExact reports whether a layout is even and the master has the given share.
 func IsExact(n *rexapi.Node, share float64) bool {
-	return IsMasterStack(n) && math.Abs(n.Split.Ratio-share) <= tolerance && EvenStack(n.Split.After, 0) == nil
+	return IsEven(n) && math.Abs(n.Split.Ratio-share) <= tolerance
 }
 
 // tolerance is how much two equal shares can differ.

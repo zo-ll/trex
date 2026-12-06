@@ -8,6 +8,7 @@ import (
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/term"
+	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/pane"
 	"github.com/zo-ll/trex/internal/rexapi"
 	"go.mitchellh.com/libghostty"
@@ -212,5 +213,20 @@ func TestWideGlyphAtPaneEdgeKeepsTheBorder(t *testing.T) {
 	row := screenRow(t, a.frame(), 0)
 	if row[edge] != "┃" {
 		t.Fatalf("host row 0 has %q at the border column %d: %q", row[edge], edge, row[edge-2:edge+3])
+	}
+}
+
+// In a window that is too small for its panes, the mouse goes to the pane that
+// the user sees in a cell.
+func TestMouseGoesToTheVisiblePane(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	r := layout.Rect{X: 0, Y: 5, W: 10, H: 1}
+	a.layout = []layout.Placed{{BlockID: "left", R: r}, {BlockID: "right", R: r}}
+	withRenderer(t, a)
+	a.panes["left"], a.panes["right"] = testPane(t, "LLLL"), testPane(t, "RRRR")
+	seen := a.frame().At(0, 5).Ch
+	pl, ok := a.paneAt(0, 5)
+	if !ok || seen != "R" || pl.BlockID != "right" {
+		t.Errorf("the user sees %q, and the mouse goes to %q", seen, pl.BlockID)
 	}
 }

@@ -115,6 +115,9 @@ func TestIsExact(t *testing.T) {
 		if IsExact(n, .5) {
 			t.Errorf("%s is exact", name)
 		}
+		if got := IsEven(n); got != (name == "another master") {
+			t.Errorf("%s is even: %v", name, got)
+		}
 	}
 	got := Resizes(node(SideBySide, .7, m, a), .5, 1)
 	if want := []Resize{{"m", "a", SideBySide, .5}}; !reflect.DeepEqual(got, want) {

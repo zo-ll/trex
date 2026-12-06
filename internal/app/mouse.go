@@ -1,6 +1,8 @@
 package app
 
 import (
+	"slices"
+
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/pane"
@@ -189,9 +191,11 @@ func (a *app) toDest(d mouseDest, m input.Mouse) {
 
 // paneAt returns the pane at a cell, in the frontmost layer there. A
 // floating layer's frame hides the panes behind it, so a cell on the
-// frame or on a border between panes has no pane.
+// frame or on a border between panes has no pane. In a small window, panes of
+// one layer can share a cell: the last one is drawn over the others, so it gets
+// the mouse.
 func (a *app) paneAt(x, y int) (layout.Placed, bool) {
-	for _, pl := range a.layout {
+	for _, pl := range slices.Backward(a.layout) {
 		if pl.R.Has(x, y) && !a.covered(pl.Layer, x, y) {
 			return pl, true
 		}

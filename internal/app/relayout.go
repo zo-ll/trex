@@ -27,8 +27,8 @@ func (a *app) relayout() {
 		}
 	}
 	if len(claim) > 0 {
-		// A pane that the user opens in another client belongs to that one.
-		// This client then only gets in line for it.
+		// The client that opens a pane owns it from the start. The others
+		// only get in line for it.
 		mode := "request"
 		if a.acted() {
 			mode = "take"

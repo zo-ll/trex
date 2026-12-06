@@ -37,7 +37,7 @@ type app struct {
 	workers    int                    // last stream worker ID handed out
 	owned      map[string]bool
 	taking     map[string]bool       // the panes that takeBack took since the last view
-	actedAt    time.Time             // when the user last did something that changes the view
+	actedAt    time.Time             // when the user last did something that can change the window
 	laidOut    string                // the window of the last relayout
 	blocks     map[string]*blockInfo // status line state of the blocks in view
 	marks      map[string]winMarks   // by window, for windows not shown
@@ -106,7 +106,7 @@ func (a *app) control() *rexapi.Control {
 
 func (a *app) send(method string, payload map[string]any) {
 	payload["session_id"] = a.sid
-	if changesView[method] {
+	if changesWindow[method] {
 		a.actedAt = time.Now()
 	}
 	if a.sendHook != nil {
