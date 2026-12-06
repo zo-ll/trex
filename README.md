@@ -113,6 +113,12 @@ rex.bind("alt+q>p>n", "pane.split")
 rex.bind("alt+q>p>v", "pane.split", { layout = "vertical", size = 30 })
 ```
 
+## Colors
+
+trex tells the Rex server the colors of your terminal, so programs that ask for
+them get the true ones. If the terminal does not tell its colors, the panes get
+the built-in ones, also a pane that a script gave its own colors.
+
 ## Status line
 
 The status line shows the session and its windows.
@@ -170,3 +176,7 @@ git): `go work init . ../tide`.
 `make bench` compares trex with tmux: key latency, output speed, start
 time, memory and CPU time. It needs `tmux` and `rex`, uses servers of its
 own, and takes a few minutes. CI does not run it.
+
+## License
+
+MIT
