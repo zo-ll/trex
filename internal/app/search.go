@@ -6,6 +6,7 @@ import (
 
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/screen"
+	"github.com/zo-ll/tide/text"
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/pane"
 	"go.mitchellh.com/libghostty"
@@ -64,8 +65,8 @@ func (a *app) searchKey(p *pane.Pane, k input.Key) {
 }
 
 // searchPaste adds the first line of a paste to the text.
-func (a *app) searchPaste(text string) {
-	line, _, _ := strings.Cut(strings.ReplaceAll(text, "\r", "\n"), "\n")
+func (a *app) searchPaste(paste string) {
+	line, _, _ := strings.Cut(strings.ReplaceAll(paste, "\r", "\n"), "\n")
 	a.search.typed = append(a.search.typed, []rune(line)...)
 	a.dirty = true
 }
@@ -78,10 +79,14 @@ func (a *app) searchText(width int) string {
 		sign = "?"
 	}
 	t := a.search.typed
-	for len(t) > 0 && len(fit(string(t), width)) < len(string(t)) {
-		t = t[1:]
+	from := len(t)
+	for from > 0 {
+		if width -= text.DisplayWidth(string(t[from-1])); width < 0 {
+			break
+		}
+		from--
 	}
-	return sign + string(t) + "▏"
+	return sign + string(t[from:]) + "▏"
 }
 
 // find moves the copy cursor to the next match, or with other in the other
@@ -167,14 +172,15 @@ const matchSGR = "\x1b[0;7;33m"
 
 // markMatches marks the matches in the cells at r. It finds them in what the
 // user sees, so a match over two rows has no mark.
-func markMatches(f *screen.Frame, r layout.Rect, text string) {
-	text = lowerASCII(text)
-	if text == "" {
+func markMatches(f *screen.Frame, r layout.Rect, find string) {
+	find = lowerASCII(find)
+	if find == "" {
 		return
 	}
 	for y := r.Y; y < r.Y+r.H; y++ {
 		var row strings.Builder
 		var cells []int // the column of each byte in row
+		end := 0        // the length of row up to its last character
 		for x := r.X; x < r.X+r.W; x++ {
 			c := f.At(x, y)
 			if c == nil || c.Cont {
@@ -188,18 +194,22 @@ func markMatches(f *screen.Frame, r layout.Rect, text string) {
 			for range len(ch) {
 				cells = append(cells, x)
 			}
+			if c.Ch != "" {
+				end = row.Len()
+			}
 		}
-		line := row.String()
+		// Cells after the last character are no text, also for the search.
+		line := row.String()[:end]
 		for from := 0; ; {
-			i := strings.Index(line[from:], text)
+			i := strings.Index(line[from:], find)
 			if i < 0 {
 				break
 			}
 			from += i
-			for x := cells[from]; x <= cells[from+len(text)-1]; x++ {
+			for x := cells[from]; x <= cells[from+len(find)-1]; x++ {
 				f.At(x, y).SGR = matchSGR
 			}
-			from += len(text)
+			from += len(find)
 		}
 	}
 }

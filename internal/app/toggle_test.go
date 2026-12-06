@@ -57,3 +57,30 @@ func TestToggleFloating(t *testing.T) {
 		t.Errorf("sent %v before the last change is there", *log)
 	}
 }
+
+func TestMinimizeFloating(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		layers  []rexapi.Layer
+		focused string
+		layer   any
+		state   any
+	}{
+		{"the one with the focus", []rexapi.Layer{floatLayer("a", ""), floatLayer("b", "")}, "in a", "a", minimized},
+		{"a hidden one, before one without the focus", []rexapi.Layer{floatLayer("a", minimized), floatLayer("b", "")}, "left", "a", "normal"},
+		{"the only one, without the focus", []rexapi.Layer{floatLayer("a", "")}, "left", "a", minimized},
+	} {
+		a, log := testApp(t, twoPanes(), c.focused)
+		a.view.Windows[0].Layers[0].LayerID = "tiled"
+		a.view.Windows[0].Layers = append(a.view.Windows[0].Layers, c.layers...)
+		a.minimizeFloating()
+		if len(*log) != 1 || (*log)[0].payload["layer_id"] != c.layer || (*log)[0].payload["state"] != c.state {
+			t.Errorf("%s: sent %v", c.name, *log)
+		}
+	}
+	a, log := testApp(t, twoPanes(), "left")
+	a.minimizeFloating()
+	if len(*log) != 0 {
+		t.Errorf("without any: sent %v", *log)
+	}
+}

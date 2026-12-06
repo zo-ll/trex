@@ -151,3 +151,60 @@ func TestMarkMatches(t *testing.T) {
 		markMatches(f, layout.Rect{W: 20, H: 2}, text)
 	}
 }
+
+// A resize while the user types keeps the text, and a paste after it does not
+// reach the program.
+func TestResizeWhileTyping(t *testing.T) {
+	a, _ := copyApp(t)
+	var sent []string
+	a.sendHook = func(method string, _ map[string]any) {
+		if method == "block.event" || method == "client.key" {
+			sent = append(sent, method)
+		}
+	}
+	press(a, "[")
+	typeKeys(a, "/L1")
+	if err := a.panes["left"].Term.Resize(30, 20, 8, 16); err != nil {
+		t.Fatal(err)
+	}
+	if a.copyPane() == nil {
+		t.Fatal("copy mode ended")
+	}
+	paste := func() { a.handleInput(input.Event{Kind: input.EventPaste, Paste: "0"}) }
+	paste()
+	if got := string(a.search.typed); !a.search.typing || got != "L10" {
+		t.Errorf("typing: %v, text %q", a.search.typing, got)
+	}
+	enter(a)
+	if got := lineAt(t, a); got != "L10" {
+		t.Errorf("found %q", got)
+	}
+	paste()
+	if len(sent) != 0 {
+		t.Errorf("the program got %v", sent)
+	}
+}
+
+// Cells that no program wrote are no spaces at the end of a line.
+func TestNoMarkAfterTheLine(t *testing.T) {
+	f := screen.NewFrame(10, 1)
+	f.Text(0, 0, "end", "")
+	markMatches(f, layout.Rect{W: 10, H: 1}, "end ")
+	if f.At(0, 0).SGR != "" {
+		t.Error("marked text that the search does not find")
+	}
+	f.Text(5, 0, "x", "")
+	markMatches(f, layout.Rect{W: 10, H: 1}, "end  x")
+	if f.At(0, 0).SGR != matchSGR {
+		t.Error("no mark over a gap in the line")
+	}
+}
+
+// The length of the text does not make the status line slow.
+func BenchmarkSearchText(b *testing.B) {
+	a := &app{}
+	a.search.typed = []rune(strings.Repeat("x", 1<<20))
+	for range b.N {
+		a.searchText(60)
+	}
+}

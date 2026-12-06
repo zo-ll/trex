@@ -34,13 +34,14 @@ func (a *app) copyPane() *pane.Pane {
 		return nil
 	}
 	if termSize(p) != a.copy.size {
-		mouse := a.copy.mouse
+		mouse, typing := a.copy.mouse, a.search.typing
 		a.exitCopy()
 		a.status("selection cleared: the pane was resized")
 		if mouse {
 			return nil
 		}
 		a.enterCopy()
+		a.search.typing = typing && a.copy != nil // the user types on
 	}
 	return p
 }

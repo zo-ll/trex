@@ -47,24 +47,29 @@ func (a *app) newFloating(args map[string]any) {
 	})
 }
 
-// minimizeFloating hides the floating layer with the focus, or else the one in
-// front. If none is shown, it shows the hidden one that is in front.
+// minimizeFloating hides the floating layer with the focus. If none has it, it
+// shows the front one of the hidden layers, or with none hidden, hides the front
+// one that is shown.
 func (a *app) minimizeFloating() {
 	w := a.view.Active()
 	if w == nil {
 		return
 	}
-	top := topLayer(w, false)
+	var top *rexapi.Layer
 	for i := range w.Layers {
 		if l := &w.Layers[i]; l.Kind != "tiled" && hasBlock(l, w.FocusedBlockID) {
 			top = l
 		}
 	}
-	switch {
-	case top == nil:
+	if top == nil {
 		if hidden := topLayer(w, true); hidden != nil {
 			a.showLayer(hidden)
+			return
 		}
+		top = topLayer(w, false)
+	}
+	switch {
+	case top == nil:
 	case !a.hasOtherPane(w, top):
 		a.status("the window has no other pane to show")
 	default:
