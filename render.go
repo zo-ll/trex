@@ -234,13 +234,18 @@ func (a *app) frame() *tide.Frame {
 			drawPane(f, p, pl.r, a.ri, a.rc, pl.blockID == focused, &f.Cursor)
 		}
 	}
-	if p := a.copyPane(); p != nil {
+	cursorLayer := -1 // of the pane that gives the cursor
+	if pl, ok := a.placedBlock(focused); ok {
+		cursorLayer = pl.layer
+	}
+	if p := a.copyPane(); p != nil { // in a mouse drag, maybe not the focused pane
 		if pl, ok := a.placedBlock(p.blockID); ok {
 			f.Cursor, _ = a.copyCursor(p, pl.r)
+			cursorLayer = pl.layer
 		}
 	}
-	// A floating layer in front of the focused pane hides its cursor too.
-	if pl, ok := a.placedBlock(focused); ok && a.covered(pl.layer, f.Cursor.X, f.Cursor.Y) {
+	// A floating layer in front of that pane hides the cursor too.
+	if cursorLayer >= 0 && a.covered(cursorLayer, f.Cursor.X, f.Cursor.Y) {
 		f.Cursor.Visible = false
 	}
 	a.drawStatus(f)

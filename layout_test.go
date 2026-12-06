@@ -282,3 +282,28 @@ func TestThinTiledPaneKeepsItsRow(t *testing.T) {
 		t.Fatalf("placed\n%+v\nwant\n%+v", got, want)
 	}
 }
+
+// A mouse selection keeps its pane while another client moves the focus
+// to a floating layer: the copy cursor under that layer stays hidden.
+func TestDragCursorHiddenWhileFocusMoves(t *testing.T) {
+	a := floatingApp(t, "t")
+	p := testPane(t, "")
+	p.blockID = "t"
+	a.panes["t"] = p
+	a.handleMouse(tide.Mouse{Press: true, X: 2, Y: 2})
+	a.handleMouse(tide.Mouse{Press: true, Motion: true, X: 12, Y: 7}) // under the first layer
+	if a.copy == nil || !a.copy.mouse {
+		t.Fatal("the drag did not start a selection")
+	}
+	if a.frame().Cursor.Visible {
+		t.Fatal("the copy cursor shows through the layer")
+	}
+	a.view.Windows[0].FocusedBlockID = "c" // another client focuses the front layer
+	a.relayout()
+	if a.copy == nil {
+		t.Fatal("the selection ended")
+	}
+	if a.frame().Cursor.Visible {
+		t.Fatal("after the focus moved, the copy cursor shows through the layer")
+	}
+}
