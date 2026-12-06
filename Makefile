@@ -2,9 +2,18 @@
 LGV_VERSION := 1.0.2
 ZIG_VERSION := 0.17
 DEPS := $(CURDIR)/.deps
+LGV_SRC := $(DEPS)/src/libghostty-vt-$(LGV_VERSION)
 export PKG_CONFIG_PATH := $(DEPS)/lib/pkgconfig
 
-.PHONY: build deps check ci clean
+# Release binaries link musl statically, so they run on any Linux.
+# zig cc cross-compiles them; zigarch maps a Go arch to a Zig arch.
+RELEASE_ARCHES := amd64 arm64
+zigarch = $(if $(filter amd64,$1),x86_64,aarch64)
+
+ZIG_CHECK = @zig version 2>/dev/null | grep -q '^$(ZIG_VERSION)\.' || { echo "libghostty-vt needs Zig $(ZIG_VERSION).x; found: $$(zig version 2>/dev/null || echo none)"; exit 1; }
+
+.PHONY: build deps check ci release clean FORCE
+.PRECIOUS: $(DEPS)/linux-%/lib/libghostty-vt.a
 build: $(DEPS)/lib/libghostty-vt.a
 	go build -o trex .
 
@@ -23,11 +32,28 @@ ci: $(DEPS)/lib/libghostty-vt.a
 	go test -race -count=1 ./...
 	GOWORK=off go build ./...
 
-$(DEPS)/lib/libghostty-vt.a:
-	@zig version 2>/dev/null | grep -q '^$(ZIG_VERSION)\.' || { echo "libghostty-vt needs Zig $(ZIG_VERSION).x; found: $$(zig version 2>/dev/null || echo none)"; exit 1; }
+# release builds dist/trex-linux-<arch> and dist/SHA256SUMS.
+release: $(RELEASE_ARCHES:%=dist/trex-linux-%)
+	cd dist && sha256sum $(RELEASE_ARCHES:%=trex-linux-%) > SHA256SUMS
+
+dist/trex-linux-%: $(DEPS)/linux-%/lib/libghostty-vt.a FORCE
+	GOWORK=off CGO_ENABLED=1 GOOS=linux GOARCH=$* \
+	PKG_CONFIG_PATH=$(DEPS)/linux-$*/lib/pkgconfig \
+	CC="zig cc -target $(call zigarch,$*)-linux-musl" \
+	go build -trimpath -ldflags '-s -w -linkmode external -extldflags "-static -s"' -o $@ .
+
+$(LGV_SRC)/build.zig:
 	mkdir -p $(DEPS)/src
 	curl -fsSL https://release.files.ghostty.org/libghostty-vt/$(LGV_VERSION)/libghostty-vt-$(LGV_VERSION).tar.gz | tar -xz -C $(DEPS)/src
-	cd $(DEPS)/src/libghostty-vt-$(LGV_VERSION) && zig build -Doptimize=ReleaseFast --prefix $(DEPS)
+
+$(DEPS)/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
+	$(ZIG_CHECK)
+	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast --prefix $(DEPS)
+
+$(DEPS)/linux-%/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
+	$(ZIG_CHECK)
+	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast -Dtarget=$(call zigarch,$*)-linux-musl --prefix $(DEPS)/linux-$*
 
 clean:
 	rm -f trex
+	rm -rf dist
