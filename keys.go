@@ -38,7 +38,12 @@ var namedKeys = map[string]string{
 // is "unidentified", with the rune itself as its unshifted rune: on an
 // Italian keyboard "?" is shift+' and "[" is AltGr+è, so a US guess, such
 // as shift+/, would be a wrong key. The server then uses the text.
-func physicalKey(r rune) (key string, base rune, shift bool) {
+//
+// A ctrl chord is different: Rex builds its control byte, such as 0x1f
+// for ctrl+/, from the physical key, and the byte depends only on the
+// character, on every layout. So for ctrl, punctuation names the key
+// that types it on a US keyboard.
+func physicalKey(r rune, ctrl bool) (key string, base rune, shift bool) {
 	switch {
 	case r >= 'a' && r <= 'z':
 		return "key_" + string(r), r, false
@@ -47,8 +52,30 @@ func physicalKey(r rune) (key string, base rune, shift bool) {
 		return "key_" + string(lr), lr, true
 	case r >= '0' && r <= '9':
 		return "digit_" + string(r), r, false
+	case !ctrl:
+		return "unidentified", r, false
+	}
+	if k, ok := usPunct[r]; ok {
+		return k, r, false
+	}
+	if b, ok := usShifted[r]; ok {
+		k, _, _ := physicalKey(b, ctrl)
+		return k, b, true
 	}
 	return "unidentified", r, false
+}
+
+// usPunct names the US keys of ASCII punctuation, and usShifted the
+// unshifted character of each shifted one, for ctrl chords.
+var usPunct = map[rune]string{
+	'`': "backquote", '-': "minus", '=': "equal", '[': "bracket_left", ']': "bracket_right",
+	'\\': "backslash", ';': "semicolon", '\'': "quote", ',': "comma", '.': "period", '/': "slash",
+}
+
+var usShifted = map[rune]rune{
+	'~': '`', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7',
+	'*': '8', '(': '9', ')': '0', '_': '-', '+': '=', '{': '[', '}': ']', '|': '\\',
+	':': ';', '"': '\'', '<': ',', '>': '.', '?': '/',
 }
 
 func rexKey(k tide.Key) (*keyEvent, bool) {
@@ -69,7 +96,7 @@ func rexKey(k tide.Key) (*keyEvent, bool) {
 			ev.Unshifted = ' '
 		}
 	} else {
-		key, base, sh := physicalKey(k.Rune)
+		key, base, sh := physicalKey(k.Rune, k.Mods&tide.ModCtrl != 0)
 		ev.Key, ev.Unshifted = key, int(base)
 		if sh {
 			mods |= tide.ModShift

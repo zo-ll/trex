@@ -23,6 +23,12 @@ func TestRexKey(t *testing.T) {
 		{tide.Key{Rune: '+'}, "unidentified", "", "+", '+'},
 		{tide.Key{Rune: 'ì'}, "unidentified", "", "ì", 'ì'},
 		{tide.Key{Rune: '\'', Mods: tide.ModAlt}, "unidentified", "alt", "", '\''},
+		// Rex builds the control byte of a ctrl chord from the key, and
+		// the byte depends only on the character: the US key names it.
+		{tide.Key{Rune: '/', Mods: tide.ModCtrl}, "slash", "ctrl", "", '/'},
+		{tide.Key{Rune: ']', Mods: tide.ModCtrl}, "bracket_right", "ctrl", "", ']'},
+		{tide.Key{Rune: '\\', Mods: tide.ModCtrl}, "backslash", "ctrl", "", '\\'},
+		{tide.Key{Rune: '?', Mods: tide.ModCtrl}, "slash", "shift+ctrl", "", '/'},
 		{tide.Key{Rune: 'c', Mods: tide.ModCtrl}, "key_c", "ctrl", "", 'c'},
 		{tide.Key{Rune: 'é'}, "unidentified", "", "é", 'é'},
 		{tide.Key{Name: tide.KeyUp, Mods: tide.ModAlt}, "arrow_up", "alt", "", 0},
