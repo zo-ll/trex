@@ -75,12 +75,12 @@ func rexKey(k tide.Key) (*keyEvent, bool) {
 			mods |= tide.ModShift
 			ev.ConsumedMod = "shift"
 		}
-		// Rex builds the legacy control byte of a ctrl chord, such as
-		// 0x1f for ctrl+/, from an unidentified key's text: without it,
-		// the chord would reach no program. Only ctrl alone, and only a
-		// character that has such a byte: other text, such as ctrl+.,
-		// would reach legacy programs as a CSI fragment.
-		if key == "unidentified" && mods == tide.ModCtrl && strings.ContainsRune(ctrlBytes, k.Rune) {
+		// For ctrl+/, ctrl+\ and ctrl+], also with alt, Rex builds the
+		// control byte from the text, as it did from their US keys:
+		// without the text they would reach no program. Any other text
+		// would change what programs get, measured for every ASCII
+		// punctuation chord in TestCtrlChordBytes.
+		if key == "unidentified" && mods&^tide.ModAlt == tide.ModCtrl && strings.ContainsRune(ctrlText, k.Rune) {
 			ev.Text = string(k.Rune)
 		}
 	}
@@ -88,9 +88,8 @@ func rexKey(k tide.Key) (*keyEvent, bool) {
 	return ev, true
 }
 
-// ctrlBytes holds the punctuation that has a legacy control byte with
-// ctrl: 0x00, 0x1b, 0x1c, 0x1d, 0x1e and 0x1f.
-const ctrlBytes = "@[\\]^_/"
+// ctrlText holds the punctuation whose ctrl chords carry their text.
+const ctrlText = "/\\]"
 
 // Rex spells these keys by name; tide names the others the same way.
 var keyNames = map[string]string{

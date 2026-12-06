@@ -28,7 +28,10 @@ func TestRexKey(t *testing.T) {
 		{tide.Key{Rune: '/', Mods: tide.ModCtrl}, "unidentified", "ctrl", "/", '/'},
 		{tide.Key{Rune: ']', Mods: tide.ModCtrl}, "unidentified", "ctrl", "]", ']'},
 		{tide.Key{Rune: '\\', Mods: tide.ModCtrl}, "unidentified", "ctrl", "\\", '\\'},
-		// Only ctrl alone, on a character with a legacy control byte.
+		// Text only where it gives programs what they got before.
+		{tide.Key{Rune: ']', Mods: tide.ModCtrl | tide.ModAlt}, "unidentified", "ctrl+alt", "]", ']'},
+		{tide.Key{Rune: '[', Mods: tide.ModCtrl}, "unidentified", "ctrl", "", '['},
+		{tide.Key{Rune: '@', Mods: tide.ModCtrl}, "unidentified", "ctrl", "", '@'},
 		{tide.Key{Rune: '.', Mods: tide.ModCtrl}, "unidentified", "ctrl", "", '.'},
 		{tide.Key{Rune: 'è', Mods: tide.ModCtrl}, "unidentified", "ctrl", "", 'è'},
 		{tide.Key{Rune: '/', Mods: tide.ModCtrl | tide.ModShift}, "unidentified", "shift+ctrl", "", '/'},

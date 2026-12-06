@@ -473,76 +473,209 @@ func odBytes(out string) []byte {
 	return b
 }
 
-// TestCtrlPunctuationBytes is the specification of ctrl chords on
-// punctuation that trex sends as unidentified keys with their character
-// as text, which the Rex API docs do not describe: Rex builds the legacy
-// control byte from that text, so a program without the kitty keyboard
-// protocol reads 0x1f for ctrl+/, 0x1d for ctrl+] and 0x1c for ctrl+\,
-// and a program with it reads the CSI u of each. A chord with no legacy
-// control byte, such as ctrl+. or ctrl+shift+/, reaches a program
-// without the protocol as nothing.
-func TestCtrlPunctuationBytes(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+// TestCtrlChordBytes is the specification of every ctrl chord on ASCII
+// punctuation, with and without alt and shift, as trex sends it: the
+// bytes that a program without the kitty keyboard protocol reads, and the
+// bytes that a program with its flag 1 reads. The table is a measurement
+// on the real server; where it differs from what trex sent before #8, the
+// old bytes came from a US key that is another key on other layouts.
+func TestCtrlChordBytes(t *testing.T) {
+	want := []struct{ mods, ch, legacy, kitty string }{
+		// Not ASCII, so with no legacy control byte: it sends nothing.
+		{"ctrl", "è", "", "\x1b[232;5u"},
+		// The same bytes as before #8, when trex sent US keys.
+		{"ctrl", "'", "", "\x1b[39;5u"},
+		{"ctrl", ",", "", "\x1b[44;5u"},
+		{"ctrl", "-", "", "\x1b[45;5u"},
+		{"ctrl", ".", "", "\x1b[46;5u"},
+		{"ctrl", "/", "\x1f", "\x1b[47;5u"},
+		{"ctrl", ";", "", "\x1b[59;5u"},
+		{"ctrl", "=", "", "\x1b[61;5u"},
+		{"ctrl", "[", "", "\x1b[91;5u"},
+		{"ctrl", "\\", "\x1c", "\x1b[92;5u"},
+		{"ctrl", "]", "\x1d", "\x1b[93;5u"},
+		{"ctrl", "`", "", "\x1b[96;5u"},
+		{"ctrl+alt", "'", "\x1b'", "\x1b[39;7u"},
+		{"ctrl+alt", ",", "\x1b,", "\x1b[44;7u"},
+		{"ctrl+alt", "-", "\x1b-", "\x1b[45;7u"},
+		{"ctrl+alt", ".", "\x1b.", "\x1b[46;7u"},
+		{"ctrl+alt", "/", "\x1b\x1f", "\x1b[47;7u"},
+		{"ctrl+alt", ";", "\x1b;", "\x1b[59;7u"},
+		{"ctrl+alt", "=", "\x1b=", "\x1b[61;7u"},
+		{"ctrl+alt", "[", "\x1b[", "\x1b[91;7u"},
+		{"ctrl+alt", "\\", "\x1b\x1c", "\x1b[92;7u"},
+		{"ctrl+alt", "]", "\x1b\x1d", "\x1b[93;7u"},
+		{"ctrl+alt", "`", "\x1b`", "\x1b[96;7u"},
+		{"shift+ctrl", "'", "", "\x1b[39;6u"},
+		{"shift+ctrl", ",", "", "\x1b[44;6u"},
+		{"shift+ctrl", "-", "", "\x1b[45;6u"},
+		{"shift+ctrl", ".", "", "\x1b[46;6u"},
+		{"shift+ctrl", "/", "", "\x1b[47;6u"},
+		{"shift+ctrl", ";", "", "\x1b[59;6u"},
+		{"shift+ctrl", "=", "", "\x1b[61;6u"},
+		{"shift+ctrl", "[", "", "\x1b[91;6u"},
+		{"shift+ctrl", "\\", "", "\x1b[92;6u"},
+		{"shift+ctrl", "]", "", "\x1b[93;6u"},
+		{"shift+ctrl", "`", "", "\x1b[96;6u"},
+		{"shift+ctrl+alt", "'", "\x1b'", "\x1b[39;8u"},
+		{"shift+ctrl+alt", ",", "\x1b,", "\x1b[44;8u"},
+		{"shift+ctrl+alt", "-", "\x1b-", "\x1b[45;8u"},
+		{"shift+ctrl+alt", ".", "\x1b.", "\x1b[46;8u"},
+		{"shift+ctrl+alt", "/", "\x1b/", "\x1b[47;8u"},
+		{"shift+ctrl+alt", ";", "\x1b;", "\x1b[59;8u"},
+		{"shift+ctrl+alt", "=", "\x1b=", "\x1b[61;8u"},
+		{"shift+ctrl+alt", "[", "\x1b[", "\x1b[91;8u"},
+		{"shift+ctrl+alt", "\\", "\x1b\\", "\x1b[92;8u"},
+		{"shift+ctrl+alt", "]", "\x1b]", "\x1b[93;8u"},
+		{"shift+ctrl+alt", "`", "\x1b`", "\x1b[96;8u"},
+		// Different from before #8: trex sent the US key and shift of a
+		// shifted character, such as 1 for !, which is another key on other
+		// layouts. Now programs get the character itself.
+		{"ctrl", "!", "", "\x1b[33;5u"},
+		{"ctrl", "\"", "", "\x1b[34;5u"},
+		{"ctrl", "#", "", "\x1b[35;5u"},
+		{"ctrl", "$", "", "\x1b[36;5u"},
+		{"ctrl", "%", "", "\x1b[37;5u"},
+		{"ctrl", "&", "", "\x1b[38;5u"},
+		{"ctrl", "(", "", "\x1b[40;5u"},
+		{"ctrl", ")", "", "\x1b[41;5u"},
+		{"ctrl", "*", "", "\x1b[42;5u"},
+		{"ctrl", "+", "", "\x1b[43;5u"},
+		{"ctrl", ":", "", "\x1b[58;5u"},
+		{"ctrl", "<", "", "\x1b[60;5u"},
+		{"ctrl", ">", "", "\x1b[62;5u"},
+		{"ctrl", "?", "", "\x1b[63;5u"},
+		{"ctrl", "@", "", "\x1b[64;5u"},
+		{"ctrl", "^", "", "\x1b[94;5u"},
+		{"ctrl", "_", "", "\x1b[95;5u"},
+		{"ctrl+alt", "!", "\x1b!", "\x1b[33;7u"},
+		{"ctrl+alt", "\"", "\x1b\"", "\x1b[34;7u"},
+		{"ctrl+alt", "#", "\x1b#", "\x1b[35;7u"},
+		{"ctrl+alt", "$", "\x1b$", "\x1b[36;7u"},
+		{"ctrl+alt", "%", "\x1b%", "\x1b[37;7u"},
+		{"ctrl+alt", "&", "\x1b&", "\x1b[38;7u"},
+		{"ctrl+alt", "(", "\x1b(", "\x1b[40;7u"},
+		{"ctrl+alt", ")", "\x1b)", "\x1b[41;7u"},
+		{"ctrl+alt", "*", "\x1b*", "\x1b[42;7u"},
+		{"ctrl+alt", "+", "\x1b+", "\x1b[43;7u"},
+		{"ctrl+alt", ":", "\x1b:", "\x1b[58;7u"},
+		{"ctrl+alt", "<", "\x1b<", "\x1b[60;7u"},
+		{"ctrl+alt", ">", "\x1b>", "\x1b[62;7u"},
+		{"ctrl+alt", "?", "\x1b?", "\x1b[63;7u"},
+		{"ctrl+alt", "@", "\x1b@", "\x1b[64;7u"},
+		{"ctrl+alt", "^", "\x1b^", "\x1b[94;7u"},
+		{"ctrl+alt", "_", "\x1b_", "\x1b[95;7u"},
+		{"ctrl+alt", "{", "\x1b{", "\x1b[123;7u"},
+		{"ctrl+alt", "|", "\x1b|", "\x1b[124;7u"},
+		{"ctrl+alt", "}", "\x1b}", "\x1b[125;7u"},
+		{"ctrl+alt", "~", "\x1b~", "\x1b[126;7u"},
+		{"ctrl", "{", "", "\x1b[123;5u"},
+		{"ctrl", "|", "", "\x1b[124;5u"},
+		{"ctrl", "}", "", "\x1b[125;5u"},
+		{"ctrl", "~", "", "\x1b[126;5u"},
+		{"shift+ctrl", "!", "", "\x1b[33;6u"},
+		{"shift+ctrl", "\"", "", "\x1b[34;6u"},
+		{"shift+ctrl", "#", "", "\x1b[35;6u"},
+		{"shift+ctrl", "$", "", "\x1b[36;6u"},
+		{"shift+ctrl", "%", "", "\x1b[37;6u"},
+		{"shift+ctrl", "&", "", "\x1b[38;6u"},
+		{"shift+ctrl", "(", "", "\x1b[40;6u"},
+		{"shift+ctrl", ")", "", "\x1b[41;6u"},
+		{"shift+ctrl", "*", "", "\x1b[42;6u"},
+		{"shift+ctrl", "+", "", "\x1b[43;6u"},
+		{"shift+ctrl", ":", "", "\x1b[58;6u"},
+		{"shift+ctrl", "<", "", "\x1b[60;6u"},
+		{"shift+ctrl", ">", "", "\x1b[62;6u"},
+		{"shift+ctrl", "?", "", "\x1b[63;6u"},
+		{"shift+ctrl", "@", "", "\x1b[64;6u"},
+		{"shift+ctrl", "^", "", "\x1b[94;6u"},
+		{"shift+ctrl", "_", "", "\x1b[95;6u"},
+		{"shift+ctrl+alt", "!", "\x1b!", "\x1b[33;8u"},
+		{"shift+ctrl+alt", "\"", "\x1b\"", "\x1b[34;8u"},
+		{"shift+ctrl+alt", "#", "\x1b#", "\x1b[35;8u"},
+		{"shift+ctrl+alt", "$", "\x1b$", "\x1b[36;8u"},
+		{"shift+ctrl+alt", "%", "\x1b%", "\x1b[37;8u"},
+		{"shift+ctrl+alt", "&", "\x1b&", "\x1b[38;8u"},
+		{"shift+ctrl+alt", "(", "\x1b(", "\x1b[40;8u"},
+		{"shift+ctrl+alt", ")", "\x1b)", "\x1b[41;8u"},
+		{"shift+ctrl+alt", "*", "\x1b*", "\x1b[42;8u"},
+		{"shift+ctrl+alt", "+", "\x1b+", "\x1b[43;8u"},
+		{"shift+ctrl+alt", ":", "\x1b:", "\x1b[58;8u"},
+		{"shift+ctrl+alt", "<", "\x1b<", "\x1b[60;8u"},
+		{"shift+ctrl+alt", ">", "\x1b>", "\x1b[62;8u"},
+		{"shift+ctrl+alt", "?", "\x1b?", "\x1b[63;8u"},
+		{"shift+ctrl+alt", "@", "\x1b@", "\x1b[64;8u"},
+		{"shift+ctrl+alt", "^", "\x1b^", "\x1b[94;8u"},
+		{"shift+ctrl+alt", "_", "\x1b_", "\x1b[95;8u"},
+		{"shift+ctrl+alt", "{", "\x1b{", "\x1b[123;8u"},
+		{"shift+ctrl+alt", "|", "\x1b|", "\x1b[124;8u"},
+		{"shift+ctrl+alt", "}", "\x1b}", "\x1b[125;8u"},
+		{"shift+ctrl+alt", "~", "\x1b~", "\x1b[126;8u"},
+		{"shift+ctrl", "{", "", "\x1b[123;6u"},
+		{"shift+ctrl", "|", "", "\x1b[124;6u"},
+		{"shift+ctrl", "}", "", "\x1b[125;6u"},
+		{"shift+ctrl", "~", "", "\x1b[126;6u"},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	c, err := rexapi.Dial(ctx, rexapi.DefaultSocket(), "trex-test", "0", "")
 	if err != nil {
 		t.Skipf("no server: %v", err)
 	}
 	defer c.Close()
-	ctrl := func(r rune) tide.Key { return tide.Key{Rune: r, Mods: tide.ModCtrl} }
-	bytesOf := []tide.Key{ctrl('/'), ctrl(']'), ctrl('\\')}
-	for _, tc := range []struct {
-		name, setup string
-		keys        []tide.Key
-		want        string
-	}{
-		{"no kitty", "", bytesOf, "1f 1d 1c"},
-		{"kitty", `printf '\033[>1u'; `, bytesOf, "1b 5b 34 37 3b 35 75 1b 5b 39 33 3b 35 75 1b 5b 39 32 3b 35 75"},
-		// Chords with no legacy control byte send nothing, then x.
-		{"no byte", "", []tide.Key{ctrl('.'), ctrl('è'), {Rune: '/', Mods: tide.ModCtrl | tide.ModShift}, {Rune: 'x'}}, "78"},
-	} {
-		var created struct {
-			SessionID      string `json:"session_id"`
-			InitialWindows []struct {
-				BlockIDs []string `json:"block_ids"`
-			} `json:"initial_windows"`
+	mods := map[string]tide.Mods{"ctrl": tide.ModCtrl, "ctrl+alt": tide.ModCtrl | tide.ModAlt,
+		"shift+ctrl": tide.ModShift | tide.ModCtrl, "shift+ctrl+alt": tide.ModShift | tide.ModCtrl | tide.ModAlt}
+	for _, kitty := range []bool{false, true} {
+		setup := ""
+		if kitty {
+			setup = `printf '\033[>1u'; `
 		}
-		n := len(strings.Fields(tc.want))
+		out := filepath.Join(t.TempDir(), "read")
+		var created struct {
+			SessionID string `json:"session_id"`
+		}
 		if err := c.Call(ctx, "session.create", map[string]any{
 			"label": "trex-integration",
 			"initial_windows": []any{map[string]any{"layout": map[string]any{"block": map[string]any{
 				"flavor": shellFlavor, "options": map[string]any{"shell": "none", "command": []string{"/bin/sh", "-c",
-					fmt.Sprintf("%sstty raw -echo; head -c %d | od -An -tx1; sleep 10", tc.setup, n)}},
+					setup + "stty raw -echo; timeout --foreground 5 cat > " + out + "; sleep 10"}},
 			}}}},
 		}, &created); err != nil {
 			t.Fatal(err)
 		}
-		sid, bid := created.SessionID, created.InitialWindows[0].BlockIDs[0]
+		sid := created.SessionID
 		defer c.Call(context.Background(), "session.destroy", map[string]any{"session_id": sid}, nil)
 		if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(500 * time.Millisecond)
-		for _, k := range tc.keys {
-			ev, _ := rexKey(k)
-			if err := c.Call(ctx, "client.key", map[string]any{"session_id": sid, "key": ev}, nil); err != nil {
-				t.Fatal(err)
+		// Each chord, then Z, which tells the bytes of one chord from the next.
+		for _, w := range want {
+			for _, k := range []tide.Key{{Rune: []rune(w.ch)[0], Mods: mods[w.mods]}, {Rune: 'Z'}} {
+				ev, _ := rexKey(k)
+				if err := c.Call(ctx, "client.key", map[string]any{"session_id": sid, "key": ev}, nil); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
-		var got string
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-			var screen struct {
-				Content string `json:"content"`
-			}
-			if err := c.Call(ctx, rexapi.TerminalCreator+".format", map[string]any{"session_id": sid, "block_id": bid, "args": map[string]any{}}, &screen); err != nil {
-				t.Fatal(err)
-			}
-			if got = strings.Join(strings.Fields(screen.Content), " "); got != "" {
+		var got []string
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			if b, err := os.ReadFile(out); err == nil && strings.Count(string(b), "Z") == len(want) {
+				got = strings.Split(string(b), "Z")
 				break
 			}
 		}
-		if got != tc.want {
-			t.Errorf("%s: the program read %q, want %q", tc.name, got, tc.want)
+		if got == nil {
+			t.Fatalf("kitty %v: the program did not read every chord", kitty)
+		}
+		for i, w := range want {
+			exp := w.legacy
+			if kitty {
+				exp = w.kitty
+			}
+			if got[i] != exp {
+				t.Errorf("kitty %v: %s+%s: the program read %q, want %q", kitty, w.mods, w.ch, got[i], exp)
+			}
 		}
 	}
 }
