@@ -47,6 +47,7 @@ dist/trex-linux-%: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a FORCE
 	go build -a -trimpath -ldflags '-s -w -linkmode external -extldflags "-static -s"' -o $@ .
 
 $(LGV_SRC)/build.zig:
+	$(ZIG_CHECK)
 	mkdir -p $(DEPS)/src
 	curl -fsSL https://release.files.ghostty.org/libghostty-vt/$(LGV_VERSION)/libghostty-vt-$(LGV_VERSION).tar.gz | tar -xz -C $(DEPS)/src
 
