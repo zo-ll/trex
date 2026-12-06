@@ -34,7 +34,20 @@ func (a *app) render() {
 	f.Flush(&sb, a.prev)
 	term.EndSync(&sb)
 	io.WriteString(a.out, sb.String())
-	a.prev = f
+	a.prev, a.spare = f, a.prev
+}
+
+// blankFrame returns an empty frame, in the memory of the frame before the
+// last one if it has the same size.
+func (a *app) blankFrame(cols, rows int) *screen.Frame {
+	f := a.spare
+	a.spare = nil
+	if f == nil || f.Cols != cols || f.Rows != rows {
+		return screen.NewFrame(cols, rows)
+	}
+	clear(f.Cells)
+	f.Cursor = screen.Cursor{}
+	return f
 }
 
 // frame draws the screen: the layers from back to front, each with its
@@ -42,7 +55,7 @@ func (a *app) render() {
 // open modal.
 func (a *app) frame() *screen.Frame {
 	size := a.hostSize()
-	f := screen.NewFrame(size.Cols, size.Rows)
+	f := a.blankFrame(size.Cols, size.Rows)
 	focused := a.focusedBlock()
 
 	const dimBorder, hotBorder = "\x1b[38;5;238m", "\x1b[32m"

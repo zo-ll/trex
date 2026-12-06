@@ -48,6 +48,7 @@ type app struct {
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout
 	prev   *screen.Frame
+	spare  *screen.Frame // an older frame, for blankFrame to use again
 	dirty  bool
 	drawn  time.Time // when the last frame was done
 	urgent bool      // the next frame does not wait for frameInterval

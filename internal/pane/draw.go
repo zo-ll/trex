@@ -81,70 +81,111 @@ func styleSGR(s *libghostty.Style) string {
 	return "\x1b[" + strings.Join(ps, ";") + "m"
 }
 
+// update brings p.rows up to date with the terminal. It reads only the rows
+// that changed since the last update: each cell takes several calls into C,
+// and a key often changes one row.
+func (p *Pane) update(ri *libghostty.RenderStateRowIterator, rc *libghostty.RenderStateRowCells) error {
+	if err := p.rs.Update(p.Term); err != nil {
+		return err
+	}
+	if err := p.rs.RowIterator(ri); err != nil {
+		return err
+	}
+	n, err := p.rs.Rows()
+	if err != nil {
+		return err
+	}
+	for len(p.rows) < int(n) {
+		p.rows = append(p.rows, nil)
+	}
+	p.rows = p.rows[:n]
+	for {
+		y, ok := ri.NextDirty()
+		if !ok {
+			break
+		}
+		if int(y) >= len(p.rows) {
+			continue
+		}
+		if err := ri.Cells(rc); err != nil {
+			return err // the rows stay dirty, so the next update reads them
+		}
+		p.rows[y] = p.readRow(p.rows[y][:0], rc)
+	}
+	return p.rs.Clean()
+}
+
+// ascii holds the text of the ASCII cells, so that they need no allocation.
+var ascii = func() (a [128]string) {
+	for i := range a {
+		a[i] = string(rune(i))
+	}
+	return a
+}()
+
+// readRow appends the cells of a row to row.
+func (p *Pane) readRow(row []screen.Cell, rc *libghostty.RenderStateRowCells) []screen.Cell {
+	for rc.Next() {
+		var c screen.Cell
+		if raw, err := rc.Raw(); err == nil {
+			wd, err := raw.Wide()
+			if err == nil && (wd == libghostty.CellWideSpacerTail || wd == libghostty.CellWideSpacerHead) {
+				c.Cont = wd == libghostty.CellWideSpacerTail
+				row = append(row, c)
+				continue
+			}
+		}
+		if b, err := rc.AppendGraphemes(p.text[:0]); err == nil {
+			p.text = b
+			if len(b) == 1 && b[0] < 128 {
+				c.Ch = ascii[b[0]]
+			} else {
+				c.Ch = string(b)
+			}
+		}
+		inverse := false
+		if styled, err := rc.HasStyling(); err != nil || styled {
+			if st, err := rc.Style(); err == nil {
+				c.SGR = styleSGR(st)
+				inverse = st.Inverse()
+			}
+		}
+		if sel, err := rc.Selected(); err == nil && sel {
+			// The selection flips inverse video, so it also shows on
+			// text that is already inverse.
+			if inverse {
+				c.SGR += "\x1b[27m"
+			} else {
+				c.SGR += "\x1b[7m"
+			}
+		}
+		row = append(row, c)
+	}
+	return row
+}
+
 // Draw draws pane p at r. For the focused pane, it sets cur to its cursor.
 func Draw(f *screen.Frame, p *Pane, r layout.Rect, ri *libghostty.RenderStateRowIterator, rc *libghostty.RenderStateRowCells, focused bool, cur *screen.Cursor) {
 	if !p.Ready() {
 		f.Text(r.X, r.Y, "connecting…", "\x1b[2m")
 		return
 	}
-	if err := p.rs.Update(p.Term); err != nil {
+	if err := p.update(ri, rc); err != nil {
 		return
 	}
-	if err := p.rs.RowIterator(ri); err != nil {
-		return
-	}
-	y := 0
-	for ri.Next() && y < r.H {
-		if err := ri.Cells(rc); err != nil {
-			break
-		}
-		x := 0
-		for rc.Next() && x < r.W {
-			var c screen.Cell
-			if raw, err := rc.Raw(); err == nil {
-				wd, err := raw.Wide()
-				switch {
-				case err != nil:
-				case wd == libghostty.CellWideSpacerTail || wd == libghostty.CellWideSpacerHead:
-					c.Cont = wd == libghostty.CellWideSpacerTail
-					f.Set(r.X+x, r.Y+y, c)
-					x++
-					continue
-				case wd == libghostty.CellWideWide && x == r.W-1:
-					// Its second cell is past the pane's edge. Drawn, it
-					// would push the cells after it, such as a border.
-					f.Set(r.X+x, r.Y+y, c)
-					x++
-					continue
-				}
-			}
-			if g, err := rc.Graphemes(); err == nil && len(g) > 0 {
-				var sb strings.Builder
-				for _, cp := range g {
-					sb.WriteRune(rune(cp))
-				}
-				c.Ch = sb.String()
-			}
-			inverse := false
-			if st, err := rc.Style(); err == nil {
-				c.SGR = styleSGR(st)
-				inverse = st.Inverse()
-			}
-			if sel, err := rc.Selected(); err == nil && sel {
-				// The selection flips inverse video, so it also shows on
-				// text that is already inverse.
-				if inverse {
-					c.SGR += "\x1b[27m"
-				} else {
-					c.SGR += "\x1b[7m"
-				}
+	for y := 0; y < min(r.H, len(p.rows)); y++ {
+		row := p.rows[y]
+		for x := 0; x < min(r.W, len(row)); x++ {
+			c := row[x]
+			if x == r.W-1 && x+1 < len(row) && row[x+1].Cont {
+				// The second cell of a wide character is past the pane's
+				// edge. Drawn, it would push the cells after it, such as a
+				// border.
+				c = screen.Cell{}
 			}
 			f.Set(r.X+x, r.Y+y, c)
-			x++
 		}
-		y++
 	}
-	_ = p.rs.SetDirty(libghostty.RenderStateDirtyFalse)
 
 	if !focused {
 		return

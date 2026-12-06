@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strconv"
 
+	"github.com/zo-ll/tide/screen"
 	"go.mitchellh.com/libghostty"
 )
 
@@ -21,7 +22,9 @@ type Pane struct {
 	Snap    []byte // snapshot bytes until the snapshot is complete
 	Term    *libghostty.Terminal
 	rs      *libghostty.RenderState
-	pending []byte // stream bytes held back because they may start a Rex APC
+	rows    [][]screen.Cell // the screen as of the last update
+	text    []byte          // scratch space of readRow
+	pending []byte          // stream bytes held back because they may start a Rex APC
 
 	ReqCols int // size last requested with terminal.resize
 	ReqRows int
