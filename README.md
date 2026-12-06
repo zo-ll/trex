@@ -11,6 +11,12 @@ terminal with [tide](https://github.com/zo-ll/tide).
 
 Status: spike. It works for daily-driver testing; see the issues for gaps.
 
+## Install
+
+Each [release](https://github.com/zo-ll/trex/releases) has static
+binaries for Linux, `trex-linux-amd64` and `trex-linux-arm64`, and their
+`SHA256SUMS`. They link musl, so they run on any Linux distribution.
+
 ## Build
 
 Needs Go, Zig 0.17 and a C compiler. `make build` builds libghostty-vt into
@@ -21,6 +27,9 @@ make build
 rex server start
 ./trex [session-label]
 ```
+
+`make release` builds the release binaries into `dist/`. It needs only Go
+and Zig: `zig cc` cross-compiles them.
 
 ## Keys
 
