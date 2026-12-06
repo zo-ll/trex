@@ -36,6 +36,9 @@ type app struct {
 	opening    map[string]pendingOpen // streams being opened, by block
 	workers    int                    // last stream worker ID handed out
 	owned      map[string]bool
+	taking     map[string]bool       // the panes that takeBack took since the last view
+	used       time.Time             // when the user last worked here
+	laidOut    string                // the window of the last relayout
 	blocks     map[string]*blockInfo // status line state of the blocks in view
 	marks      map[string]winMarks   // by window, for windows not shown
 	visited    map[string]time.Time  // by window, when the user was last in it

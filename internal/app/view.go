@@ -68,7 +68,7 @@ func (a *app) handleEvent(ev rexapi.Event) {
 
 func (a *app) applyView(v *rexapi.View) {
 	old := a.view
-	a.view = v
+	a.view, a.taking = v, nil
 	if len(v.Windows) == 0 {
 		a.sessionEnded("session has no windows")
 		return
