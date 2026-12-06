@@ -3,6 +3,8 @@ LGV_VERSION := 1.0.2
 ZIG_VERSION := 0.17
 DEPS := $(CURDIR)/.deps
 LGV_SRC := $(DEPS)/src/libghostty-vt-$(LGV_VERSION)
+# The version in the path makes a version change rebuild the release libraries.
+RELEASE_DEPS := $(DEPS)/lgv-$(LGV_VERSION)
 export PKG_CONFIG_PATH := $(DEPS)/lib/pkgconfig
 
 # Release binaries link musl statically, so they run on any Linux.
@@ -13,7 +15,7 @@ zigarch = $(if $(filter amd64,$1),x86_64,aarch64)
 ZIG_CHECK = @zig version 2>/dev/null | grep -q '^$(ZIG_VERSION)\.' || { echo "libghostty-vt needs Zig $(ZIG_VERSION).x; found: $$(zig version 2>/dev/null || echo none)"; exit 1; }
 
 .PHONY: build deps check ci release clean FORCE
-.PRECIOUS: $(DEPS)/linux-%/lib/libghostty-vt.a
+.PRECIOUS: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a
 build: $(DEPS)/lib/libghostty-vt.a
 	go build -o trex .
 
@@ -36,9 +38,9 @@ ci: $(DEPS)/lib/libghostty-vt.a
 release: $(RELEASE_ARCHES:%=dist/trex-linux-%)
 	cd dist && sha256sum $(RELEASE_ARCHES:%=trex-linux-%) > SHA256SUMS
 
-dist/trex-linux-%: $(DEPS)/linux-%/lib/libghostty-vt.a FORCE
+dist/trex-linux-%: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a FORCE
 	GOWORK=off CGO_ENABLED=1 GOOS=linux GOARCH=$* \
-	PKG_CONFIG_PATH=$(DEPS)/linux-$*/lib/pkgconfig \
+	PKG_CONFIG_PATH=$(RELEASE_DEPS)/linux-$*/lib/pkgconfig \
 	CC="zig cc -target $(call zigarch,$*)-linux-musl" \
 	go build -trimpath -ldflags '-s -w -linkmode external -extldflags "-static -s"' -o $@ .
 
@@ -50,9 +52,9 @@ $(DEPS)/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
 	$(ZIG_CHECK)
 	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast --prefix $(DEPS)
 
-$(DEPS)/linux-%/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
+$(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
 	$(ZIG_CHECK)
-	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast -Dtarget=$(call zigarch,$*)-linux-musl --prefix $(DEPS)/linux-$*
+	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast -Dtarget=$(call zigarch,$*)-linux-musl --prefix $(RELEASE_DEPS)/linux-$*
 
 clean:
 	rm -f trex
