@@ -15,7 +15,7 @@ Status: spike. It works for daily-driver testing; see the issues for gaps.
 
 Each [release](https://github.com/zo-ll/trex/releases) has static
 binaries for Linux, `trex-linux-amd64` and `trex-linux-arm64`, and their
-`SHA256SUMS`. They link musl, so they run on any Linux distribution.
+`SHA256SUMS`. `THIRD_PARTY_LICENSES` has the licenses of the software in them. They link musl, so they run on any Linux distribution.
 
 ## Build
 
@@ -179,4 +179,5 @@ own, and takes a few minutes. CI does not run it.
 
 ## License
 
-MIT
+MIT. Releases have the licenses of the included software in
+`THIRD_PARTY_LICENSES`.

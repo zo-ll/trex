@@ -21,7 +21,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - run: sha256sum trex-linux-* > SHA256SUMS
+      - run: sha256sum trex-linux-* THIRD_PARTY_LICENSES > SHA256SUMS
         working-directory: dist
       - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
         env:

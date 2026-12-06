@@ -11,7 +11,11 @@ import (
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
-const version = "0.0.1-spike"
+// version is set by the Makefile.
+var version = "dev"
+
+// Version returns the version of trex, which it also tells the server.
+func Version() string { return version }
 
 // ShellFlavor is the kind of block that runs a shell.
 const ShellFlavor = "com.superlogical.terminal.shell"

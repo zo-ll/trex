@@ -9,6 +9,10 @@ LGV_SRC := $(DEPS)/src/libghostty-vt-$(LGV_VERSION)
 # The version in the path makes a version change rebuild the release libraries.
 RELEASE_DEPS := $(DEPS)/lgv-$(LGV_VERSION)
 export PKG_CONFIG_PATH := $(DEPS)/lib/pkgconfig
+# VERSION is what trex -version prints: the tag of a release, or the last tag
+# and the commit after it. Without tags, it is only the commit.
+VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
+VERSION_FLAG := -X github.com/zo-ll/trex/internal/session.version=$(VERSION)
 
 # Release binaries link musl statically, so they run on any Linux.
 # zig cc cross-compiles them; zigarch maps a Go arch to a Zig arch.
@@ -20,7 +24,7 @@ ZIG_CHECK = @zig version 2>/dev/null | grep -q '^$(ZIG_VERSION)\.' || { echo "li
 .PHONY: build deps check ci bench release clean FORCE
 .PRECIOUS: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a
 build: $(DEPS)/lib/libghostty-vt.a
-	go build -o trex .
+	go build -ldflags '$(VERSION_FLAG)' -o trex .
 
 deps: $(DEPS)/lib/libghostty-vt.a
 
@@ -42,9 +46,15 @@ bench: build
 	go build -o .deps/bench ./bench
 	.deps/bench -trex ./trex
 
-# release builds dist/trex-linux-<arch> and dist/SHA256SUMS.
-release: $(RELEASE_ARCHES:%=dist/trex-linux-%)
-	cd dist && sha256sum $(RELEASE_ARCHES:%=trex-linux-%) > SHA256SUMS
+# release builds dist/trex-linux-<arch>, their licenses, and dist/SHA256SUMS.
+release: $(RELEASE_ARCHES:%=dist/trex-linux-%) dist/THIRD_PARTY_LICENSES
+	cd dist && sha256sum $(RELEASE_ARCHES:%=trex-linux-%) THIRD_PARTY_LICENSES > SHA256SUMS
+
+# The sources of libghostty-vt have all their parts only after a build.
+dist/THIRD_PARTY_LICENSES: FORCE
+	mkdir -p dist
+	scripts/licenses.sh $(LGV_SRC) > $@.tmp
+	mv $@.tmp $@
 
 # release-deps-<arch> builds only the library, which CI then caches.
 release-deps-%: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a
@@ -56,7 +66,7 @@ dist/trex-linux-%: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a FORCE
 	GOWORK=off CGO_ENABLED=1 GOOS=linux GOARCH=$* \
 	PKG_CONFIG_PATH=$(RELEASE_DEPS)/linux-$*/lib/pkgconfig \
 	CC="zig cc -target $(call zigarch,$*)-linux-musl" \
-	go build -a -trimpath -ldflags '-s -w -linkmode external -extldflags "-static -s"' -o $@ .
+	go build -a -trimpath -ldflags '$(VERSION_FLAG) -s -w -linkmode external -extldflags "-static -s"' -o $@ .
 
 $(LGV_SRC)/build.zig:
 	$(ZIG_CHECK)
