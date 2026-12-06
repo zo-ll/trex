@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/screen"
@@ -48,6 +49,9 @@ type app struct {
 	boxes  []layout.Box // frames of the floating layers in layout
 	prev   *screen.Frame
 	dirty  bool
+	drawn  time.Time // when the last frame was done
+	urgent bool      // the next frame does not wait for frameInterval
+	typed  bool      // a key or paste went to the focused pane, with no output since
 	// held maps each held mouse button to where its press went; its drag
 	// and release go to the same place.
 	held map[int]mouseDest

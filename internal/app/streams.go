@@ -151,6 +151,7 @@ func (a *app) handlePane(m paneMsg) {
 	}
 	// Every block streams, but only a placed pane, a new mark or a notice
 	// changes the screen; output in hidden panes must not redraw it.
+	wasReady := p.Ready()
 	output, err := p.Feed(m.data)
 	if err != nil {
 		a.status("snapshot: " + err.Error())
@@ -161,5 +162,13 @@ func (a *app) handlePane(m paneMsg) {
 	}
 	if _, shown := a.placedBlock(m.blockID); shown {
 		a.dirty = true
+		// The user waits for a pane to appear, and for the answer to a key.
+		answer := a.typed && output && m.blockID == a.focusedBlock()
+		if answer || !wasReady && p.Ready() {
+			a.urgent = true
+		}
+		if answer {
+			a.typed = false
+		}
 	}
 }

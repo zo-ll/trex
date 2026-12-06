@@ -21,6 +21,7 @@ func (a *app) handleInput(ev input.Event) {
 		return
 	case input.EventPaste:
 		if b := a.focusedBlock(); b != "" && ev.Paste != "" {
+			a.typed = true
 			a.send("block.event", map[string]any{"block_id": b,
 				"event": map[string]any{"type": "paste", "payload": map[string]any{"text": ev.Paste}}})
 		}
@@ -57,5 +58,6 @@ func (a *app) sendKey(k input.Key, prefix []string) {
 	if len(prefix) > 0 {
 		req["prefix"] = prefix
 	}
+	a.typed = true
 	a.send("client.key", req)
 }

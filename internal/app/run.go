@@ -116,12 +116,21 @@ func Run(sock, label string) error {
 
 	a.applyView(&att.View)
 	a.loadKeymap()
-	tick := time.NewTicker(16 * time.Millisecond)
-	defer tick.Stop()
+	frameTimer := time.NewTimer(time.Hour)
+	defer frameTimer.Stop()
+	var frameDue <-chan time.Time // frameTimer's channel while a frame waits, or nil
 	nameTick := time.NewTicker(nameInterval)
 	defer nameTick.Stop()
 
 	for a.quit == "" {
+		if a.dirty {
+			if wait := a.frameWait(time.Now()); wait <= 0 {
+				a.render()
+			} else if frameDue == nil {
+				frameTimer.Reset(wait)
+				frameDue = frameTimer.C
+			}
+		}
 		select {
 		case ev, ok := <-events:
 			if !ok {
@@ -153,10 +162,8 @@ func Run(sock, label string) error {
 			a.relayout()
 		case <-nameTick.C:
 			a.readNames()
-		case <-tick.C:
-			if a.dirty {
-				a.render()
-			}
+		case <-frameDue: // the top of the loop draws
+			frameDue = nil
 		}
 	}
 	// Give the terminal back first: the network cleanup below can wait

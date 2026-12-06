@@ -3,6 +3,7 @@ package app
 import (
 	"io"
 	"strings"
+	"time"
 
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/term"
@@ -10,8 +11,23 @@ import (
 	"github.com/zo-ll/trex/internal/pane"
 )
 
+// frameInterval is the shortest time between two frames while the screen
+// changes all the time.
+const frameInterval = 16 * time.Millisecond
+
+// frameWait returns how long the next frame must wait. A change after a
+// quiet time shows at once, and so does an urgent one; other changes join
+// the next frame, so heavy output does not spend its time on drawing.
+func (a *app) frameWait(now time.Time) time.Duration {
+	if a.urgent {
+		return 0
+	}
+	return frameInterval - now.Sub(a.drawn)
+}
+
 func (a *app) render() {
-	a.dirty = false
+	a.dirty, a.urgent = false, false
+	defer func() { a.drawn = time.Now() }()
 	f := a.frame()
 	var sb strings.Builder
 	term.BeginSync(&sb)
