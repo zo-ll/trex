@@ -354,7 +354,9 @@ func (a *app) drawStatus(f *tide.Frame) {
 		f.Text(start, y, right, "\x1b[33m")
 		limit = start - 1
 	}
-	x := textUpTo(f, 0, y, limit, " "+a.view.Label+" ", "\x1b[30;42m")
+	// Reverse video takes the text color from the host's background, so
+	// the label is as readable as green text in any theme.
+	x := textUpTo(f, 0, y, limit, " "+a.view.Label+" ", "\x1b[7;32m")
 	x = textUpTo(f, x, y, limit, "│ ", base)
 	for i, w := range a.view.Windows {
 		label := w.Label
