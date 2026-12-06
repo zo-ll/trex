@@ -1,6 +1,6 @@
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
-github.com/zo-ll/tide v0.1.2-0.20261205191016-117d750accff h1:/MqlCNtI54SPTenCR7Cp104o8Qyz79hHqWyUZ/0zfFI=
-github.com/zo-ll/tide v0.1.2-0.20261205191016-117d750accff/go.mod h1:j1/ShQyIudu/noEWi65fOo3TWOFbhjUmzOsnzaz24SA=
+github.com/zo-ll/tide v0.2.0 h1:nDdFs3jfVjoHPEZqI2i3TwmGeSEZf7GC2X0VDPfoBvk=
+github.com/zo-ll/tide v0.2.0/go.mod h1:j1/ShQyIudu/noEWi65fOo3TWOFbhjUmzOsnzaz24SA=
 go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990 h1:57SpZxDYJUkyNiNLLTMitUQ3mETo8dzYdDx/KTJao5c=
 go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990/go.mod h1:sx8yDvnDrQC/PzsrFfYx7ROmH8my91nz7lOxQb6sbo0=

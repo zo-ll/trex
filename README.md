@@ -110,5 +110,5 @@ shows the title of the focused pane. Marks after a window label:
 ## Developing
 
 `make check` runs what every change must pass; its integration tests need
-`rex server start`. `go.mod` pins a tide commit. To work on both, create a workspace (ignored by
+`rex server start`. `go.mod` pins a tide version. To work on both, create a workspace (ignored by
 git): `go work init . ../tide`.
