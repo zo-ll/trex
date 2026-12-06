@@ -41,6 +41,12 @@ func TestRexKey(t *testing.T) {
 		{tide.Key{Name: tide.KeyEnter}, "enter", "", "", '\r'},
 		{tide.Key{Name: tide.KeySpace}, "space", "", " ", ' '},
 	}
+	// Ctrl+alt on a shifted ASCII character sends nothing.
+	for _, k := range []tide.Key{{Rune: '<', Mods: tide.ModCtrl | tide.ModAlt}, {Rune: '#', Mods: tide.ModCtrl | tide.ModAlt | tide.ModShift}} {
+		if ev, ok := rexKey(k); ok {
+			t.Errorf("%+v: sent %+v, want nothing", k, *ev)
+		}
+	}
 	for _, c := range cases {
 		got, ok := rexKey(c.in)
 		if !ok {

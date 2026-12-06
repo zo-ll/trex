@@ -70,6 +70,14 @@ func rexKey(k tide.Key) (*keyEvent, bool) {
 		}
 	} else {
 		key, base, sh := physicalKey(k.Rune)
+		// Ctrl+alt on a shifted ASCII character, such as ctrl+alt+<,
+		// would reach programs as ESC and the character, which runs
+		// another command, such as readline's ESC <. Before #8 it was
+		// ESC and its US key; trex cannot know that key on other
+		// layouts, so it sends nothing (measured in TestCtrlChordBytes).
+		if key == "unidentified" && mods&(tide.ModCtrl|tide.ModAlt) == tide.ModCtrl|tide.ModAlt && strings.ContainsRune(shiftedASCII, k.Rune) {
+			return nil, false
+		}
 		ev.Key, ev.Unshifted = key, int(base)
 		if sh {
 			mods |= tide.ModShift
@@ -87,6 +95,10 @@ func rexKey(k tide.Key) (*keyEvent, bool) {
 	ev.Mods = mods.String()
 	return ev, true
 }
+
+// shiftedASCII holds the ASCII punctuation that a US keyboard types with
+// shift.
+const shiftedASCII = "!\"#$%&()*+:<>?@^_{|}~"
 
 // ctrlText holds the punctuation whose ctrl chords carry their text.
 const ctrlText = "/\\]"
