@@ -415,12 +415,14 @@ func TestTypedTextArrivesUnchanged(t *testing.T) {
 	var want []byte
 	want = append(want, typed...)
 	want = append(want, 0x1b, '.')
-	// The program prints the bytes it reads once it has read them all.
+	// The program prints the bytes it reads once it has read them all,
+	// and then stays: when it exits, Rex closes its block, and the screen
+	// can no longer be read.
 	if err := c.Call(ctx, "session.create", map[string]any{
 		"label": "trex-integration",
 		"initial_windows": []any{map[string]any{"layout": map[string]any{"block": map[string]any{
 			"flavor": shellFlavor, "options": map[string]any{"shell": "none", "command": []string{"/bin/sh", "-c",
-				fmt.Sprintf("stty raw -echo; head -c %d | od -An -c", len(want))}},
+				fmt.Sprintf("stty raw -echo; head -c %d | od -An -c; sleep 10", len(want))}},
 		}}}},
 	}, &created); err != nil {
 		t.Fatal(err)
