@@ -101,10 +101,17 @@ func drawPane(f *tide.Frame, p *pane, r rect, ri *libghostty.RenderStateRowItera
 		for rc.Next() && x < r.w {
 			var c tide.Cell
 			if raw, err := rc.Raw(); err == nil {
-				if wd, err := raw.Wide(); err == nil && (wd == libghostty.CellWideSpacerTail || wd == libghostty.CellWideSpacerHead) {
-					if wd == libghostty.CellWideSpacerTail {
-						c.Cont = true
-					}
+				wd, err := raw.Wide()
+				switch {
+				case err != nil:
+				case wd == libghostty.CellWideSpacerTail || wd == libghostty.CellWideSpacerHead:
+					c.Cont = wd == libghostty.CellWideSpacerTail
+					f.Set(r.x+x, r.y+y, c)
+					x++
+					continue
+				case wd == libghostty.CellWideWide && x == r.w-1:
+					// Its second cell is past the pane's edge. Drawn, it
+					// would push the cells after it, such as a border.
 					f.Set(r.x+x, r.y+y, c)
 					x++
 					continue

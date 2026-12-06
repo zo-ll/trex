@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zo-ll/tide"
@@ -166,6 +168,13 @@ func floatingApp(t *testing.T, focused string) *app {
 	a.view.Windows[0].WindowID = "w"
 	a.view.Windows[0].FocusedBlockID = focused
 	a.relayout()
+	withRenderer(t, a)
+	return a
+}
+
+// withRenderer gives a test app what frame needs to draw panes.
+func withRenderer(t *testing.T, a *app) {
+	t.Helper()
 	var err error
 	if a.ri, err = libghostty.NewRenderStateRowIterator(); err != nil {
 		t.Fatal(err)
@@ -174,7 +183,51 @@ func floatingApp(t *testing.T, focused string) *app {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { a.ri.Close(); a.rc.Close() })
-	return a
+}
+
+// screenRow writes a frame to a terminal, as the host gets it, and
+// returns what that terminal shows in row y, one string per cell.
+func screenRow(t *testing.T, f *tide.Frame, y int) []string {
+	t.Helper()
+	var sb strings.Builder
+	f.Flush(&sb, nil)
+	term, err := libghostty.NewTerminal(libghostty.WithSize(uint16(f.Cols), uint16(f.Rows)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.VTWrite([]byte(sb.String()))
+	rs, err := libghostty.NewRenderState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+	a := &app{}
+	withRenderer(t, a)
+	if err := rs.Update(term); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.RowIterator(a.ri); err != nil {
+		t.Fatal(err)
+	}
+	var row []string
+	for i := 0; a.ri.Next(); i++ {
+		if i != y {
+			continue
+		}
+		if err := a.ri.Cells(a.rc); err != nil {
+			t.Fatal(err)
+		}
+		for a.rc.Next() {
+			g, _ := a.rc.Graphemes()
+			var cell strings.Builder
+			for _, cp := range g {
+				cell.WriteRune(rune(cp))
+			}
+			row = append(row, cell.String())
+		}
+	}
+	return row
 }
 
 // A floating layer in front of the focused pane hides the pane's cursor,
@@ -305,5 +358,22 @@ func TestDragCursorHiddenWhileFocusMoves(t *testing.T) {
 	}
 	if a.frame().Cursor.Visible {
 		t.Fatal("after the focus moved, the copy cursor shows through the layer")
+	}
+}
+
+// A wide glyph whose second cell is past the pane's right edge is not
+// drawn, so the border next to the pane stays in its column on the host.
+func TestWideGlyphAtPaneEdgeKeepsTheBorder(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.sizeHook = func() tide.Size { return tide.Size{Cols: 80, Rows: 25} }
+	a.relayout()
+	withRenderer(t, a)
+	edge := a.layout[0].r.w // the border column right of "left"
+	p := testPane(t, fmt.Sprintf("\x1b[1;%dH界", edge))
+	p.blockID = "left"
+	a.panes["left"] = p
+	row := screenRow(t, a.frame(), 0)
+	if row[edge] != "┃" {
+		t.Fatalf("host row 0 has %q at the border column %d: %q", row[edge], edge, row[edge-2:edge+3])
 	}
 }
