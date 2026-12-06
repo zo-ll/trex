@@ -41,6 +41,10 @@ ci: $(DEPS)/lib/libghostty-vt.a
 release: $(RELEASE_ARCHES:%=dist/trex-linux-%)
 	cd dist && sha256sum $(RELEASE_ARCHES:%=trex-linux-%) > SHA256SUMS
 
+# release-deps-<arch> builds only the library, which CI then caches.
+release-deps-%: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a
+	@:
+
 # Go does not hash the contents of C libraries, so its build cache can hold
 # a binary linked with an older libghostty-vt. -a makes Go rebuild it.
 dist/trex-linux-%: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a FORCE

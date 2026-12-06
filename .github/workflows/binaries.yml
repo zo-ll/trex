@@ -1,0 +1,47 @@
+# Builds the release binaries. CI runs it to check them, and the release
+# workflow publishes what it uploads.
+name: Binaries
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - id: lgv
+        run: echo "version=$(sed -n 's/^LGV_VERSION := //p' Makefile)" >> "$GITHUB_OUTPUT"
+      - id: deps
+        uses: actions/cache/restore@v6
+        with:
+          path: .deps
+          key: deps-release-${{ matrix.arch }}-lgv-${{ steps.lgv.outputs.version }}-zig-${{ env.ZIG_VERSION }}
+      - run: make release-deps-${{ matrix.arch }}
+      # Save the library now, so a later failure does not lose it.
+      - if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - run: make dist/trex-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: trex-linux-${{ matrix.arch }}
+          path: dist/trex-linux-${{ matrix.arch }}
+          if-no-files-found: error
