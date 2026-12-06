@@ -37,6 +37,7 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"pane.focus", map[string]any{"direction": "up"}, "session.focus_direction up"},
 		{"client.tab.previous", nil, "session.focus_previous_window"},
 		{"client.tab.next", nil, "session.focus_next_window"},
+		{"window.focus", map[string]any{"number": 1.0}, "session.focus_window w"},
 		{"window.new", nil, "session.new_window"},
 		{"window.rename", nil, "session.set_window_label"},
 		{"window.close", nil, "session.close_window"},
@@ -71,6 +72,8 @@ func TestActionsSendTheirRequests(t *testing.T) {
 					g += fmt.Sprint(" ", s.payload["direction"], " ", s.payload["ratio"])
 				case "session.focus_direction":
 					g += fmt.Sprint(" ", s.payload["direction"])
+				case "session.focus_window":
+					g += fmt.Sprint(" ", s.payload["window_id"])
 				}
 				got = append(got, g)
 			}
@@ -235,4 +238,18 @@ func TestReadmeKeysMatchBindings(t *testing.T) {
 		return
 	}
 	t.Fatalf("README key section is out of date; run: go test -run Readme -update\n--- got\n%s\n--- want\n%s", got, want)
+}
+
+func TestFocusWindowByNumber(t *testing.T) {
+	a, log := twoWindows(t)
+	for _, n := range []any{0.0, 3.0, -1.0, nil, "2"} {
+		a.focusWindow(map[string]any{"number": n})
+	}
+	if count(*log, "session.focus_window") != 0 {
+		t.Fatalf("sent %v for numbers that no window has", *log)
+	}
+	a.focusWindow(map[string]any{"number": 2.0})
+	if got := (*log)[len(*log)-1]; got.method != "session.focus_window" || got.payload["window_id"] != a.view.Windows[1].WindowID {
+		t.Fatalf("sent %v, want the second window", got)
+	}
 }

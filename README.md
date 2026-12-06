@@ -90,6 +90,7 @@ Actions that `init.lua` can bind:
 | `session.pick` | Switch Session… |  |
 | `session.rename` | Rename Session… |  |
 | `window.close` | Close Window… |  |
+| `window.focus` | Focus Window | `number`: the window's number on the status line, from 1 |
 | `window.new` | New Window |  |
 | `window.rename` | Rename Window… |  |
 

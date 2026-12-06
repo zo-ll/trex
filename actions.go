@@ -15,6 +15,7 @@ var actions = map[string]action{
 	"client.tab.previous": {"Previous Window", func(a *app, _ map[string]any) { a.send("session.focus_previous_window", map[string]any{"wrap": true}) }},
 	"client.tab.next":     {"Next Window", func(a *app, _ map[string]any) { a.send("session.focus_next_window", map[string]any{"wrap": true}) }},
 	"window.new":          {"New Window", func(a *app, _ map[string]any) { a.send("session.new_window", map[string]any{"layout": newBlock()}) }},
+	"window.focus":        {"Focus Window", (*app).focusWindow},
 	"window.rename":       {"Rename Window…", func(a *app, _ map[string]any) { a.renameWindow() }},
 	"window.close":        {"Close Window…", func(a *app, _ map[string]any) { a.closeWindow() }},
 	"session.pick":        {"Switch Session…", func(a *app, _ map[string]any) { a.pickSession() }},
@@ -28,8 +29,9 @@ var actions = map[string]action{
 // actionArgs describes the arguments of the actions that take some, for
 // the README.
 var actionArgs = map[string]string{
-	"pane.split": "`direction`: `right` or `down`; `size`: the new pane's share in percent, 50 if left out",
-	"pane.focus": "`direction`: `left`, `down`, `up` or `right`",
+	"pane.split":   "`direction`: `right` or `down`; `size`: the new pane's share in percent, 50 if left out",
+	"pane.focus":   "`direction`: `left`, `down`, `up` or `right`",
+	"window.focus": "`number`: the window's number on the status line, from 1",
 }
 
 // splitPane splits the focused pane. direction is right (side by side) or
@@ -53,6 +55,15 @@ func (a *app) splitPane(args map[string]any) {
 func (a *app) focusPane(args map[string]any) {
 	if d, ok := args["direction"].(string); ok {
 		a.send("session.focus_direction", map[string]any{"direction": d})
+	}
+}
+
+// focusWindow shows the window with the given number on the status line.
+// A number that no window has does nothing.
+func (a *app) focusWindow(args map[string]any) {
+	n, _ := args["number"].(float64) // JSON numbers decode as float64
+	if i := int(n) - 1; i >= 0 && i < len(a.view.Windows) {
+		a.send("session.focus_window", map[string]any{"window_id": a.view.Windows[i].WindowID})
 	}
 }
 
