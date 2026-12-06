@@ -114,8 +114,8 @@ func Run(sock, label string) error {
 	frameTimer := time.NewTimer(time.Hour)
 	defer frameTimer.Stop()
 	var frameDue <-chan time.Time // frameTimer's channel while a frame waits, or nil
-	nameTick := time.NewTicker(nameInterval)
-	defer nameTick.Stop()
+	slowTick := time.NewTicker(nameInterval)
+	defer slowTick.Stop()
 
 	for a.quit == "" {
 		if a.dirty {
@@ -155,8 +155,11 @@ func Run(sock, label string) error {
 			a.finishReconnect(res)
 		case <-resize:
 			a.relayout()
-		case <-nameTick.C:
+		case <-slowTick.C:
 			a.readNames()
+			a.findIdle()
+		case <-a.idleWork():
+			a.idleStep()
 		case <-frameDue: // the top of the loop draws
 			frameDue = nil
 		}

@@ -135,6 +135,7 @@ The files of `app`:
 | Keys and mouse | `input.go`, `keymap.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `clipboard.go`, `modal.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go` |
+| Work while idle | `idle.go` |
 
 ## Developing
 

@@ -76,6 +76,7 @@ type app struct {
 	sizeHook func() term.Size
 
 	renderer *pane.Renderer
+	idle     []string // quiet panes with scrollback to compress
 }
 
 // control returns the current control connection. Stream goroutines call

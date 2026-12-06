@@ -25,6 +25,8 @@ type Pane struct {
 	rows    [][]screen.Cell // the screen as of the last update
 	pending []byte          // stream bytes held back because they may start a Rex APC
 
+	compress compression
+
 	ReqCols int // size last requested with terminal.resize
 	ReqRows int
 	Cancel  func()
@@ -135,6 +137,7 @@ func (p *Pane) Feed(data []byte) (output bool, err error) {
 		if err != nil {
 			return false, err
 		}
+		_ = d.SetCompressHistory(true) // only saves memory, see compress.go
 		term, err := d.Decode()
 		d.Close()
 		if err != nil {
