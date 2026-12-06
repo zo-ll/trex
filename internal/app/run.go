@@ -115,7 +115,7 @@ func Run(sock, label string) error {
 	in := input.NewInput(os.Stdin)
 	events := in.Events()
 
-	a.used = time.Now()
+	a.actedAt = time.Now()
 	a.applyView(&att.View)
 	a.loadKeymap()
 	term.QueryColors(a.out)

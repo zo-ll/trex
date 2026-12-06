@@ -30,14 +30,14 @@ func (a *app) relayout() {
 		// A pane that the user opens in another client belongs to that one.
 		// This client then only gets in line for it.
 		mode := "request"
-		if a.inUse() {
+		if a.acted() {
 			mode = "take"
 		}
 		a.send("session.own_block", map[string]any{"block_ids": claim, "mode": mode})
 	}
 	if w.WindowID != a.laidOut {
 		a.laidOut = w.WindowID
-		if a.inUse() {
+		if a.acted() {
 			a.takeBack() // the user switched to this window
 		}
 	}

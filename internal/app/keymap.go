@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -82,6 +83,7 @@ func (a *app) perform(b rexapi.Binding, keys []input.Key) {
 	case ok:
 		act.run(a, b.Args)
 	case b.Action == forward:
+		a.actedAt = time.Now() // as in serverAction
 		a.sendKey(keys[len(keys)-1], b.Keys[:len(b.Keys)-1])
 	default:
 		a.serverAction(b.Action, b.Args)
@@ -92,6 +94,7 @@ func (a *app) perform(b rexapi.Binding, keys []input.Key) {
 // focused block. A config file action may ask trex to perform its own
 // actions afterwards.
 func (a *app) serverAction(name string, args map[string]any) {
+	a.actedAt = time.Now() // it can open panes and change the window
 	req := map[string]any{"action": name, "origin": "key", "session_id": a.sid}
 	if args != nil {
 		req["args"] = args

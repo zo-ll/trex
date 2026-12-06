@@ -41,7 +41,7 @@ func TestTakeBackPanesOnUse(t *testing.T) {
 	}
 
 	*log = nil
-	a.used = time.Time{} // some time ago
+	a.actedAt = time.Time{} // some time ago
 	a.applyView(ownedBy(a, "you"))
 	a.handleInput(input.Event{Kind: input.EventMouse, Mouse: input.Mouse{Button: 3, Press: true, Motion: true}})
 	a.applyView(ownedBy(a, "you"))
@@ -62,15 +62,22 @@ func TestTakeBackPanesOnUse(t *testing.T) {
 		a.applyView(v)
 	}
 	*log = nil
+	show("w2") // after typed text only
+	if n := count(*log, own); n != 0 {
+		t.Errorf("%d claims after a switch in the other client", n)
+	}
+	show("w")
+	a.focusWindow(map[string]any{"number": 2.0})
+	*log = nil
 	show("w2")
 	if n := count(*log, own); n != 1 {
 		t.Errorf("%d claims after a switch by the user", n)
 	}
 	*log = nil
-	a.used = time.Time{}
+	a.actedAt = time.Time{}
 	show("w")
 	if n := count(*log, own); n != 0 {
-		t.Errorf("%d claims after a switch in the other client", n)
+		t.Errorf("%d claims after a later switch in the other client", n)
 	}
 }
 
@@ -81,7 +88,7 @@ func TestNewPanesOfOtherClients(t *testing.T) {
 		want string
 	}{{time.Now(), "take"}, {time.Time{}, "request"}} {
 		a, log := twoWindows(t)
-		a.used = c.used
+		a.actedAt = c.used
 		delete(a.owned, "left")
 		a.relayout()
 		if n := count(*log, own); n != 1 || (*log)[0].payload["mode"] != c.want {

@@ -115,6 +115,10 @@ func (a *app) followStacks(old *rexapi.View) {
 				a.expectChange(w.WindowID)
 				a.repairStack(w, nil)
 			}
+		case st != nil && time.Now().After(st.until) && len(gained)+len(lost) == 0 && layout.IsMasterStack(tiled):
+			// The same panes with other sizes: the user resized them in
+			// another client.
+			st.share, st.resized = tiled.Split.Ratio, layout.EvenStack(tiled.Split.After, 0) != nil
 		case st != nil && !st.resized && len(blocks) > 1 && time.Now().After(st.until):
 			delete(a.stacks, w.WindowID) // someone chose another layout
 		}

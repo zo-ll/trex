@@ -64,7 +64,9 @@ func (a *app) bindInModes(keys []input.Key) bool {
 	for i := len(a.modes) - 1; i >= 0; i-- {
 		m := a.modes[i]
 		if b := a.findBinding(m.name, keys); b != nil {
-			if m.once && len(b.Keys) == len(keys) {
+			// client.mode.exit leaves this mode by itself, if it is the last one.
+			exits := b.Action == "client.mode.exit" && i == len(a.modes)-1
+			if m.once && len(b.Keys) == len(keys) && !exits {
 				a.modes = slices.Delete(a.modes, i, i+1) // before its action enters another one
 				a.dirty = true
 			}
@@ -76,9 +78,16 @@ func (a *app) bindInModes(keys []input.Key) bool {
 			return true
 		}
 		info := a.modeInfo[m.name]
-		if info.Exclusive || slices.ContainsFunc(info.Blocked, func(b []string) bool {
-			return len(b) == len(keys) && startsWith(b, keys)
-		}) {
+		for _, b := range info.Blocked {
+			if len(b) >= len(keys) && startsWith(b, keys) {
+				if len(b) > len(keys) { // wait for the rest, as for a binding
+					a.pending = keys
+					a.dirty = true
+				}
+				return true
+			}
+		}
+		if info.Exclusive {
 			return true
 		}
 	}
@@ -109,8 +118,9 @@ func (a *app) resizePane(args map[string]any) {
 	if w == nil || w.ZoomedBlockID != "" {
 		return // a zoomed pane has no border
 	}
+	size := a.hostSize()
 	for _, l := range w.Layers {
-		r, split := layout.MoveDivider(l.Layout, w.FocusedBlockID, dir, amount)
+		r, split := layout.MoveDivider(l.Layout, w.FocusedBlockID, dir, amount, size.Cols, size.Rows-1)
 		if split == nil {
 			continue
 		}

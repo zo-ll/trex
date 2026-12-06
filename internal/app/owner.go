@@ -52,9 +52,11 @@ func (a *app) takeBack() {
 	}
 }
 
-// recentUse is how long after a key a pane or window that shows up counts as the
-// user's choice. All clients of a session show the same window.
-const recentUse = 300 * time.Millisecond
+// recentAction is how long after an action of the user a pane or window that
+// shows up counts as its effect. All clients of a session show the same window.
+const recentAction = 300 * time.Millisecond
 
-// inUse reports whether the user worked here just now. The start counts too.
-func (a *app) inUse() bool { return time.Since(a.used) < recentUse }
+// acted reports whether the user just did something here that can open a pane
+// or change the window. Typed text does not count: the change can then come from
+// another client. The start of trex counts.
+func (a *app) acted() bool { return time.Since(a.actedAt) < recentAction }

@@ -283,6 +283,24 @@ func TestStackKeepsResizedMaster(t *testing.T) {
 	}
 }
 
+// The same with a resize in another client.
+func TestStackKeepsMasterOfOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	for range 2 {
+		s.a.splitPane(nil)
+		s.settle()
+	}
+	s.a.stacks[s.a.view.Windows[0].WindowID].until = time.Time{} // some time later
+	p := s.panes(0)
+	s.call("session.resize_pane", map[string]any{"before_block_id": p[0], "after_block_id": p[1], "direction": "horizontal", "ratio": .65})
+	s.settle()
+	s.a.splitPane(nil)
+	s.settle()
+	if tiled := s.a.view.Windows[0].Tiled(); !layout.IsExact(tiled, .65) {
+		t.Errorf("the master has the share %v, want 0.65", tiled.Split.Ratio)
+	}
+}
+
 // TestMasterStackOnServer runs pane.split and closes panes on a real server,
 // and checks the layout that the server has after each step.
 func TestMasterStackOnServer(t *testing.T) {

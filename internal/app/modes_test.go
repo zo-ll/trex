@@ -117,3 +117,37 @@ func TestReloadEndsMode(t *testing.T) {
 		t.Errorf("after the reload: %q", got)
 	}
 }
+
+// client.mode.exit in a mode for one key leaves only that mode. An action that
+// enters a mode there still does.
+func TestExitInOnceMode(t *testing.T) {
+	a, log := modeApp(t, false)
+	a.bindings = append(a.bindings,
+		rexapi.Binding{Mode: "more", Keys: []string{"q"}, Action: "client.mode.exit"},
+		rexapi.Binding{Mode: "more", Keys: []string{"r"}, Action: "client.mode.enter", Args: map[string]any{"name": "resize"}})
+	typed(a, log, alt('r'))
+	a.enterMode(map[string]any{"name": "more", "once": true})
+	if got := typed(a, log, r('q'), r('x')); got != "" || a.modeName() != "resize" {
+		t.Errorf("after the exit: mode %q, sent %q", a.modeName(), got)
+	}
+	a.exitAllModes()
+	a.enterMode(map[string]any{"name": "more", "once": true})
+	typed(a, log, r('r'))
+	if a.modeName() != "resize" || len(a.modes) != 1 {
+		t.Errorf("after the enter: modes %v", a.modes)
+	}
+}
+
+func TestBlockedSequence(t *testing.T) {
+	a, log := modeApp(t, false)
+	info := a.modeInfo["more"]
+	info.Blocked = [][]string{{"d", "d"}}
+	a.modeInfo["more"] = info
+	typed(a, log, alt('w'))
+	if got := typed(a, log, r('d'), r('d')); got != "" || len(a.pending) != 0 {
+		t.Errorf("the blocked keys sent %q", got)
+	}
+	if got := typed(a, log, r('x')); got != "client.key" {
+		t.Errorf("another key sent %q", got)
+	}
+}
