@@ -478,7 +478,9 @@ func odBytes(out string) []byte {
 // as text, which the Rex API docs do not describe: Rex builds the legacy
 // control byte from that text, so a program without the kitty keyboard
 // protocol reads 0x1f for ctrl+/, 0x1d for ctrl+] and 0x1c for ctrl+\,
-// and a program with it reads the CSI u of each.
+// and a program with it reads the CSI u of each. A chord with no legacy
+// control byte, such as ctrl+. or ctrl+shift+/, reaches a program
+// without the protocol as nothing.
 func TestCtrlPunctuationBytes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -487,9 +489,17 @@ func TestCtrlPunctuationBytes(t *testing.T) {
 		t.Skipf("no server: %v", err)
 	}
 	defer c.Close()
-	for _, tc := range []struct{ name, setup, want string }{
-		{"no kitty", "", "1f 1d 1c"},
-		{"kitty", `printf '\033[>1u'; `, "1b 5b 34 37 3b 35 75 1b 5b 39 33 3b 35 75 1b 5b 39 32 3b 35 75"},
+	ctrl := func(r rune) tide.Key { return tide.Key{Rune: r, Mods: tide.ModCtrl} }
+	bytesOf := []tide.Key{ctrl('/'), ctrl(']'), ctrl('\\')}
+	for _, tc := range []struct {
+		name, setup string
+		keys        []tide.Key
+		want        string
+	}{
+		{"no kitty", "", bytesOf, "1f 1d 1c"},
+		{"kitty", `printf '\033[>1u'; `, bytesOf, "1b 5b 34 37 3b 35 75 1b 5b 39 33 3b 35 75 1b 5b 39 32 3b 35 75"},
+		// Chords with no legacy control byte send nothing, then x.
+		{"no byte", "", []tide.Key{ctrl('.'), ctrl('è'), {Rune: '/', Mods: tide.ModCtrl | tide.ModShift}, {Rune: 'x'}}, "78"},
 	} {
 		var created struct {
 			SessionID      string `json:"session_id"`
@@ -513,8 +523,8 @@ func TestCtrlPunctuationBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(500 * time.Millisecond)
-		for _, r := range "/]\\" {
-			ev, _ := rexKey(tide.Key{Rune: r, Mods: tide.ModCtrl})
+		for _, k := range tc.keys {
+			ev, _ := rexKey(k)
 			if err := c.Call(ctx, "client.key", map[string]any{"session_id": sid, "key": ev}, nil); err != nil {
 				t.Fatal(err)
 			}
