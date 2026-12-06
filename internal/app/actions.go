@@ -17,29 +17,35 @@ var actions = map[string]action{
 	"pane.split":          {"Split Pane", (*app).splitPane},
 	"pane.close":          {"Close Pane", func(a *app, _ map[string]any) { a.closePane() }},
 	"pane.zoom":           {"Zoom Pane", func(a *app, _ map[string]any) { a.send("session.zoom_block", map[string]any{}) }},
+	"pane.resize":         {"Resize Pane", (*app).resizePane},
 	"pane.focus":          {"Focus Pane", (*app).focusPane},
 	"client.tab.previous": {"Previous Window", func(a *app, _ map[string]any) { a.send("session.focus_previous_window", map[string]any{"wrap": true}) }},
 	"client.tab.next":     {"Next Window", func(a *app, _ map[string]any) { a.send("session.focus_next_window", map[string]any{"wrap": true}) }},
 	"window.new": {"New Window", func(a *app, _ map[string]any) {
 		a.send("session.new_window", map[string]any{"layout": a.newShell()})
 	}},
-	"window.focus":    {"Focus Window", (*app).focusWindow},
-	"window.rename":   {"Rename Window…", func(a *app, _ map[string]any) { a.renameWindow() }},
-	"window.close":    {"Close Window…", func(a *app, _ map[string]any) { a.closeWindow() }},
-	"session.pick":    {"Switch Session…", func(a *app, _ map[string]any) { a.pickSession() }},
-	"session.new":     {"New Session…", func(a *app, _ map[string]any) { a.newSession() }},
-	"session.rename":  {"Rename Session…", func(a *app, _ map[string]any) { a.renameSession() }},
-	"session.destroy": {"Destroy Session…", func(a *app, _ map[string]any) { a.destroySession() }},
-	"copy.enter":      {"Copy Mode", func(a *app, _ map[string]any) { a.enterCopy() }},
-	"client.detach":   {"Detach", func(a *app, _ map[string]any) { a.quit = "detached" }},
+	"window.focus":         {"Focus Window", (*app).focusWindow},
+	"window.rename":        {"Rename Window…", func(a *app, _ map[string]any) { a.renameWindow() }},
+	"window.close":         {"Close Window…", func(a *app, _ map[string]any) { a.closeWindow() }},
+	"session.pick":         {"Switch Session…", func(a *app, _ map[string]any) { a.pickSession() }},
+	"session.new":          {"New Session…", func(a *app, _ map[string]any) { a.newSession() }},
+	"session.rename":       {"Rename Session…", func(a *app, _ map[string]any) { a.renameSession() }},
+	"session.destroy":      {"Destroy Session…", func(a *app, _ map[string]any) { a.destroySession() }},
+	"copy.enter":           {"Copy Mode", func(a *app, _ map[string]any) { a.enterCopy() }},
+	"client.mode.enter":    {"Enter Mode", (*app).enterMode},
+	"client.mode.exit":     {"Exit Mode", func(a *app, _ map[string]any) { a.exitMode() }},
+	"client.mode.exit_all": {"Exit All Modes", func(a *app, _ map[string]any) { a.exitAllModes() }},
+	"client.detach":        {"Detach", func(a *app, _ map[string]any) { a.quit = "detached" }},
 }
 
 // actionArgs describes the arguments of the actions that take some, for
 // the README.
 var actionArgs = map[string]string{
-	"pane.split":   "`layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients",
-	"pane.focus":   "`direction`: `left`, `down`, `up` or `right`",
-	"window.focus": "`number`: the window's number on the status line, from 1",
+	"pane.split":        "`layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients",
+	"pane.focus":        "`direction`: `left`, `down`, `up` or `right`",
+	"pane.resize":       "`direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out",
+	"client.mode.enter": "`name`: the mode; `once`: leave it after one key, `false` if left out",
+	"window.focus":      "`number`: the window's number on the status line, from 1",
 }
 
 // splitPane makes a new pane. The layout says where it goes: master-stack, the

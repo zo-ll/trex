@@ -93,18 +93,18 @@ func TestArrange(t *testing.T) {
 		"b": {{"m", "b", SideBySide, true, .5}, {"a", "b", Stacked, true, 1.0 / 3}, {"c", "b", Stacked, false, .5}},
 		"c": {{"m", "c", SideBySide, true, .5}, {"a", "c", Stacked, true, 1.0 / 3}, {"b", "c", Stacked, true, .5}},
 	} {
-		if got := Arrange(blocks, fixed, 0); !reflect.DeepEqual(got, want) {
+		if got := Arrange(blocks, fixed, .5, 0); !reflect.DeepEqual(got, want) {
 			t.Errorf("around %s: got %v, want %v", fixed, got, want)
 		}
 	}
-	if got := Arrange([]string{"m"}, "m", 1); got != nil {
+	if got := Arrange([]string{"m"}, "m", .5, 1); got != nil {
 		t.Errorf("one pane moves: %v", got)
 	}
 }
 
 func TestIsExact(t *testing.T) {
 	m, a, b := leaf("m"), leaf("a"), leaf("b")
-	if !IsExact(node(SideBySide, .5, m, node(Stacked, .5, a, b))) {
+	if !IsExact(node(SideBySide, .5, m, node(Stacked, .5, a, b)), .5) {
 		t.Error("the layout of trex is not exact")
 	}
 	for name, n := range map[string]*rexapi.Node{
@@ -112,11 +112,11 @@ func TestIsExact(t *testing.T) {
 		"uneven stack":   node(SideBySide, .5, m, node(Stacked, .7, a, b)),
 		"one pane":       m,
 	} {
-		if IsExact(n) {
+		if IsExact(n, .5) {
 			t.Errorf("%s is exact", name)
 		}
 	}
-	got := Resizes(node(SideBySide, .7, m, a), 1)
+	got := Resizes(node(SideBySide, .7, m, a), .5, 1)
 	if want := []Resize{{"m", "a", SideBySide, .5}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("resizes %v, want %v", got, want)
 	}

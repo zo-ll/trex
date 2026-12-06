@@ -79,11 +79,15 @@ Actions that `init.lua` can bind:
 | Action | What it does | Arguments |
 | --- | --- | --- |
 | `client.detach` | Detach |  |
+| `client.mode.enter` | Enter Mode | `name`: the mode; `once`: leave it after one key, `false` if left out |
+| `client.mode.exit` | Exit Mode |  |
+| `client.mode.exit_all` | Exit All Modes |  |
 | `client.tab.next` | Next Window |  |
 | `client.tab.previous` | Previous Window |  |
 | `copy.enter` | Copy Mode |  |
 | `pane.close` | Close Pane |  |
 | `pane.focus` | Focus Pane | `direction`: `left`, `down`, `up` or `right` |
+| `pane.resize` | Resize Pane | `direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out |
 | `pane.split` | Split Pane | `layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients |
 | `pane.zoom` | Zoom Pane |  |
 | `session.destroy` | Destroy Session… |  |
@@ -111,6 +115,22 @@ Actions that `init.lua` can bind:
 ```lua
 rex.bind("alt+q>p>n", "pane.split")
 rex.bind("alt+q>p>v", "pane.split", { layout = "vertical", size = 30 })
+```
+
+`pane.resize` moves a border of the focused pane. trex keeps the width that you
+give the master when panes come and go, until you detach.
+
+## Key modes
+
+In a [key mode](https://www.superlogical.com/rex/docs/customize/key-modes), keys
+have another meaning until you press Escape. The status line shows its name.
+With this mode, `alt+q p r` starts to resize:
+
+```lua
+rex.mode("resize", { exclusive = true })
+rex.bind("alt+q>p>r", "client.mode.enter", { name = "resize" })
+rex.bind("resize/h", "pane.resize", { direction = "left" })
+rex.bind("resize/l", "pane.resize", { direction = "right" })
 ```
 
 ## Colors
@@ -161,7 +181,7 @@ The files of `app`:
 | --- | --- |
 | Start and main loop | `run.go`, `app.go` |
 | Server events, sessions and connection | `view.go`, `sessions.go`, `streams.go`, `reconnect.go`, `perform.go` |
-| Keys and mouse | `input.go`, `keymap.go`, `actions.go`, `mouse.go` |
+| Keys and mouse | `input.go`, `keymap.go`, `modes.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |

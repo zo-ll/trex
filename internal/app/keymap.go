@@ -24,19 +24,36 @@ func (a *app) bindKey(k input.Key) bool {
 	if len(keys) > 1 {
 		a.dirty = true
 	}
-	for _, b := range a.bindings {
-		if b.Mode != "" || len(b.Keys) < len(keys) || !startsWith(b.Keys, keys) || !a.canPerform(b.Action) {
-			continue
-		}
-		if len(b.Keys) > len(keys) {
-			a.pending = keys
-			a.dirty = true
-			return true
-		}
-		a.perform(b, keys)
+	if a.bindInModes(keys) {
+		return true
+	}
+	if b := a.findBinding("", keys); b != nil {
+		a.runBinding(b, keys)
 		return true
 	}
 	return len(keys) > 1 // a key that no sequence continues ends it, and goes nowhere
+}
+
+// findBinding returns the binding of a mode, or outside every mode for "", that
+// decides about the typed keys: they are its keys, or the first of them.
+func (a *app) findBinding(mode string, keys []input.Key) *rexapi.Binding {
+	for i := range a.bindings {
+		b := &a.bindings[i]
+		if b.Mode == mode && len(b.Keys) >= len(keys) && startsWith(b.Keys, keys) && a.canPerform(b.Action) {
+			return b
+		}
+	}
+	return nil
+}
+
+// runBinding performs a binding, or waits for the rest of its keys.
+func (a *app) runBinding(b *rexapi.Binding, keys []input.Key) {
+	if len(b.Keys) > len(keys) {
+		a.pending = keys
+		a.dirty = true
+		return
+	}
+	a.perform(*b, keys)
 }
 
 // startsWith reports whether the binding keys start with the typed keys.
@@ -155,6 +172,7 @@ func (a *app) loadKeymap() {
 // the last one, or clears that.
 func (a *app) applyKeymap(km *rexapi.Keymap) {
 	a.bindings, a.keymapHash = km.Bindings, km.Config.Hash
+	a.setModes(km.Modes)
 	a.serverActions = map[string]bool{}
 	for _, act := range km.Actions {
 		a.serverActions[act.Name] = true

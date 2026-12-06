@@ -23,6 +23,24 @@ type stack struct {
 	// until is how long other layouts can show up, because trex's own changes
 	// arrive one by one. After that, another layout is someone's choice.
 	until time.Time
+	// share is the width that the user gave the master with pane.resize, or 0.
+	// resized: the panes of the stack have other heights, until a pane comes or
+	// goes.
+	share   float64
+	resized bool
+}
+
+// masterShare is the share of the master in window id.
+func (a *app) masterShare(id string) float64 {
+	if st := a.stacks[id]; st != nil && !st.manual && st.share != 0 {
+		return st.share
+	}
+	return layout.MasterShare
+}
+
+// expectChange marks a window as a master and stack that trex changes now.
+func (a *app) expectChange(id string) {
+	a.stacks[id] = &stack{until: time.Now().Add(settleTime), share: a.masterShare(id)}
 }
 
 const settleTime = 2 * time.Second
@@ -40,15 +58,16 @@ func (a *app) newPane() {
 		tiled := w.Tiled()
 		if blocks := layout.Blocks(tiled); len(blocks) > 0 {
 			split["anchor_id"] = blocks[len(blocks)-1]
+			share := a.masterShare(w.WindowID)
 			switch {
 			case len(blocks) == 1:
-				split["direction"], split["ratio"] = layout.SideBySide, layout.MasterShare
+				split["direction"], split["ratio"] = layout.SideBySide, share
 			case layout.IsMasterStack(tiled):
-				a.resizeSplits(layout.Resizes(tiled, 1))
+				a.resizeSplits(layout.Resizes(tiled, share, 1))
 			default:
-				a.arrange(layout.Arrange(blocks, w.FocusedBlockID, 1))
+				a.arrange(layout.Arrange(blocks, w.FocusedBlockID, share, 1))
 			}
-			a.stacks[w.WindowID] = &stack{until: time.Now().Add(settleTime)}
+			a.expectChange(w.WindowID)
 		}
 	}
 	a.splitting++
@@ -83,20 +102,20 @@ func (a *app) followStacks(old *rexapi.View) {
 		}
 		switch {
 		case added:
-			a.stacks[w.WindowID] = &stack{until: time.Now().Add(settleTime)}
+			a.expectChange(w.WindowID)
 			a.repairStack(w, gained)
 		case st != nil && st.manual:
-		case layout.IsExact(tiled):
+		case layout.IsExact(tiled, a.masterShare(w.WindowID)):
 			if st == nil {
 				a.stacks[w.WindowID] = &stack{}
 			}
 		case st != nil && len(lost) > 0:
 			// Of several clients, only the one that owns the panes does it.
 			if len(blocks) > 1 && a.mayArrange(w.Owner(blocks[0])) {
-				st.until = time.Now().Add(settleTime)
+				a.expectChange(w.WindowID)
 				a.repairStack(w, nil)
 			}
-		case st != nil && len(blocks) > 1 && time.Now().After(st.until):
+		case st != nil && !st.resized && len(blocks) > 1 && time.Now().After(st.until):
 			delete(a.stacks, w.WindowID) // someone chose another layout
 		}
 	}
@@ -110,9 +129,9 @@ func (a *app) repairStack(w *rexapi.Window, last []string) {
 	switch {
 	case len(blocks) < 2:
 	case layout.IsMasterStack(tiled) && slices.Equal(layout.Blocks(tiled), blocks):
-		a.resizeSplits(layout.Resizes(tiled, 0))
+		a.resizeSplits(layout.Resizes(tiled, a.masterShare(w.WindowID), 0))
 	default:
-		a.arrange(layout.Arrange(blocks, w.FocusedBlockID, 0))
+		a.arrange(layout.Arrange(blocks, w.FocusedBlockID, a.masterShare(w.WindowID), 0))
 	}
 }
 

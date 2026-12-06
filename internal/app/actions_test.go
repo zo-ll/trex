@@ -38,6 +38,11 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"pane.split", map[string]any{"layout": "master-stack"}, "session.new_split vertical 0.5"},
 		{"pane.split", map[string]any{"layout": "horizontal", "size": 30.0}, "session.new_split horizontal 0.7"},
 		{"pane.split", map[string]any{"layout": "vertical"}, "session.new_split vertical 0.5"},
+		{"pane.resize", map[string]any{"direction": "right"}, "session.resize_pane horizontal 0.55"},
+		{"pane.resize", map[string]any{"direction": "left", "amount": 20.0}, "session.resize_pane horizontal 0.3"},
+		{"client.mode.enter", nil, ""}, // see the mode tests
+		{"client.mode.exit", nil, ""},
+		{"client.mode.exit_all", nil, ""},
 		{"pane.close", nil, "block.close"},
 		{"pane.zoom", nil, "session.zoom_block"},
 		{"pane.focus", map[string]any{"direction": "up"}, "session.focus_direction up"},
@@ -74,7 +79,7 @@ func TestActionsSendTheirRequests(t *testing.T) {
 			for _, s := range *log {
 				g := s.method
 				switch g {
-				case "session.new_split":
+				case "session.new_split", "session.resize_pane":
 					g += fmt.Sprint(" ", s.payload["direction"], " ", s.payload["ratio"])
 				case "session.focus_direction":
 					g += fmt.Sprint(" ", s.payload["direction"])

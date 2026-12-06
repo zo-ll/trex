@@ -67,9 +67,11 @@ type app struct {
 	// the keys of an open key sequence.
 	bindings      []rexapi.Binding
 	pending       []input.Key
-	keymapHash    string          // of the config file the bindings came from
-	keymapMsg     string          // the keymap's last notice on the status line
-	serverActions map[string]bool // that the bindings may name
+	modes         []activeMode           // the active key modes, the last one first
+	modeInfo      map[string]rexapi.Mode // the modes of the keymap, by name
+	keymapHash    string                 // of the config file the bindings came from
+	keymapMsg     string                 // the keymap's last notice on the status line
+	serverActions map[string]bool        // that the bindings may name
 	msg           string
 	quit          string
 

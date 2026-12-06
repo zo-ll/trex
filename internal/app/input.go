@@ -29,6 +29,9 @@ func (a *app) handleInput(ev input.Event) {
 		a.handleMouse(ev.Mouse)
 		return
 	case input.EventPaste:
+		if a.exclusive() {
+			return // as typed text
+		}
 		if b := a.focusedBlock(); b != "" && ev.Paste != "" {
 			a.typed = true
 			a.send("block.event", map[string]any{"block_id": b,

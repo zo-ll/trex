@@ -29,6 +29,8 @@ func (a *app) drawStatus(f *screen.Frame) {
 		mode, notice = "["+a.pendingText()+"]", ""
 	case a.copy != nil:
 		mode = "[copy]"
+	case a.modeName() != "":
+		mode = "[" + a.modeName() + "]"
 	}
 	room := f.Cols - 1 - text.DisplayWidth(lead) - text.DisplayWidth(mode)
 	for _, s := range []string{lead, mode} {

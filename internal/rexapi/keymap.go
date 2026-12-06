@@ -20,9 +20,19 @@ type Keymap struct {
 	Actions []struct {
 		Name string `json:"name"`
 	} `json:"actions"`
+	Modes  []Mode `json:"modes"`
 	Config struct {
 		Hash string `json:"hash"`
 	} `json:"config"`
+}
+
+// Mode is a key mode: bindings that work only while it is active. In an
+// exclusive one, other keys do nothing. Blocked holds the keys that do nothing
+// in one that is not exclusive, spelled like those of a Binding.
+type Mode struct {
+	Name      string     `json:"name"`
+	Exclusive bool       `json:"exclusive"`
+	Blocked   [][]string `json:"blocked"`
 }
 
 // Diagnostic is a problem in the keymap, such as an unknown key in the

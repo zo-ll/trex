@@ -122,7 +122,7 @@ func TestStackTakesOverOtherWidth(t *testing.T) {
 	s.split(s.panes(0)[0], "horizontal", .7)
 	s.a.splitPane(nil)
 	s.settle()
-	if !layout.IsExact(s.a.view.Windows[0].Tiled()) {
+	if !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) {
 		t.Errorf("the master has the share %v", s.a.view.Windows[0].Tiled().Split.Ratio)
 	}
 }
@@ -154,7 +154,7 @@ func TestStackWithOldView(t *testing.T) {
 		t.Fatalf("%d and %d panes, want 2 and 3", a, b)
 	}
 	for i := range s.a.view.Windows {
-		if !layout.IsExact(s.a.view.Windows[i].Tiled()) {
+		if !layout.IsExact(s.a.view.Windows[i].Tiled(), .5) {
 			t.Errorf("window %d has another layout", i+1)
 		}
 	}
@@ -191,7 +191,7 @@ func TestStackRepairsOtherWindow(t *testing.T) {
 		if s.a.view.ActiveWindowID != s.a.view.Windows[1].WindowID {
 			t.Fatalf("focus on pane %d: the active window changed", focused)
 		}
-		if !layout.IsExact(s.a.view.Windows[0].Tiled()) || !slices.Equal(s.panes(0), old[1:]) {
+		if !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) || !slices.Equal(s.panes(0), old[1:]) {
 			t.Errorf("focus on pane %d: the panes are %v, want %v as master and stack", focused, s.panes(0), old[1:])
 		}
 	}
@@ -205,7 +205,7 @@ func TestStackLeavesManualSplits(t *testing.T) {
 		s.a.splitPane(map[string]any{"layout": lay})
 		s.settle()
 	}
-	if !layout.IsExact(s.a.view.Windows[0].Tiled()) {
+	if !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) {
 		t.Fatal("the sizes are not those of a master and a stack")
 	}
 	s.close(s.panes(0)[0])
@@ -214,7 +214,7 @@ func TestStackLeavesManualSplits(t *testing.T) {
 	}
 	s.a.splitPane(nil)
 	s.settle()
-	if !layout.IsExact(s.a.view.Windows[0].Tiled()) {
+	if !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) {
 		t.Error("no master and stack after a new pane")
 	}
 }
@@ -242,8 +242,44 @@ func TestStackArrangesOwnPane(t *testing.T) {
 	s.a.changed = math.MaxInt64 // the view is not current
 	s.a.splitPane(nil)
 	s.settle()
-	if !layout.IsExact(s.a.view.Windows[0].Tiled()) || len(s.panes(0)) != 4 {
+	if !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) || len(s.panes(0)) != 4 {
 		t.Error("the new pane is not in the stack")
+	}
+}
+
+// The user's width of the master stays when panes come and go. Other heights in
+// the stack stay until then.
+func TestStackKeepsResizedMaster(t *testing.T) {
+	s := newStackServer(t)
+	exact := func(step string, share float64, panes int) {
+		t.Helper()
+		s.settle()
+		if tiled := s.a.view.Windows[0].Tiled(); !layout.IsExact(tiled, share) || len(tiled.Leaves()) != panes {
+			t.Errorf("%s: %d panes, master %v", step, len(tiled.Leaves()), tiled.Split.Ratio)
+		}
+	}
+	for range 3 {
+		s.a.splitPane(nil)
+		s.settle()
+	}
+	for range 3 { // without a new view in between
+		s.a.resizePane(map[string]any{"direction": "right"})
+	}
+	exact("after the resize", .65, 4)
+	s.a.splitPane(nil)
+	exact("a new pane", .65, 5)
+	s.a.resizePane(map[string]any{"direction": "up", "amount": 10.0})
+	s.settle()
+	s.a.stacks[s.a.view.Windows[0].WindowID].until = time.Time{} // some time later
+	s.settle()
+	if layout.IsExact(s.a.view.Windows[0].Tiled(), .65) {
+		t.Error("the heights of the stack did not change")
+	}
+	next := s.panes(0)[1]
+	s.close(s.panes(0)[0])
+	exact("the master closed", .65, 4)
+	if s.panes(0)[0] != next {
+		t.Error("the top of the stack is not the master")
 	}
 }
 

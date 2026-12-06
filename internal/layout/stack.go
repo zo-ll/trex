@@ -10,7 +10,7 @@ import (
 // The master and stack layout: the master pane on the left, and the other
 // panes on the right, one above the other with the same height.
 
-// MasterShare is the master's share of the width.
+// MasterShare is the master's share of the width, if the user did not change it.
 const MasterShare = 0.5
 
 // Directions of a split, as Rex names them.
@@ -43,10 +43,10 @@ func IsMasterStack(n *rexapi.Node) bool {
 }
 
 // IsExact reports whether a tiled layout is a master and a stack with exactly
-// the sizes that trex gives them. A layout that someone made by hand or
-// resized is not.
-func IsExact(n *rexapi.Node) bool {
-	return IsMasterStack(n) && math.Abs(n.Split.Ratio-MasterShare) <= tolerance && EvenStack(n.Split.After, 0) == nil
+// the sizes that trex gives them, for a master with the given share. A layout
+// that someone else made or resized is not.
+func IsExact(n *rexapi.Node, share float64) bool {
+	return IsMasterStack(n) && math.Abs(n.Split.Ratio-share) <= tolerance && EvenStack(n.Split.After, 0) == nil
 }
 
 // tolerance is how much two equal shares can differ.
@@ -76,36 +76,36 @@ func EvenStack(n *rexapi.Node, extra int) []Resize {
 	return append(out, EvenStack(s.After, extra)...)
 }
 
-// Resizes returns what gives a master and stack layout its exact sizes once
-// extra more panes are at the bottom of the stack.
-func Resizes(n *rexapi.Node, extra int) []Resize {
+// Resizes returns what gives a master and stack layout its exact sizes, with
+// the share of the master, once extra more panes are at the bottom of the stack.
+func Resizes(n *rexapi.Node, share float64, extra int) []Resize {
 	out := EvenStack(n.Split.After, extra)
-	if math.Abs(n.Split.Ratio-MasterShare) > tolerance {
-		out = append(out, Resize{n.Split.Before.BlockID, Blocks(n.Split.After)[0], SideBySide, MasterShare})
+	if math.Abs(n.Split.Ratio-share) > tolerance {
+		out = append(out, Resize{n.Split.Before.BlockID, Blocks(n.Split.After)[0], SideBySide, share})
 	}
 	return out
 }
 
 // Arrange returns the moves that turn any layout of blocks into a master, the
-// first block, and a stack of the others, with room for extra more panes at
-// the bottom of the stack.
+// first block with the given share, and a stack of the others, with room for
+// extra more panes at the bottom of the stack.
 //
 // It does not move the block fixed, if blocks has it: the others go around it.
 // Rex makes a window active when its focused block moves.
-func Arrange(blocks []string, fixed string, extra int) []Move {
+func Arrange(blocks []string, fixed string, share float64, extra int) []Move {
 	f := max(slices.Index(blocks, fixed), 0)
 	// above is the share of block i of the stack: all below it has the rest.
 	above := func(i int) float64 { return 1 / float64(len(blocks)-i+extra) }
 	var out []Move
 	if f > 0 {
-		out = append(out, Move{blocks[0], blocks[f], SideBySide, true, MasterShare})
+		out = append(out, Move{blocks[0], blocks[f], SideBySide, true, share})
 		for i := 1; i < f; i++ {
 			out = append(out, Move{blocks[i], blocks[f], Stacked, true, above(i)})
 		}
 	}
 	for i := f + 1; i < len(blocks); i++ {
 		if i == 1 {
-			out = append(out, Move{blocks[1], blocks[0], SideBySide, false, MasterShare})
+			out = append(out, Move{blocks[1], blocks[0], SideBySide, false, share})
 		} else {
 			out = append(out, Move{blocks[i], blocks[i-1], Stacked, false, above(i - 1)})
 		}
