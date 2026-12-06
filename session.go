@@ -38,7 +38,7 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		}
 		_ = json.Unmarshal(ev.Payload, &p)
 		if p.SessionID == a.sid || ev.SessionID == a.sid {
-			a.quit = "session closed"
+			a.sessionEnded("session closed")
 		}
 	case ev.Type == "keymap_changed":
 		a.keymapChanged(ev.Payload)
@@ -72,7 +72,7 @@ func (a *app) handleEvent(ev rexapi.Event) {
 func (a *app) applyView(v *rexapi.View) {
 	a.view = v
 	if len(v.Windows) == 0 {
-		a.quit = "session has no windows"
+		a.sessionEnded("session has no windows")
 		return
 	}
 	inView := map[string]bool{}
@@ -212,7 +212,71 @@ func (a *app) enterSession(sid string, v *rexapi.View) {
 	old := a.sid
 	a.sid = sid
 	a.applyView(v)
-	a.call("session.detach", map[string]any{"session_id": old}, func(error) {})
+	if old != sid {
+		a.call("session.detach", map[string]any{"session_id": old}, func(error) {})
+	}
+}
+
+// sessionEnded moves to another session after the current one closed or
+// lost its last window. With no other session, trex quits with reason.
+func (a *app) sessionEnded(reason string) {
+	if a.ended == a.sid { // the server can report one end in two ways
+		return
+	}
+	old := a.sid
+	a.ended = old
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		sid, v := nextSession(ctx, c, old)
+		return func() { a.leaveEnded(old, reason, sid, v) }
+	})
+}
+
+// leaveEnded enters session sid, which nextSession found, or quits if v is
+// nil. If the user switched sessions meanwhile, that choice stays.
+func (a *app) leaveEnded(old, reason, sid string, v *rexapi.View) {
+	if a.ended == old {
+		a.ended = ""
+	}
+	switch {
+	case a.sid != old:
+		if v != nil && sid != a.sid {
+			a.call("session.detach", map[string]any{"session_id": sid}, func(error) {})
+		}
+	case v == nil:
+		a.quit = reason
+	default:
+		a.enterSession(sid, v)
+	}
+}
+
+// nextSession attaches to the first session other than old that has a
+// window. It returns a nil view if there is none.
+func nextSession(ctx context.Context, c caller, old string) (string, *rexapi.View) {
+	var list struct {
+		Sessions []struct {
+			ID string `json:"session_id"`
+		} `json:"sessions"`
+	}
+	if c.Call(ctx, "session.list", map[string]any{}, &list) != nil {
+		return "", nil
+	}
+	for _, s := range list.Sessions {
+		if s.ID == old {
+			continue
+		}
+		var att struct {
+			View rexapi.View `json:"view"`
+		}
+		req := map[string]any{"session_id": s.ID}
+		if c.Call(ctx, "session.attach", req, &att) != nil {
+			continue // it may have closed meanwhile
+		}
+		if len(att.View.Windows) > 0 {
+			return s.ID, &att.View
+		}
+		_ = c.Call(ctx, "session.detach", req, nil)
+	}
+	return "", nil
 }
 
 func (a *app) renameSession() {

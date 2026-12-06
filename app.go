@@ -21,6 +21,7 @@ type app struct {
 	tt           *tide.Terminal
 	out          io.Writer
 	sid          string
+	ended        string // the session that ended, while trex looks for another
 	view         *rexapi.View
 
 	panes     map[string]*pane

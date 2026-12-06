@@ -500,7 +500,7 @@ func TestClosedBlockDropsMouseState(t *testing.T) {
 func TestQuitReleasesHeldButtons(t *testing.T) {
 	a, log := mouseApp(t)
 	a.handleMouse(tide.Mouse{Press: true, Button: 1, X: 25, Y: 7})
-	a.applyView(&rexapi.View{SessionID: a.sid}) // the last window closed
+	a.leaveEnded(a.sid, "session has no windows", "", nil) // the last window closed
 	if a.quit == "" {
 		t.Fatal("trex did not quit with no windows")
 	}
