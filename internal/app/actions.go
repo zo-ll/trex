@@ -1,6 +1,11 @@
 package app
 
-import "github.com/zo-ll/trex/internal/session"
+import (
+	"strconv"
+
+	"github.com/zo-ll/trex/internal/layout"
+	"github.com/zo-ll/trex/internal/session"
+)
 
 // action is something trex does itself. Key bindings name it. The names
 // are those of the Rex docs where they exist, such as pane.split.
@@ -33,24 +38,48 @@ var actions = map[string]action{
 // actionArgs describes the arguments of the actions that take some, for
 // the README.
 var actionArgs = map[string]string{
-	"pane.split":   "`direction`: `right` or `down`; `size`: the new pane's share in percent, 50 if left out",
+	"pane.split":   "`layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients",
 	"pane.focus":   "`direction`: `left`, `down`, `up` or `right`",
 	"window.focus": "`number`: the window's number on the status line, from 1",
 }
 
-// splitPane splits the focused pane. direction is right (side by side) or
-// down; size is the new pane's share in percent, 50 if left out.
+// splitPane makes a new pane. The layout says where it goes: master-stack, the
+// default, puts it in the stack (newPane); horizontal and vertical split the
+// focused pane, with the new one on the right or below. size is then the new
+// pane's share in percent, 50 if left out.
+//
+// Other Rex clients have no layout but a direction, right or down, which
+// stands for horizontal or vertical.
 func (a *app) splitPane(args map[string]any) {
-	dir := "horizontal"
-	if args["direction"] == "down" {
-		dir = "vertical"
+	lay, ok := args["layout"].(string)
+	if !ok {
+		switch args["direction"] {
+		case "right":
+			lay = layout.SideBySide
+		case "down":
+			lay = layout.Stacked
+		default:
+			lay = masterStack
+		}
+	}
+	switch lay {
+	case masterStack:
+		a.newPane()
+		return
+	case layout.SideBySide, layout.Stacked:
+	default:
+		a.status("pane.split: no layout " + strconv.Quote(lay))
+		return
 	}
 	size, ok := args["size"].(float64) // JSON numbers decode as float64
 	if !ok || size <= 0 || size >= 100 {
 		size = 50
 	}
+	if w := a.view.Active(); w != nil && a.viewIsCurrent() {
+		a.stacks[w.WindowID] = &stack{manual: true}
+	}
 	a.send("session.new_split", map[string]any{
-		"direction": dir, "side": "after", "ratio": (100 - size) / 100,
+		"direction": lay, "side": "after", "ratio": (100 - size) / 100,
 		"layout": session.NewShell(), "focus": true,
 	})
 }

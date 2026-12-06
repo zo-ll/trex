@@ -34,6 +34,7 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 		owned:   map[string]bool{},
 		blocks:  map[string]*blockInfo{},
 		marks:   map[string]winMarks{},
+		stacks:  map[string]*stack{},
 		sendHook: func(m string, p map[string]any) {
 			log = append(log, sent{m, p})
 		},
@@ -63,9 +64,9 @@ var testKeymap = []rexapi.Binding{
 
 func twoPanes() *rexapi.Node {
 	return &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, Split: &rexapi.Split{
-		Direction: "horizontal",
-		Before:    &rexapi.Node{Rect: [4]float64{0, 0, 0.5, 1}, BlockID: "left"},
-		After:     &rexapi.Node{Rect: [4]float64{0.5, 0, 0.5, 1}, BlockID: "right"},
+		Direction: "horizontal", Ratio: 0.5,
+		Before: &rexapi.Node{Rect: [4]float64{0, 0, 0.5, 1}, BlockID: "left"},
+		After:  &rexapi.Node{Rect: [4]float64{0.5, 0, 0.5, 1}, BlockID: "right"},
 	}}
 }
 

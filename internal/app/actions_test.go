@@ -34,6 +34,10 @@ func TestActionsSendTheirRequests(t *testing.T) {
 	}{
 		{"pane.split", map[string]any{"direction": "right", "size": 30.0}, "session.new_split horizontal 0.7"},
 		{"pane.split", map[string]any{"direction": "down"}, "session.new_split vertical 0.5"},
+		{"pane.split", nil, "session.new_split vertical 0.5"}, // to the stack
+		{"pane.split", map[string]any{"layout": "master-stack"}, "session.new_split vertical 0.5"},
+		{"pane.split", map[string]any{"layout": "horizontal", "size": 30.0}, "session.new_split horizontal 0.7"},
+		{"pane.split", map[string]any{"layout": "vertical"}, "session.new_split vertical 0.5"},
 		{"pane.close", nil, "block.close"},
 		{"pane.zoom", nil, "session.zoom_block"},
 		{"pane.focus", map[string]any{"direction": "up"}, "session.focus_direction up"},
@@ -253,5 +257,31 @@ func TestFocusWindowByNumber(t *testing.T) {
 	a.focusWindow(map[string]any{"number": 2.0})
 	if got := (*log)[len(*log)-1]; got.method != "session.focus_window" || got.payload["window_id"] != a.view.Windows[1].WindowID {
 		t.Fatalf("sent %v, want the second window", got)
+	}
+}
+
+// The layouts differ in the pane that they split: master-stack takes the last
+// pane of the stack, and the others take the focused pane.
+func TestSplitLayouts(t *testing.T) {
+	for _, c := range []struct {
+		args   map[string]any
+		anchor any
+	}{
+		{nil, "right"},
+		{map[string]any{"direction": "auto"}, "right"},
+		{map[string]any{"layout": "horizontal"}, nil},
+		{map[string]any{"layout": "vertical"}, nil},
+		{map[string]any{"direction": "down"}, nil},
+	} {
+		a, log := testApp(t, twoPanes(), "left")
+		a.splitPane(c.args)
+		if n := len(*log); n == 0 || (*log)[n-1].method != "session.new_split" || (*log)[n-1].payload["anchor_id"] != c.anchor {
+			t.Errorf("%v: sent %v, want a split of %v", c.args, *log, c.anchor)
+		}
+	}
+	a, log := testApp(t, twoPanes(), "left")
+	a.splitPane(map[string]any{"layout": "circle"})
+	if len(*log) != 0 || a.msg == "" {
+		t.Errorf("an unknown layout sent %v, with the notice %q", *log, a.msg)
 	}
 }

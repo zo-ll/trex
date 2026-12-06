@@ -207,6 +207,17 @@ func (c *Control) readLoop() {
 
 // Call invokes a method and decodes its result into out (which may be nil).
 func (c *Control) Call(ctx context.Context, method string, payload, out any) error {
+	wait, err := c.Start(ctx, method, payload)
+	if err != nil {
+		return err
+	}
+	return wait(ctx, out)
+}
+
+// Start writes a request, and returns the function that waits for its answer
+// and decodes it as Call does. The caller must call it once. Like Send, Start
+// keeps the order of requests from one goroutine.
+func (c *Control) Start(ctx context.Context, method string, payload any) (wait func(ctx context.Context, out any) error, err error) {
 	id := strconv.FormatInt(c.nextID.Add(1), 10)
 	ch := make(chan msg, 1)
 	c.mu.Lock()
@@ -214,38 +225,45 @@ func (c *Control) Call(ctx context.Context, method string, payload, out any) err
 	c.mu.Unlock()
 	// Forget the request on every way out, also on a timeout: a reply that
 	// comes later finds no entry and is dropped.
-	defer func() {
+	forget := func() {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-	}()
+	}
 	var raw json.RawMessage
 	if payload != nil {
 		b, err := json.Marshal(payload)
 		if err != nil {
-			return err
+			forget()
+			return nil, err
 		}
 		raw = b
 	}
 	b, _ := json.Marshal(msg{Type: "request", ID: id, Method: method, Payload: raw})
 	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
-		return err
+		forget()
+		return nil, err
 	}
-	select {
-	case m, ok := <-ch:
-		if !ok {
+	return func(ctx context.Context, out any) error {
+		defer forget()
+		select {
+		case m, ok := <-ch:
+			if !ok {
+				return fmt.Errorf("control connection closed: %v", c.Err)
+			}
+			if m.Error != nil {
+				return m.Error
+			}
+			if out != nil && len(m.Payload) > 0 {
+				return json.Unmarshal(m.Payload, out)
+			}
+			return nil
+		case <-c.Done:
 			return fmt.Errorf("control connection closed: %v", c.Err)
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		if m.Error != nil {
-			return m.Error
-		}
-		if out != nil && len(m.Payload) > 0 {
-			return json.Unmarshal(m.Payload, out)
-		}
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	}, nil
 }
 
 // Send writes a request without waiting for its response. Requests from one

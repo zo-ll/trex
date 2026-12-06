@@ -103,6 +103,7 @@ func (a *app) enterSession(sid string, v *rexapi.View) {
 	}
 	old := a.sid
 	a.sid = sid
+	a.splitting, a.changed = 0, 0 // revisions belong to one session
 	a.applyView(v)
 	if old != sid {
 		a.call("session.detach", map[string]any{"session_id": old}, func(error) {})

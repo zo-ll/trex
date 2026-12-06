@@ -67,6 +67,7 @@ func (a *app) handleEvent(ev rexapi.Event) {
 }
 
 func (a *app) applyView(v *rexapi.View) {
+	old := a.view
 	a.view = v
 	if len(v.Windows) == 0 {
 		a.sessionEnded("session has no windows")
@@ -102,6 +103,7 @@ func (a *app) applyView(v *rexapi.View) {
 		}
 	}
 	a.trackView(inView)
+	a.followStacks(old)
 	a.relayout()
 }
 

@@ -73,6 +73,7 @@ func Run(sock, label string) error {
 		owned:    map[string]bool{},
 		blocks:   map[string]*blockInfo{},
 		marks:    map[string]winMarks{},
+		stacks:   map[string]*stack{},
 		dataCh:   make(chan paneMsg, 256),
 		viewCh:   make(chan *rexapi.View, 4),
 		laterCh:  make(chan func()),

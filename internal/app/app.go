@@ -75,6 +75,11 @@ type app struct {
 	sendHook func(method string, payload map[string]any)
 	sizeHook func() term.Size
 
+	stacks    map[string]*stack // the windows with the master and stack layout
+	splitting int               // panes of newPane that are not in the view yet
+	changing  int               // requests that change the view, without an answer
+	changed   int64             // the highest revision in their answers
+
 	renderer *pane.Renderer
 	idle     []string // quiet panes with scrollback to compress
 }
@@ -91,6 +96,10 @@ func (a *app) send(method string, payload map[string]any) {
 	payload["session_id"] = a.sid
 	if a.sendHook != nil {
 		a.sendHook(method, payload)
+		return
+	}
+	if changesView[method] {
+		a.sendChange(method, payload)
 		return
 	}
 	a.c.Send(a.ctx, method, payload)

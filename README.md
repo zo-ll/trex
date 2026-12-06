@@ -45,7 +45,8 @@ which translates a tmux setup with `alt+q` as the prefix:
 
 ```lua
 rex.bind("alt+h", "pane.focus", { direction = "left" })
-rex.bind("alt+q>p>3", "pane.split", { direction = "right", size = 30 })
+rex.bind("alt+q>p>n", "pane.split")
+rex.bind("alt+q>1", "window.focus", { number = 1 })
 rex.bind("alt+q>[", "copy.enter")
 ```
 
@@ -83,7 +84,7 @@ Actions that `init.lua` can bind:
 | `copy.enter` | Copy Mode |  |
 | `pane.close` | Close Pane |  |
 | `pane.focus` | Focus Pane | `direction`: `left`, `down`, `up` or `right` |
-| `pane.split` | Split Pane | `direction`: `right` or `down`; `size`: the new pane's share in percent, 50 if left out |
+| `pane.split` | Split Pane | `layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients |
 | `pane.zoom` | Zoom Pane |  |
 | `session.destroy` | Destroy Session… |  |
 | `session.new` | New Session… |  |
@@ -95,6 +96,22 @@ Actions that `init.lua` can bind:
 | `window.rename` | Rename Window… |  |
 
 <!-- keys end -->
+
+## Pane layouts
+
+`pane.split` makes a new pane. Its `layout` says where the pane goes:
+
+- `master-stack`, the default: the first pane of the window is the master, on
+  the left, with half of the width. New panes go to the bottom of the stack
+  on the right, where all panes have the same height. When the master closes,
+  the top of the stack takes its place.
+- `horizontal`: the focused pane is split, with the new pane on its right.
+- `vertical`: the focused pane is split, with the new pane below it.
+
+```lua
+rex.bind("alt+q>p>n", "pane.split")
+rex.bind("alt+q>p>v", "pane.split", { layout = "vertical", size = 30 })
+```
 
 ## Status line
 
@@ -134,6 +151,7 @@ The files of `app`:
 | Server events, sessions and connection | `view.go`, `sessions.go`, `streams.go`, `reconnect.go`, `perform.go` |
 | Keys and mouse | `input.go`, `keymap.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `clipboard.go`, `modal.go` |
+| New panes: the master and stack layout | `stack.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go` |
 | Work while idle | `idle.go` |
 

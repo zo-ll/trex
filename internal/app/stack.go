@@ -1,0 +1,183 @@
+package app
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/zo-ll/trex/internal/layout"
+	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/session"
+)
+
+// masterStack is the name of the default layout of pane.split.
+const masterStack = "master-stack"
+
+// stack is the state of a window with the master and stack layout. trex keeps
+// the layout of such a window when its panes change. A window gets a stack
+// when it has exactly that layout, also one that trex made before a detach, or
+// when trex adds a pane to it.
+type stack struct {
+	// manual: the user split a pane in another way, so trex leaves the window
+	// alone until newPane adds a pane to it, also if the sizes are the same.
+	manual bool
+	// until is how long other layouts can show up, because trex's own changes
+	// arrive one by one. After that, another layout is someone's choice.
+	until time.Time
+}
+
+const settleTime = 2 * time.Second
+
+// newPane adds a pane to the stack of the active window, and focuses it.
+//
+// If the view is current, it puts the pane in its place at once. Otherwise
+// trex cannot know the active window or its panes: several actions can run
+// one after the other. Then the server splits the focused pane, in order with
+// those actions, and followStacks moves the new pane when it appears.
+func (a *app) newPane() {
+	split := map[string]any{"direction": layout.Stacked, "side": "after", "ratio": 0.5,
+		"layout": session.NewShell(), "focus": true}
+	if w := a.view.Active(); w != nil && a.viewIsCurrent() {
+		tiled := w.Tiled()
+		if blocks := layout.Blocks(tiled); len(blocks) > 0 {
+			split["anchor_id"] = blocks[len(blocks)-1]
+			switch {
+			case len(blocks) == 1:
+				split["direction"], split["ratio"] = layout.SideBySide, layout.MasterShare
+			case layout.IsMasterStack(tiled):
+				a.resizeSplits(layout.Resizes(tiled, 1))
+			default:
+				a.arrange(layout.Arrange(blocks, w.FocusedBlockID, 1))
+			}
+			a.stacks[w.WindowID] = &stack{until: time.Now().Add(settleTime)}
+		}
+	}
+	a.splitting++
+	a.send("session.new_split", split)
+}
+
+// followStacks runs for each new view. It arranges the windows where newPane
+// added a pane and those that lost a pane: the top of the stack takes the
+// place of a lost master, and the stack shares the space of a lost pane.
+func (a *app) followStacks(old *rexapi.View) {
+	for id := range a.stacks {
+		if a.view.Window(id) == nil {
+			delete(a.stacks, id)
+		}
+	}
+	for i := range a.view.Windows {
+		w := &a.view.Windows[i]
+		tiled := w.Tiled()
+		blocks := layout.Blocks(tiled)
+		var gained, lost []string
+		if old != nil && old.SessionID == a.view.SessionID {
+			if was := old.Window(w.WindowID); was != nil {
+				gained = layout.Missing(w.Blocks(), was.Blocks())
+				lost = layout.Missing(layout.Blocks(was.Tiled()), blocks)
+			}
+		}
+		st := a.stacks[w.WindowID]
+		added := a.splitting > 0 && len(gained) > 0
+		if added {
+			a.splitting = max(0, a.splitting-len(gained))
+			added = len(layout.Missing(gained, blocks)) == 0 // not beside a floating pane
+		}
+		switch {
+		case added:
+			a.stacks[w.WindowID] = &stack{until: time.Now().Add(settleTime)}
+			a.repairStack(w, gained)
+		case st != nil && st.manual:
+		case layout.IsExact(tiled):
+			if st == nil {
+				a.stacks[w.WindowID] = &stack{}
+			}
+		case st != nil && len(lost) > 0:
+			// Of several clients, only the one that owns the panes does it.
+			if len(blocks) > 1 && a.mayArrange(w.Owner(blocks[0])) {
+				st.until = time.Now().Add(settleTime)
+				a.repairStack(w, nil)
+			}
+		case st != nil && len(blocks) > 1 && time.Now().After(st.until):
+			delete(a.stacks, w.WindowID) // someone chose another layout
+		}
+	}
+}
+
+// repairStack arranges window w again, with the blocks last at the bottom of
+// the stack.
+func (a *app) repairStack(w *rexapi.Window, last []string) {
+	tiled := w.Tiled()
+	blocks := append(layout.Missing(layout.Blocks(tiled), last), last...)
+	switch {
+	case len(blocks) < 2:
+	case layout.IsMasterStack(tiled) && slices.Equal(layout.Blocks(tiled), blocks):
+		a.resizeSplits(layout.Resizes(tiled, 0))
+	default:
+		a.arrange(layout.Arrange(blocks, w.FocusedBlockID, 0))
+	}
+}
+
+// mayArrange reports whether owner, of a block, is no other client.
+func (a *app) mayArrange(owner string) bool {
+	return owner == "" || a.c != nil && owner == a.c.ClientID
+}
+
+func (a *app) arrange(moves []layout.Move) {
+	for _, m := range moves {
+		side := "after"
+		if m.Before {
+			side = "before"
+		}
+		a.send("session.move_block", map[string]any{"block_id": m.Block, "anchor_block_id": m.Anchor,
+			"direction": m.Direction, "side": side, "ratio": m.Ratio})
+	}
+}
+
+func (a *app) resizeSplits(rs []layout.Resize) {
+	for _, r := range rs {
+		a.send("session.resize_pane", map[string]any{"before_block_id": r.Before, "after_block_id": r.After,
+			"direction": r.Direction, "ratio": r.Ratio})
+	}
+}
+
+// changesView names the requests of trex that change the active window, the
+// focus or the panes. Their answers have the revision of the view after them.
+var changesView = map[string]bool{
+	"block.close": true, "session.close_window": true, "session.focus_block": true,
+	"session.focus_direction": true, "session.focus_next_window": true,
+	"session.focus_previous_window": true, "session.focus_window": true,
+	"session.move_block": true, "session.new_split": true, "session.new_window": true,
+	"session.zoom_block": true,
+}
+
+// viewIsCurrent reports whether the view has the effect of all requests that
+// trex sent.
+func (a *app) viewIsCurrent() bool { return a.changing == 0 && a.view.Revision >= a.changed }
+
+// sendChange sends a request that changes the view, and follows its answer for
+// viewIsCurrent.
+func (a *app) sendChange(method string, payload map[string]any) {
+	wait, err := a.c.Start(a.ctx, method, payload)
+	if err != nil {
+		return // the connection is down; the reconnect reads the view again
+	}
+	a.changing++
+	sid := a.sid
+	a.later(func(ctx context.Context, _ *rexapi.Control) func() {
+		var res struct {
+			Revision int64 `json:"revision"`
+		}
+		err := wait(ctx, &res)
+		return func() {
+			a.changing--
+			if sid != a.sid {
+				return
+			}
+			a.changed = max(a.changed, res.Revision)
+			if err != nil && method == "session.new_split" {
+				a.splitting = max(0, a.splitting-1)
+				a.status("pane.split: " + err.Error())
+			}
+		}
+	})
+}

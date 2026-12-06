@@ -26,6 +26,13 @@ type Layer struct {
 	Bounds  [4]float64 `json:"bounds"`
 	State   string     `json:"state"`
 	Layout  *Node      `json:"layout"`
+	Blocks  []Block    `json:"blocks"`
+}
+
+// Block is a block of a layer. Owner is the client that owns it, or "".
+type Block struct {
+	BlockID string `json:"block_id"`
+	Owner   string `json:"owner"`
 }
 
 // Node is a layout node: either a block or a split of two nodes.
@@ -85,4 +92,37 @@ func (w *Window) Tiled() *Node {
 		}
 	}
 	return nil
+}
+
+// Window returns the window with the given ID, or nil.
+func (v *View) Window(id string) *Window {
+	for i := range v.Windows {
+		if v.Windows[i].WindowID == id {
+			return &v.Windows[i]
+		}
+	}
+	return nil
+}
+
+// Owner returns the client that owns a block of the window, or "".
+func (w *Window) Owner(blockID string) string {
+	for _, l := range w.Layers {
+		for _, b := range l.Blocks {
+			if b.BlockID == blockID {
+				return b.Owner
+			}
+		}
+	}
+	return ""
+}
+
+// Blocks returns the IDs of the blocks in all layers of the window.
+func (w *Window) Blocks() []string {
+	var ids []string
+	for _, l := range w.Layers {
+		for _, lf := range l.Layout.Leaves() {
+			ids = append(ids, lf.BlockID)
+		}
+	}
+	return ids
 }

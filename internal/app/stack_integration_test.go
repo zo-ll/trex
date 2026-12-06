@@ -1,0 +1,331 @@
+//go:build integration
+
+package app
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/zo-ll/trex/internal/layout"
+	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/session"
+)
+
+// stackServer is an app whose requests for the layout go to a real server.
+type stackServer struct {
+	*testing.T
+	a       *app
+	sock    string
+	call    func(method string, args map[string]any)
+	pane    map[string]any // the layout of a new pane
+	changes bool
+}
+
+func newStackServer(t *testing.T) *stackServer {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
+	sock := scratchServer(t, "")
+	c, err := rexapi.Dial(ctx, sock, "trex-test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	a, _ := testApp(t, twoPanes(), "left")
+	s := &stackServer{T: t, a: a, sock: sock, pane: map[string]any{"block": map[string]any{"flavor": session.ShellFlavor,
+		"options": map[string]any{"shell": "none", "command": []string{"sleep", "60"}}}}}
+	var created struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := c.Call(ctx, "session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": s.pane}}}, &created); err != nil {
+		t.Fatal(err)
+	}
+	a.c, a.sid, a.view = c, created.SessionID, nil
+	if err := c.Call(ctx, "session.attach", map[string]any{"session_id": a.sid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.call = func(method string, args map[string]any) {
+		t.Helper()
+		args["session_id"] = a.sid
+		if args["layout"] != nil {
+			args["layout"] = s.pane
+		}
+		var res struct {
+			Revision int64 `json:"revision"`
+		}
+		if err := c.Call(ctx, method, args, &res); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		if changesView[method] {
+			a.changed = max(a.changed, res.Revision) // as sendChange does
+		}
+	}
+	a.sendHook = func(method string, args map[string]any) {
+		if changesView[method] || method == "session.resize_pane" {
+			s.changes = true
+			s.call(method, args)
+		}
+	}
+	s.settle()
+	return s
+}
+
+// settle reads the view until trex changes nothing more, as events do.
+func (s *stackServer) settle() {
+	s.Helper()
+	for s.changes = true; s.changes; {
+		s.changes = false
+		var v rexapi.View
+		if err := s.a.c.Call(s.a.ctx, "session.view", map[string]any{"session_id": s.a.sid}, &v); err != nil {
+			s.Fatal(err)
+		}
+		s.a.applyView(&v)
+	}
+}
+
+// split makes a pane without trex, as another client does.
+func (s *stackServer) split(anchor, direction string, ratio float64) {
+	s.Helper()
+	s.call("session.new_split", map[string]any{"anchor_id": anchor, "direction": direction,
+		"side": "after", "ratio": ratio, "layout": s.pane, "focus": true})
+	s.settle()
+}
+
+func (s *stackServer) close(id string) {
+	s.Helper()
+	s.call("block.close", map[string]any{"block_id": id})
+	s.settle()
+}
+
+// panes returns the tiled panes of window i.
+func (s *stackServer) panes(i int) []string { return layout.Blocks(s.a.view.Windows[i].Tiled()) }
+
+func (s *stackServer) newWindow() {
+	s.Helper()
+	s.call("session.new_window", map[string]any{"layout": s.pane})
+	s.settle()
+}
+
+func (s *stackServer) focus(i int) {
+	s.Helper()
+	s.call("session.focus_window", map[string]any{"window_id": s.a.view.Windows[i].WindowID})
+	s.settle()
+}
+
+// A master of another width gets its half with the next pane.
+func TestStackTakesOverOtherWidth(t *testing.T) {
+	s := newStackServer(t)
+	s.split(s.panes(0)[0], "horizontal", .7)
+	s.a.splitPane(nil)
+	s.settle()
+	if !layout.IsExact(s.a.view.Windows[0].Tiled()) {
+		t.Errorf("the master has the share %v", s.a.view.Windows[0].Tiled().Split.Ratio)
+	}
+}
+
+// A layout that the user made by hand keeps its sizes when a pane closes.
+func TestStackLeavesOtherLayouts(t *testing.T) {
+	s := newStackServer(t)
+	s.split(s.panes(0)[0], "horizontal", .5)
+	s.split(s.panes(0)[1], "vertical", .7)
+	s.split(s.panes(0)[2], "vertical", .5)
+	s.close(s.panes(0)[3])
+	if got := s.a.view.Windows[0].Tiled().Split.After.Split.Ratio; math.Abs(got-.7) > 1e-6 {
+		t.Errorf("the upper pane has the share %v, want 0.7", got)
+	}
+}
+
+// Several actions can run before the view has their effect. Each new pane
+// goes to the window that is active then.
+func TestStackWithOldView(t *testing.T) {
+	s := newStackServer(t)
+	s.newWindow()
+	s.focus(0)
+	s.a.splitPane(nil)
+	s.a.focusWindow(map[string]any{"number": 2.0})
+	s.a.splitPane(nil)
+	s.a.splitPane(nil)
+	s.settle()
+	if a, b := len(s.panes(0)), len(s.panes(1)); a != 2 || b != 3 {
+		t.Fatalf("%d and %d panes, want 2 and 3", a, b)
+	}
+	for i := range s.a.view.Windows {
+		if !layout.IsExact(s.a.view.Windows[i].Tiled()) {
+			t.Errorf("window %d has another layout", i+1)
+		}
+	}
+}
+
+// In a window with only floating panes, each action makes a pane.
+func TestStackInFloatingWindow(t *testing.T) {
+	s := newStackServer(t)
+	first := s.panes(0)[0]
+	s.call("session.new_layer", map[string]any{"bounds": []float64{.1, .1, .8, .8}, "layout": s.pane, "focus": true})
+	s.close(first)
+	for n := 2; n <= 3; n++ {
+		s.a.splitPane(nil)
+		s.settle()
+		if got := len(s.a.view.Windows[0].Blocks()); got != n {
+			t.Fatalf("%d panes, want %d", got, n)
+		}
+	}
+}
+
+// A master that closes in another window does not take the user there, and the
+// window gets its layout at once, whichever of its panes has the focus.
+func TestStackRepairsOtherWindow(t *testing.T) {
+	for focused := range 4 {
+		s := newStackServer(t)
+		for range 3 {
+			s.a.splitPane(nil)
+			s.settle()
+		}
+		old := s.panes(0)
+		s.call("session.focus_block", map[string]any{"block_id": old[focused]})
+		s.newWindow()
+		s.close(old[0])
+		if s.a.view.ActiveWindowID != s.a.view.Windows[1].WindowID {
+			t.Fatalf("focus on pane %d: the active window changed", focused)
+		}
+		if !layout.IsExact(s.a.view.Windows[0].Tiled()) || !slices.Equal(s.panes(0), old[1:]) {
+			t.Errorf("focus on pane %d: the panes are %v, want %v as master and stack", focused, s.panes(0), old[1:])
+		}
+	}
+}
+
+// A window that the user split in another way is left alone, also if its sizes
+// are those of a master and a stack, until the user adds a pane to the stack.
+func TestStackLeavesManualSplits(t *testing.T) {
+	s := newStackServer(t)
+	for _, lay := range []string{"horizontal", "vertical"} {
+		s.a.splitPane(map[string]any{"layout": lay})
+		s.settle()
+	}
+	if !layout.IsExact(s.a.view.Windows[0].Tiled()) {
+		t.Fatal("the sizes are not those of a master and a stack")
+	}
+	s.close(s.panes(0)[0])
+	if sp := s.a.view.Windows[0].Tiled().Split; sp.Direction != "vertical" {
+		t.Error("trex arranged a window that the user split")
+	}
+	s.a.splitPane(nil)
+	s.settle()
+	if !layout.IsExact(s.a.view.Windows[0].Tiled()) {
+		t.Error("no master and stack after a new pane")
+	}
+}
+
+// The client that adds a pane arranges the window, also if another client owns
+// the panes.
+func TestStackArrangesOwnPane(t *testing.T) {
+	s := newStackServer(t)
+	for range 2 {
+		s.a.splitPane(nil)
+		s.settle()
+	}
+	other, err := rexapi.Dial(s.a.ctx, s.sock, "other", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	for _, method := range []string{"session.attach", "session.own_block"} {
+		if err := other.Call(s.a.ctx, method, map[string]any{"session_id": s.a.sid}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.call("session.focus_block", map[string]any{"block_id": s.panes(0)[0]})
+	s.settle()
+	s.a.changed = math.MaxInt64 // the view is not current
+	s.a.splitPane(nil)
+	s.settle()
+	if !layout.IsExact(s.a.view.Windows[0].Tiled()) || len(s.panes(0)) != 4 {
+		t.Error("the new pane is not in the stack")
+	}
+}
+
+// TestMasterStackOnServer runs pane.split and closes panes on a real server,
+// and checks the layout that the server has after each step.
+func TestMasterStackOnServer(t *testing.T) {
+	s := newStackServer(t)
+	a, settle := s.a, s.settle
+	check := func(step string, n int, master string) {
+		t.Helper()
+		settle()
+		tiled := a.view.Active().Tiled()
+		leaves := tiled.Leaves()
+		if len(leaves) != n {
+			t.Fatalf("%s: %d panes, want %d", step, len(leaves), n)
+		}
+		if master != "" && leaves[0].BlockID != master {
+			t.Errorf("%s: the master is %s, want %s", step, leaves[0].BlockID, master)
+		}
+		if n == 1 {
+			return
+		}
+		if !layout.IsMasterStack(tiled) {
+			t.Fatalf("%s: not a master and a stack", step)
+		}
+		for i, lf := range leaves {
+			want := [4]float64{0, 0, .5, 1}
+			if i > 0 {
+				h := 1 / float64(n-1)
+				want = [4]float64{.5, float64(i-1) * h, .5, h}
+			}
+			for j := range want {
+				if math.Abs(lf.Rect[j]-want[j]) > 1e-6 {
+					t.Errorf("%s: pane %d is at %v, want %v", step, i, lf.Rect, want)
+					break
+				}
+			}
+		}
+	}
+	closeBlock := func(i int) {
+		t.Helper()
+		s.call("block.close", map[string]any{"block_id": layout.Blocks(a.view.Active().Tiled())[i]})
+	}
+	ids := func() []string { return layout.Blocks(a.view.Active().Tiled()) }
+
+	check("start", 1, "")
+	first := ids()[0]
+	for n := 2; n <= 5; n++ {
+		a.splitPane(nil)
+		check(fmt.Sprintf("new pane %d", n), n, first)
+		if got := a.focusedBlock(); got != ids()[n-1] {
+			t.Errorf("new pane %d: the focus is not on the last pane", n)
+		}
+	}
+	a.splitPane(nil) // twice, before the view has the first one
+	a.splitPane(nil)
+	check("two at once", 7, first)
+	closeBlock(3)
+	check("a stack pane closes", 6, first)
+	closeBlock(2) // two at once
+	closeBlock(3)
+	a.splitPane(nil)
+	settle()
+	a.splitPane(nil)
+	check("two close at once", 6, first)
+	next := ids()[1]
+	closeBlock(0)
+	check("the master closes", 5, next)
+
+	// Another layout becomes a master and a stack with the next new pane.
+	for len(ids()) > 1 {
+		closeBlock(len(ids()) - 1)
+		settle()
+	}
+	for _, dir := range []string{"vertical", "horizontal", "vertical"} {
+		s.call("session.new_split", map[string]any{"direction": dir, "side": "before", "focus": true, "layout": s.pane})
+	}
+	settle()
+	if layout.IsMasterStack(a.view.Active().Tiled()) {
+		t.Fatal("the other layout is a master and a stack")
+	}
+	top := ids()[0]
+	a.splitPane(nil)
+	check("from another layout", 5, top)
+}
