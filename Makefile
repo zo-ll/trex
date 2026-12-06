@@ -17,7 +17,7 @@ zigarch = $(if $(filter amd64,$1),x86_64,aarch64)
 
 ZIG_CHECK = @zig version 2>/dev/null | grep -q '^$(ZIG_VERSION)\.' || { echo "libghostty-vt needs Zig $(ZIG_VERSION).x; found: $$(zig version 2>/dev/null || echo none)"; exit 1; }
 
-.PHONY: build deps check ci release clean FORCE
+.PHONY: build deps check ci bench release clean FORCE
 .PRECIOUS: $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a
 build: $(DEPS)/lib/libghostty-vt.a
 	go build -o trex .
@@ -36,6 +36,11 @@ ci: $(DEPS)/lib/libghostty-vt.a
 	go vet -tags integration ./...
 	go test -race -count=1 ./...
 	GOWORK=off go build ./...
+
+# bench compares trex with tmux. It needs tmux and rex, and takes minutes.
+bench: build
+	go build -o .deps/bench ./bench
+	.deps/bench -trex ./trex
 
 # release builds dist/trex-linux-<arch> and dist/SHA256SUMS.
 release: $(RELEASE_ARCHES:%=dist/trex-linux-%)

@@ -141,3 +141,7 @@ The files of `app`:
 `make check` runs what every change must pass; its integration tests need
 `rex server start`. `go.mod` pins a tide version. To work on both, create a workspace (ignored by
 git): `go work init . ../tide`.
+
+`make bench` compares trex with tmux: key latency, output speed, start
+time, memory and CPU time. It needs `tmux` and `rex`, uses servers of its
+own, and takes a few minutes. CI does not run it.
