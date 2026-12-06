@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -126,8 +127,9 @@ func Recover(ctx context.Context, c Caller, sid string, attach bool) (v *rexapi.
 }
 
 // Next attaches to the first session other than old that has a
-// window. It returns a nil view if there is none.
-func Next(ctx context.Context, c Caller, old string) (string, *rexapi.View) {
+// window. It returns a nil view if there is none. It stays attached to the
+// sessions in keep.
+func Next(ctx context.Context, c Caller, old string, keep ...string) (string, *rexapi.View) {
 	var list struct {
 		Sessions []struct {
 			ID string `json:"session_id"`
@@ -150,7 +152,9 @@ func Next(ctx context.Context, c Caller, old string) (string, *rexapi.View) {
 		if len(att.View.Windows) > 0 {
 			return s.ID, &att.View
 		}
-		_ = c.Call(ctx, "session.detach", req, nil)
+		if !slices.Contains(keep, s.ID) {
+			_ = c.Call(ctx, "session.detach", req, nil)
+		}
 	}
 	return "", nil
 }

@@ -70,3 +70,11 @@ func TestNextSession(t *testing.T) {
 		}
 	}
 }
+
+// A detach from an empty session would end the pane that an undo brings back.
+func TestNextSessionKeepsAttached(t *testing.T) {
+	s := &sessionServer{ids: []string{"old", "empty", "b"}, windows: map[string]int{"old": 1, "empty": 0, "b": 1}}
+	if got, _ := Next(context.Background(), s, "old", "empty"); got != "b" || !reflect.DeepEqual(s.attached, []string{"empty", "b"}) {
+		t.Errorf("got %q, attached to %v", got, s.attached)
+	}
+}

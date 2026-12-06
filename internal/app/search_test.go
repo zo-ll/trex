@@ -226,6 +226,7 @@ func TestMarksAgreeWithSearch(t *testing.T) {
 		{"unwritten", "word", false},
 		{"padded", "word      \r\nnext", false},
 		{"wrapped", strings.Repeat("x", 35) + "word next", true}, // 40 columns
+		{"before a wide character that wraps", strings.Repeat("x", 35) + "word漢", false},
 		{"inside", "word next", true},
 	} {
 		a, _ := testApp(t, twoPanes(), "left")

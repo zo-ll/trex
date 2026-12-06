@@ -29,7 +29,8 @@ type app struct {
 	tt           *term.Terminal
 	out          io.Writer
 	sid          string
-	ended        string // the session that ended, while trex looks for another
+	ended        string   // the session that ended, while trex looks for another
+	emptied      []string // sessions without a window, kept attached for an undo
 	view         *rexapi.View
 
 	panes      map[string]*pane.Pane

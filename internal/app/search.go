@@ -182,6 +182,7 @@ func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int
 		var row strings.Builder
 		var cells []int // the column of each byte in row
 		end := 0        // the length of row up to its last character
+		written := 0    // the same, with the spaces that a program wrote
 		for x := r.X; x < r.X+r.W; x++ {
 			c := f.At(x, y)
 			if c == nil || c.Cont {
@@ -198,12 +199,16 @@ func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int
 			if ch != " " {
 				end = row.Len()
 			}
+			if c.Ch != "" {
+				written = row.Len()
+			}
 		}
-		// The search ignores the spaces at the end of a line.
-		line := row.String()
-		if !wraps(y - r.Y) {
-			line = line[:end]
+		// The search ignores the spaces at the end of a line. Before a wrap
+		// they count, but not the cell that a wide character left empty.
+		if wraps(y - r.Y) {
+			end = written
 		}
+		line := row.String()[:end]
 		for from := 0; ; {
 			i := strings.Index(line[from:], find)
 			if i < 0 {

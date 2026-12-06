@@ -468,3 +468,21 @@ func TestUndoCloseInOtherLayout(t *testing.T) {
 		t.Errorf("got %v, want %v", got, before)
 	}
 }
+
+// Three columns are no master and stack, also if two of them look like one after
+// a close. trex does not know who made them after a new start.
+func TestUndoCloseInColumns(t *testing.T) {
+	s := newStackServer(t)
+	s.split(s.panes(0)[0], "horizontal", .5)
+	s.split(s.panes(0)[1], "horizontal", .5)
+	s.a.stacks = map[string]*stack{} // a new trex
+	s.settle()
+	before := s.a.view.Windows[0].Tiled().Leaves()
+	s.a.closePane()
+	s.settle()
+	s.a.send("client.undo_close", map[string]any{})
+	s.settle()
+	if got := s.a.view.Windows[0].Tiled().Leaves(); !slices.Equal(got, before) {
+		t.Errorf("got %v, want %v", got, before)
+	}
+}

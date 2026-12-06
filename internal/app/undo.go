@@ -30,10 +30,15 @@ type closedPane struct {
 	gone   bool     // a view came without the pane
 }
 
-// rememberPlace keeps the place of a tiled pane that closes now.
+// rememberPlace keeps the place of a pane that closes now in a master and stack.
+// In another layout, trex does not move the other panes, and the server finds the
+// place.
 func (a *app) rememberPlace(id string) {
 	w := a.view.Active()
 	if w == nil {
+		return
+	}
+	if st := a.stacks[w.WindowID]; st == nil || st.manual {
 		return
 	}
 	if blocks := layout.Blocks(w.Tiled()); slices.Contains(blocks, id) {

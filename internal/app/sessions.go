@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,6 +107,10 @@ func (a *app) enterSession(sid string, v *rexapi.View) {
 	// trex stays attached to a session that lost its last pane. The server ends
 	// that pane for good when trex leaves, and the user may want it back.
 	empty := a.view != nil && len(a.view.Windows) == 0
+	a.emptied = slices.DeleteFunc(a.emptied, func(id string) bool { return id == sid || id == old })
+	if empty && old != sid {
+		a.emptied = append(a.emptied, old)
+	}
 	a.sid = sid
 	a.splitting, a.changed = 0, 0 // revisions belong to one session
 	a.actedAt = time.Now()
@@ -123,8 +128,9 @@ func (a *app) sessionEnded(reason string) {
 	}
 	old := a.sid
 	a.ended = old
+	keep := slices.Clone(a.emptied)
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		sid, v := session.Next(ctx, c, old)
+		sid, v := session.Next(ctx, c, old, keep...)
 		return func() { a.leaveEnded(old, reason, sid, v) }
 	})
 }
