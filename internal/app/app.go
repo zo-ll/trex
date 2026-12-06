@@ -64,9 +64,10 @@ type app struct {
 	held map[int]mouseDest
 	// owed holds the release, as a block.event, of each program gesture
 	// cut off by a control outage; it is sent once the connection is back.
-	owed  map[owedKey]map[string]any
-	copy  *copyMode // copy mode in the focused pane, or nil
-	modal *modal    // an open picker, prompt or question, or nil
+	owed   map[owedKey]map[string]any
+	copy   *copyMode // copy mode in the focused pane, or nil
+	search search    // the search in copy mode
+	modal  *modal    // an open picker, prompt or question, or nil
 	// bindings is the keymap, in the order to try them; pending holds
 	// the keys of an open key sequence.
 	bindings      []rexapi.Binding

@@ -32,6 +32,10 @@ func (a *app) handleInput(ev input.Event) {
 		a.handleMouse(ev.Mouse)
 		return
 	case input.EventPaste:
+		if a.copy != nil && a.search.typing {
+			a.searchPaste(ev.Paste)
+			return
+		}
 		if a.exclusive() {
 			return // as typed text
 		}

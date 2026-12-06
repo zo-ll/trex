@@ -69,6 +69,7 @@ func (a *app) enterCopy() {
 }
 
 func (a *app) exitCopy() {
+	a.closeSearch()
 	if p := a.panes[a.copy.blockID]; p != nil && p.Ready() {
 		_ = p.Term.SetSelection(nil)
 		_ = p.Term.ScrollViewportBottom()
@@ -82,6 +83,10 @@ func (a *app) exitCopy() {
 // the keymap.
 func (a *app) copyKey(k input.Key) bool {
 	p := a.copyPane()
+	if p != nil && a.search.typing {
+		a.searchKey(p, k)
+		return true
+	}
 	if p == nil || k.Mods&(input.ModAlt|input.ModSuper) != 0 {
 		return false
 	}
@@ -101,6 +106,12 @@ func (a *app) copyKey(k input.Key) bool {
 			_ = p.Term.SetSelection(nil)
 		}
 		a.moveCopy(p, 0, 0)
+	case k.Rune == '/' && !ctrl:
+		a.startSearch(false)
+	case k.Rune == '?' && !ctrl:
+		a.startSearch(true)
+	case (k.Rune == 'n' || k.Rune == 'N') && !ctrl:
+		a.find(p, k.Rune == 'N')
 	case k.Name == input.KeyLeft || k.Rune == 'h' && !ctrl:
 		a.moveCopy(p, -1, 0)
 	case k.Name == input.KeyRight || k.Rune == 'l' && !ctrl:
@@ -187,6 +198,7 @@ func (a *app) dragSelect(d mouseDest, from, m input.Mouse) {
 		case a.copy != nil && a.copy.blockID == d.blockID:
 			// Keep the viewport: the drag's cells are on it.
 			_ = p.Term.SetSelection(nil)
+			a.closeSearch()
 			a.copy = nil
 		case a.copy != nil:
 			a.exitCopy()

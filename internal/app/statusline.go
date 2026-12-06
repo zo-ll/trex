@@ -27,6 +27,8 @@ func (a *app) drawStatus(f *screen.Frame) {
 	switch {
 	case len(a.pending) > 0:
 		mode, notice = "["+a.pendingText()+"]", ""
+	case a.copy != nil && a.search.typing:
+		mode = a.searchText(max(f.Cols-20, f.Cols/2))
 	case a.copy != nil:
 		mode = "[copy]"
 	case a.modeName() != "":
