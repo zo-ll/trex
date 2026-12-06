@@ -9,9 +9,8 @@ import (
 )
 
 // blockInfo is what the status line shows of one block: the program
-// status records that its programs reported, by record ID. (The title
-// comes from the pane's own terminal, which also sees a reset that
-// clears it; Rex sends no title_changed for a reset.)
+// status records that its programs reported, by record ID, and the name
+// of its program.
 type blockInfo struct {
 	states map[string]string
 	// inView: the block is in the view and its state was read. An event
@@ -21,6 +20,12 @@ type blockInfo struct {
 	// changed holds the record IDs that events changed while a read of
 	// the state is open, or nil.
 	changed map[string]bool
+	// program is the name of the program in the foreground, or "" before
+	// the first read; reads is how many reads of it are due, and reading
+	// tells that one is open.
+	program string
+	reads   int
+	reading bool
 }
 
 // winMarks tells what happened in a window since the user was last in it.
@@ -29,7 +34,7 @@ type winMarks struct{ activity, bell bool }
 func (a *app) block(id string) *blockInfo {
 	b := a.blocks[id]
 	if b == nil {
-		b = &blockInfo{states: map[string]string{}}
+		b = &blockInfo{states: map[string]string{}, reads: nameReads}
 		a.blocks[id] = b
 	}
 	return b
@@ -123,6 +128,7 @@ func (a *app) trackView(inView map[string]bool) {
 			a.loadBlock(id)
 		}
 	}
+	a.readNames() // now, so a new window does not show its ID for long
 }
 
 // loadBlock reads a block's program status. A block that is not a

@@ -81,7 +81,7 @@ func (a *app) closeWindow() {
 		return
 	}
 	id := w.WindowID
-	a.confirm("Close window "+w.Label+"? Its programs end.", func() {
+	a.confirm("Close window "+a.windowName(w)+"? Its programs end.", func() {
 		a.send("session.close_window", map[string]any{"window_id": id})
 	})
 }

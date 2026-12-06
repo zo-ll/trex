@@ -142,6 +142,8 @@ func run(sock, label string) error {
 	a.loadKeymap()
 	tick := time.NewTicker(16 * time.Millisecond)
 	defer tick.Stop()
+	nameTick := time.NewTicker(nameInterval)
+	defer nameTick.Stop()
 
 	for a.quit == "" {
 		select {
@@ -173,6 +175,8 @@ func run(sock, label string) error {
 			a.finishReconnect(res)
 		case <-resize:
 			a.relayout()
+		case <-nameTick.C:
+			a.readNames()
 		case <-tick.C:
 			if a.dirty {
 				a.render()

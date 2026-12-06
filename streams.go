@@ -155,6 +155,7 @@ func (a *app) handlePane(m paneMsg) {
 		a.status("snapshot: " + err.Error())
 	}
 	if output {
+		a.block(m.blockID).reads = nameReads // the program may have changed
 		a.markWindow(m.blockID, func(w *winMarks) { w.activity = true })
 	}
 	if _, shown := a.placedBlock(m.blockID); shown {

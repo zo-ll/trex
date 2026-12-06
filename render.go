@@ -359,10 +359,7 @@ func (a *app) drawStatus(f *tide.Frame) {
 	x := textUpTo(f, 0, y, limit, " "+a.view.Label+" ", "\x1b[7;32m")
 	x = textUpTo(f, x, y, limit, "│ ", base)
 	for i, w := range a.view.Windows {
-		label := w.Label
-		if label == "" {
-			label = "win"
-		}
+		label := a.windowName(&w)
 		sgr, num := base, fmt.Sprintf(" %d:", i+1)
 		if w.WindowID == a.view.ActiveWindowID {
 			sgr, num = "\x1b[1;37m", " •"+num
@@ -384,12 +381,6 @@ func (a *app) drawStatus(f *tide.Frame) {
 			x = textUpTo(f, x, y, limit, m.text, m.sgr)
 		}
 		x = textUpTo(f, x, y, limit, " ", sgr)
-	}
-	// The focused pane's title gets the space that is left, if any.
-	if p := a.panes[a.focusedBlock()]; p != nil {
-		if t := p.title(); t != "" {
-			textUpTo(f, max(x+1, limit-1-tide.DisplayWidth(t)), y, limit-1, t, base)
-		}
 	}
 }
 

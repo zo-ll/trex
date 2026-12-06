@@ -98,8 +98,13 @@ Actions that `init.lua` can bind:
 
 ## Status line
 
-The status line shows the session and its windows. On the right, it
-shows the title of the focused pane. Marks after a window label:
+The status line shows the session and its windows.
+
+A window has the name of the program that runs in its focused pane, such
+as `bash` or `vim`. A name that you give with `window.rename` stays. To go
+back to the automatic name, rename the window to an empty name.
+
+Marks after a window label:
 
 | Mark | Meaning |
 | --- | --- |
