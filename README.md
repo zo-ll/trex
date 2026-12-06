@@ -200,7 +200,7 @@ The files of `app`:
 ## Developing
 
 `make check` runs what every change must pass; its integration tests need
-`rex server start`. `go.mod` pins a tide version. To work on both, create a workspace (ignored by
+`rex server start`. `go.mod` pins a tide version or commit. To work on both, create a workspace (ignored by
 git): `go work init . ../tide`.
 
 `make bench` compares trex with tmux: key latency, output speed, start
