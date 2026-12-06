@@ -43,6 +43,9 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"client.mode.enter", nil, ""}, // see the mode tests
 		{"client.mode.exit", nil, ""},
 		{"client.mode.exit_all", nil, ""},
+		{"pane.toggle_floating", nil, "session.new_layer"},
+		{"pane.new_floating", nil, "session.new_layer"},
+		{"pane.minimize_floating", nil, ""}, // see TestToggleFloating
 		{"pane.close", nil, "block.close"},
 		{"pane.zoom", nil, "session.zoom_block"},
 		{"pane.focus", map[string]any{"direction": "up"}, "session.focus_direction up"},

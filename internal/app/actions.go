@@ -14,13 +14,16 @@ type action struct {
 }
 
 var actions = map[string]action{
-	"pane.split":          {"Split Pane", (*app).splitPane},
-	"pane.close":          {"Close Pane", func(a *app, _ map[string]any) { a.closePane() }},
-	"pane.zoom":           {"Zoom Pane", func(a *app, _ map[string]any) { a.send("session.zoom_block", map[string]any{}) }},
-	"pane.resize":         {"Resize Pane", (*app).resizePane},
-	"pane.focus":          {"Focus Pane", (*app).focusPane},
-	"client.tab.previous": {"Previous Window", func(a *app, _ map[string]any) { a.send("session.focus_previous_window", map[string]any{"wrap": true}) }},
-	"client.tab.next":     {"Next Window", func(a *app, _ map[string]any) { a.send("session.focus_next_window", map[string]any{"wrap": true}) }},
+	"pane.split":             {"Split Pane", (*app).splitPane},
+	"pane.close":             {"Close Pane", func(a *app, _ map[string]any) { a.closePane() }},
+	"pane.zoom":              {"Zoom Pane", func(a *app, _ map[string]any) { a.send("session.zoom_block", map[string]any{}) }},
+	"pane.resize":            {"Resize Pane", (*app).resizePane},
+	"pane.toggle_floating":   {"Toggle Floating Pane", (*app).toggleFloating},
+	"pane.new_floating":      {"New Floating Pane", (*app).newFloating},
+	"pane.minimize_floating": {"Minimize Floating Pane", func(a *app, _ map[string]any) { a.minimizeFloating() }},
+	"pane.focus":             {"Focus Pane", (*app).focusPane},
+	"client.tab.previous":    {"Previous Window", func(a *app, _ map[string]any) { a.send("session.focus_previous_window", map[string]any{"wrap": true}) }},
+	"client.tab.next":        {"Next Window", func(a *app, _ map[string]any) { a.send("session.focus_next_window", map[string]any{"wrap": true}) }},
 	"window.new": {"New Window", func(a *app, _ map[string]any) {
 		a.send("session.new_window", map[string]any{"layout": a.newShell()})
 	}},
@@ -41,11 +44,13 @@ var actions = map[string]action{
 // actionArgs describes the arguments of the actions that take some, for
 // the README.
 var actionArgs = map[string]string{
-	"pane.split":        "`layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients",
-	"pane.focus":        "`direction`: `left`, `down`, `up` or `right`",
-	"pane.resize":       "`direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out",
-	"client.mode.enter": "`name`: the mode; `once`: leave it after one key, `false` if left out",
-	"window.focus":      "`number`: the window's number on the status line, from 1",
+	"pane.split":           "`layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients",
+	"pane.focus":           "`direction`: `left`, `down`, `up` or `right`",
+	"pane.toggle_floating": "`width` and `height`: the size of a new one in percent of the window, 80 and 70 if left out",
+	"pane.new_floating":    "`width` and `height`: the size in percent of the window, 80 and 70 if left out",
+	"pane.resize":          "`direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out",
+	"client.mode.enter":    "`name`: the mode; `once`: leave it after one key, `false` if left out",
+	"window.focus":         "`number`: the window's number on the status line, from 1",
 }
 
 // splitPane makes a new pane. The layout says where it goes: master-stack, the

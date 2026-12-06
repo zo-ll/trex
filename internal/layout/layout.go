@@ -50,7 +50,7 @@ func Place(w *rexapi.Window, W, H int) ([]Placed, []Box) {
 				leaves = []rexapi.Leaf{{BlockID: w.TiledZoomedBlockID, Rect: all}}
 			}
 			out = append(out, placeTiled(leaves, whole)...)
-		case l.State == "minimized":
+		case l.State == "minimized": // hidden
 		default: // floating, or a kind that this trex does not know
 			o := cells(l.Bounds, whole, all)
 			if o.W < 3 || o.H < 3 {

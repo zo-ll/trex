@@ -87,8 +87,11 @@ Actions that `init.lua` can bind:
 | `copy.enter` | Copy Mode |  |
 | `pane.close` | Close Pane |  |
 | `pane.focus` | Focus Pane | `direction`: `left`, `down`, `up` or `right` |
+| `pane.minimize_floating` | Minimize Floating Pane |  |
+| `pane.new_floating` | New Floating Pane | `width` and `height`: the size in percent of the window, 80 and 70 if left out |
 | `pane.resize` | Resize Pane | `direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out |
 | `pane.split` | Split Pane | `layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients |
+| `pane.toggle_floating` | Toggle Floating Pane | `width` and `height`: the size of a new one in percent of the window, 80 and 70 if left out |
 | `pane.zoom` | Zoom Pane |  |
 | `session.destroy` | Destroy Session… |  |
 | `session.new` | New Session… |  |
@@ -119,6 +122,16 @@ rex.bind("alt+q>p>v", "pane.split", { layout = "vertical", size = 30 })
 
 `pane.resize` moves a border of the focused pane. The master keeps the width that
 you give it when panes come and go.
+
+## Floating terminal
+
+`pane.toggle_floating` is one key for a terminal over your panes. It opens in the
+folder of the focused pane. The same key hides it and shows it again, and its
+programs keep running. Each window has its own.
+
+```lua
+rex.bind("alt+f", "pane.toggle_floating", { width = 80, height = 70 })
+```
 
 ## Key modes
 
@@ -194,6 +207,7 @@ The files of `app`:
 | Keys and mouse | `input.go`, `keymap.go`, `modes.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
+| Floating terminals | `floating.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |
 | Work while idle | `idle.go` |
 

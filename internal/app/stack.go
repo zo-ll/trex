@@ -174,8 +174,8 @@ var changesView = map[string]bool{
 	"block.close": true, "session.close_window": true, "session.focus_block": true,
 	"session.focus_direction": true, "session.focus_next_window": true,
 	"session.focus_previous_window": true, "session.focus_window": true,
-	"session.move_block": true, "session.new_split": true, "session.new_window": true,
-	"session.zoom_block": true,
+	"session.move_block": true, "session.new_layer": true, "session.new_split": true,
+	"session.new_window": true, "session.set_layer_state": true, "session.zoom_block": true,
 }
 
 // viewIsCurrent reports whether the view has the effect of all requests that
@@ -202,9 +202,15 @@ func (a *app) sendChange(method string, payload map[string]any) {
 				return
 			}
 			a.changed = max(a.changed, res.Revision)
-			if err != nil && method == "session.new_split" {
+			if err == nil {
+				return
+			}
+			switch method {
+			case "session.new_split":
 				a.splitting = max(0, a.splitting-1)
-				a.status("pane.split: " + err.Error())
+				a.status("new pane: " + err.Error())
+			case "session.new_layer":
+				a.status("new floating pane: " + err.Error())
 			}
 		}
 	})
