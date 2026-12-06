@@ -154,6 +154,11 @@ func output(t target, h *host, runs int) error {
 		fmt.Printf("%-7s %-12s %10.0f %8.0f %16d %14.0f %14.0f\n", t.name(), kind, ms(m),
 			float64(payloadSize>>20)/m.Seconds(), out/int64(runs)/1024, ms(cc)/float64(runs), ms(sc)/float64(runs))
 	}
+	if t.server() != 0 {
+		time.Sleep(2 * time.Second)
+		fmt.Printf("%-7s memory afterwards: client %.1f MiB, server %.1f MiB\n", t.name(),
+			float64(measure(h.cmd.Process.Pid).pssKB)/1024, float64(measure(t.server()).pssKB)/1024)
+	}
 	return nil
 }
 
