@@ -99,6 +99,7 @@ type Renderer struct {
 type cell struct {
 	screen.Cell
 	inverse bool
+	linked  bool // it has a hyperlink, which is not part of the packed value
 	spacer  bool // no character of its own: it belongs to a wide one
 }
 
@@ -151,15 +152,15 @@ func (d *Renderer) update(p *Pane) error {
 			continue
 		}
 		// After an error the rows stay dirty, so the next update reads them.
-		if p.rows[y], err = d.readRow(p.rows[y][:0]); err != nil {
+		if p.rows[y], err = d.readRow(p, int(y), p.rows[y][:0]); err != nil {
 			return err
 		}
 	}
 	return p.rs.Clean()
 }
 
-// readRow appends the cells of the current row to row.
-func (d *Renderer) readRow(row []screen.Cell) ([]screen.Cell, error) {
+// readRow appends the cells of the current row, row y of the viewport, to row.
+func (d *Renderer) readRow(p *Pane, y int, row []screen.Cell) ([]screen.Cell, error) {
 	raw, err := d.ri.CellsRaw()
 	if err != nil {
 		return row, err
@@ -192,9 +193,22 @@ func (d *Renderer) readRow(row []screen.Cell) ([]screen.Cell, error) {
 				c.SGR += "\x1b[7m"
 			}
 		}
+		if c.linked && !c.spacer {
+			c.Link = link(p.Term, x, y)
+		}
 		row = append(row, c.Cell)
 	}
 	return row, nil
+}
+
+// link returns the hyperlink of a cell in the viewport, or "".
+func link(t *libghostty.Terminal, x, y int) string {
+	ref, err := t.GridRef(libghostty.Point{Tag: libghostty.PointTagViewport, X: uint16(x), Y: uint32(y)})
+	if err != nil {
+		return ""
+	}
+	uri, _ := ref.HyperlinkURI()
+	return uri
 }
 
 // readCell reads the cell in column x of the current row, whose packed value
@@ -227,6 +241,9 @@ func (d *Renderer) readCell(x int, v uint64) (c cell, err error) {
 			return c, err
 		}
 		c.SGR, c.inverse = styleSGR(st), st.Inverse()
+		if c.linked, err = raw.HasHyperlink(); err != nil {
+			return c, err
+		}
 		if styled, err = d.rc.HasStyling(); err != nil {
 			return c, err
 		}

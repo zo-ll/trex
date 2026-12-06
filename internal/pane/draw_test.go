@@ -35,6 +35,7 @@ func TestDrawMatchesFullRead(t *testing.T) {
 		"\x1b[2J", "\x1b[K", "\x1b[L", "\x1b[M", "\x1b[2;6r", "\x1b[r", "\x1b[S", "\x1b[T", "\x1bM",
 		"\x1b[?1049h", "\x1b[?1049l", "\x1b[44mblue", "\x1b[0m", "\x1b[3P", "\x1b[3@", "\x1b[?5h", "\x1b[?5l",
 		"\x1b]4;1;#123456\a", "\x1bc",
+		"\x1b]8;;https://a.org\x1b\\link\x1b]8;;\x1b\\", "\x1b]8;;https://b.org\x1b\\link", "\x1b]8;;\x1b\\",
 	}
 	w, h := 20, 8
 	for i := 0; i < 20000; i++ {
@@ -145,5 +146,41 @@ func BenchmarkDraw(b *testing.B) {
 				d.Draw(f, p, layout.Rect{W: 120, H: 40}, true, &cur)
 			}
 		})
+	}
+}
+
+// Links that look the same keep their own targets, also in the scrollback.
+func TestDrawLinks(t *testing.T) {
+	d, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	term, err := libghostty.NewTerminal(libghostty.WithSize(12, 2), libghostty.WithMaxScrollbackLines(100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New("", 1, nil)
+	if err := p.SetTerminal(term); err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	link := func(uri string) string { return "\x1b]8;;" + uri + "\x1b\\x\x1b]8;;\x1b\\" }
+	term.VTWrite([]byte(link("https://a.org") + "x" + link("https://b.org") + "\r\n1\r\n2"))
+	row := func() (out []string) {
+		f := screen.NewFrame(12, 2)
+		var cur screen.Cursor
+		d.Draw(f, p, layout.Rect{W: 12, H: 2}, true, &cur)
+		for x := range 4 {
+			out = append(out, f.At(x, 0).Link)
+		}
+		return out
+	}
+	if got := row(); !slices.Equal(got, make([]string, 4)) {
+		t.Errorf("links %q in a row without any", got)
+	}
+	_ = term.ScrollViewportDelta(-1)
+	if got, want := row(), []string{"https://a.org", "", "https://b.org", ""}; !slices.Equal(got, want) {
+		t.Errorf("links %q, want %q", got, want)
 	}
 }

@@ -133,6 +133,11 @@ rex.bind("resize/h", "pane.resize", { direction = "left" })
 rex.bind("resize/l", "pane.resize", { direction = "right" })
 ```
 
+## Links
+
+trex passes the links that programs print (OSC 8) on to your terminal. In foot,
+for example, `ctrl+shift+o` shows them and opens one.
+
 ## Several clients
 
 A session can be open in several clients. The panes have the size of the one
