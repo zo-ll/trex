@@ -1,8 +1,10 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/zo-ll/tide/input"
@@ -41,5 +43,23 @@ func TestBrokenSavedFileStays(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(a.savedFile); string(b) != "{broken" {
 		t.Errorf("the file has %q", b)
+	}
+}
+
+// Several clients save at the same time, and no save is lost.
+func TestSavesOfSeveralClients(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sessions.json")
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			a := &app{savedFile: file}
+			if err := a.changeSaved(func(m map[string]session.Saved) { m[fmt.Sprint(i)] = session.Saved{} }); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if saved, err := loadSaved(file); err != nil || len(saved) != 20 {
+		t.Errorf("%d saves, %v", len(saved), err)
 	}
 }

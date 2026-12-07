@@ -141,7 +141,7 @@ rex.bind("alt+f", "pane.toggle_floating", { width = 80, height = 70 })
 ## Save a session
 
 `session.save` saves the current session under its label: its windows, the layout of
-their panes, and the folder of each pane. `session.restore` lists the saved sessions,
+their panes, also of floating ones, and the folder of each pane. `session.restore` lists the saved sessions,
 creates the one that you pick, and switches to it. This also works after a restart of
 the machine. If a session with that label runs, trex asks, and then replaces it;
 `session.undo_close` brings the old one back. `session.delete_saved` deletes a save.
@@ -152,9 +152,9 @@ rex.bind("alt+q>s>p", "session.restore")
 rex.bind("alt+q>s>d", "session.delete_saved")
 ```
 
-Each pane starts with a new shell. trex does not save programs, scrollback or floating
-terminals. A second save with the same label replaces the first. The saves are in
-`~/.local/state/trex/sessions.json`.
+Each pane starts with a new shell. trex does not save programs, scrollback or the zoom
+of a pane. A second save with the same label replaces the first. The saves are in
+`$XDG_STATE_HOME/trex/sessions.json`, by default `~/.local/state/trex/sessions.json`.
 
 ## Undo a close
 
