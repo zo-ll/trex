@@ -3,6 +3,7 @@ package app
 import (
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/screen"
@@ -56,7 +57,7 @@ func (a *app) searchKey(p *pane.Pane, k input.Key) {
 			s.typing = false
 			return
 		}
-		s.typed = []rune(dropLast(string(s.typed)))
+		s.typed = dropLast(s.typed)
 	case ctrl && k.Rune == 'u':
 		s.typed = nil
 	case k.Text() != "":
@@ -64,15 +65,16 @@ func (a *app) searchKey(p *pane.Pane, k input.Key) {
 	}
 }
 
-// dropLast returns s without its last character, which can be several runes,
-// such as an emoji with a skin tone.
-func dropLast(s string) string {
-	for i := 0; ; {
-		ch, _ := text.Grapheme(s[i:])
-		if i+len(ch) == len(s) {
-			return s[:i]
+// dropLast returns t without its last character, which can be several runes,
+// such as an emoji with a skin tone. It reads only the end of a long text.
+func dropLast(t []rune) []rune {
+	end := string(t[max(0, len(t)-64):])
+	for {
+		ch, _ := text.Grapheme(end)
+		if len(ch) == len(end) {
+			return t[:len(t)-utf8.RuneCountInString(ch)]
 		}
-		i += len(ch)
+		end = end[len(ch):]
 	}
 }
 
@@ -90,7 +92,9 @@ func (a *app) searchText(width int) string {
 	if a.search.typedBack {
 		sign = "?"
 	}
-	t := string(a.search.typed)
+	// A paste can be long, so read only its end: no common character has more
+	// than 16 runes for a cell.
+	t := string(a.search.typed[max(0, len(a.search.typed)-16*(max(width, 0)+1)):])
 	for over := text.DisplayWidth(t) - width; over > 0 && t != ""; {
 		ch, w := text.Grapheme(t)
 		t = t[len(ch):]

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/zo-ll/tide/input"
@@ -27,6 +28,18 @@ func TestCutWholeCharacters(t *testing.T) {
 		a.searchKey(nil, input.Key{Name: input.KeyBackspace})
 		if got := string(a.search.typed); got != want || !a.search.typing {
 			t.Errorf("after Backspace: %+q, typing %v, want %+q", got, a.search.typing, want)
+		}
+	}
+	// Only the end of a long text is read.
+	flag := "🇮🇹"
+	a.search.typed = []rune(strings.Repeat(flag, 1000) + thumb)
+	if got, want := a.searchText(7), "/"+flag+flag+thumb+"▏"; got != want {
+		t.Errorf("end of a long text: %+q, want %+q", got, want)
+	}
+	for _, want := range []int{2000, 1998} {
+		a.searchKey(nil, input.Key{Name: input.KeyBackspace})
+		if got := len(a.search.typed); got != want {
+			t.Errorf("after Backspace in a long text: %d runes, want %d", got, want)
 		}
 	}
 }
