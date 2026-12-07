@@ -22,10 +22,12 @@ clean() { [ "$(ls -A "$HOME/.local/bin")" = "${1-trex}" ] || die "files stay: $(
 
 release latest/download v2.0.0
 release download/v1.0.0 v1.0.0
+release download/v0.2.3 v0.2.3
 run || die "install"; is v2.0.0; clean
 run --version v1.0.0 || die "install of a version"; is v1.0.0; clean
 
 # Each failure keeps the old binary.
+if run --version 0.2.3; then die "a version that is too old"; fi; is v1.0.0; clean
 if run --version 3.0.0; then die "a missing version"; fi; is v1.0.0; clean
 release download/v4.0.0 v4.0.1
 if run --version 4.0.0; then die "a wrong version"; fi; is v1.0.0; clean
@@ -44,4 +46,7 @@ if run --uninstall; then die "a second uninstall"; fi
 run --dir "$t/a b" --version 1.0.0 || die "install in another folder"
 run --dir "$t/a b" --uninstall || die "uninstall in another folder"
 [ -z "$(ls -A "$t/a b")" ] || die "files stay in the other folder"
+run --dir "$t/it's" --version 1.0.0 || die "install in a folder with an apostrophe"
+make -C "$(dirname "$install")/.." uninstall INSTALL_DIR="$t/it's" > "$t/out" 2>&1 || die "make uninstall"
+[ -z "$(ls -A "$t/it's")" ] || die "files stay after make uninstall"
 echo "install_test: ok"

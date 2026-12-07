@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs trex for this user, without administrator access. Linux only.
 #
-#   curl -fsSL https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh | sh
+#   curl -fsSLO https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh && sh install.sh
 #   sh install.sh --version 0.2.5 --dir "$HOME/bin"
 #   sh install.sh --file ./trex     # a local build, as make install does
 #   sh install.sh --uninstall
@@ -26,7 +26,10 @@ main() {
     esac
   done
   [ -z "$version" ] || [ -z "$file" ] || fail "use --version or --file, not both."
-  case $version in *[!0-9A-Za-z.-]*) fail "'$version' is not a version." ;; esac
+  case $version in
+    *[!0-9A-Za-z.-]*) fail "'$version' is not a version." ;;
+    0.[01].* | 0.2.[0-3]) fail "this script installs version 0.2.4 and later." ;; # older ones have no -version
+  esac
   if [ -z "$dir" ]; then
     [ -n "${HOME:-}" ] || fail "HOME is not set. Use --dir <folder>."
     dir=$HOME/.local/bin

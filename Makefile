@@ -28,11 +28,12 @@ build: $(DEPS)/lib/libghostty-vt.a
 
 # install puts the local build in INSTALL_DIR.
 INSTALL_DIR ?= $(HOME)/.local/bin
+install uninstall: export INSTALL_DIR := $(INSTALL_DIR)
 install: build
-	scripts/install.sh --dir '$(INSTALL_DIR)' --file trex
+	scripts/install.sh --dir "$$INSTALL_DIR" --file trex
 
 uninstall:
-	scripts/install.sh --dir '$(INSTALL_DIR)' --uninstall
+	scripts/install.sh --dir "$$INSTALL_DIR" --uninstall
 
 deps: $(DEPS)/lib/libghostty-vt.a
 
