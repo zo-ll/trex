@@ -92,7 +92,7 @@ download() {
   echo "Downloading $name from $from"
   for f in SHA256SUMS "$name"; do
     if command -v curl >/dev/null; then
-      curl -fsSL --retry 2 -o "$tmp/$f" "$from/$f"
+      curl -q -fsSL --retry 2 -o "$tmp/$f" "$from/$f"
     elif command -v wget >/dev/null; then
       wget -q -O "$tmp/$f" "$from/$f"
     else
