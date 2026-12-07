@@ -50,6 +50,23 @@ func TestNotifications(t *testing.T) {
 		}, "work 1:one: Build;ok"},
 		{"the user came back", func(a *app) { focus(a, false); focus(a, true); setState(a, "left", "", "done", "") }, ""},
 		{"needs an answer", func(a *app) { setState(a, "other", "", "working", ""); setState(a, "other", "", "blocked", "May I?") }, "work 2:agent needs an answer;May I?"},
+		{"two different things", func(a *app) {
+			report(a, "other", "desktop_notification", `{"title":"","body":"Build passed"}`)
+			setState(a, "other", "", "blocked", "Deploy?")
+		}, "work 2:agent;Build passed\x1b\\\x1b]777;notify;work 2:agent needs an answer;Deploy?"},
+		{"the same in two ways", func(a *app) {
+			setState(a, "other", "", "blocked", "Deploy?")
+			report(a, "other", "desktop_notification", `{"title":"Agent","body":"Deploy?"}`)
+		}, "work 2:agent needs an answer;Deploy?"},
+		{"behind a floating pane", func(a *app) {
+			w := &a.view.Windows[0]
+			w.Layers = append(w.Layers, floatLayer("f", ""))
+			f := &w.Layers[1]
+			f.Bounds = [4]float64{0, 0, 1, 1}
+			f.Layout.Rect = f.Bounds
+			a.relayout()
+			setState(a, "left", "", "done", "")
+		}, "work 1:one is done;"},
 		{"works", func(a *app) { setState(a, "other", "", "working", "x"); setState(a, "other", "", "idle", "x") }, ""},
 		{"a part is done", func(a *app) { setState(a, "other", "build/test", "done", "x") }, ""},
 		{"the same again", func(a *app) {
@@ -80,23 +97,21 @@ func TestNotifications(t *testing.T) {
 func TestNotificationLimits(t *testing.T) {
 	now := time.Now()
 	var n notices
-	step := func(after time.Duration, id, state string, want bool) {
+	step := func(after time.Duration, id string, asked bool, body string, want bool) {
 		t.Helper()
 		now = now.Add(after)
-		if got := n.allow(id, state, now); got != want {
-			t.Errorf("%s %q: %v", id, state, got)
+		if got := n.allow(id, asked, body, now); got != want {
+			t.Errorf("%s %v %q: %v", id, asked, body, got)
 		}
 	}
-	step(0, "a", "done", true)
-	step(time.Second, "a", "", false)       // the same news in the other way
-	step(0, "b", "", true)                  // another pane
-	step(0, "b", "blocked", false)          // the same news
-	step(0, "a", "blocked", true)           // more urgent
-	step(time.Second, "a", "done", false)   // less urgent
-	step(2*time.Second, "a", "", true)      // later
-	step(0, "a", "", true)                  // two that the program asked for
-	step(5*time.Second, "c", "done", false) // too many
-	step(30*time.Second, "c", "done", true)
+	step(0, "a", false, "x", true)
+	step(time.Second, "a", true, "x", false) // the same news in the other way
+	step(0, "b", true, "x", true)            // another pane
+	step(0, "a", true, "", true)
+	step(0, "a", false, "", true)              // no text tells that it is the same
+	step(3*time.Second, "b", false, "x", true) // later
+	step(0, "c", false, "y", false)            // too many
+	step(30*time.Second, "c", false, "y", true)
 }
 
 // The program in the focused pane knows about the focus of the host terminal.

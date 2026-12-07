@@ -25,13 +25,14 @@ type notices struct {
 // notice is the last notification of a block.
 type notice struct {
 	at    time.Time
-	state string // the program status, or "" for one that the program asked for
+	asked bool // the program asked for it, and it is no status
+	body  string
 }
 
 const (
-	noticeLimit  = 5                // notifications in noticeWindow
-	noticeWindow = 30 * time.Second //
-	sameNews     = 2 * time.Second  // a program can tell one thing in two ways
+	noticeLimit  = 5 // notifications in noticeWindow
+	noticeWindow = 30 * time.Second
+	sameNews     = 2 * time.Second // a program can tell one thing in two ways
 )
 
 // hostFocus handles a report of the host terminal. The program in the focused
@@ -60,7 +61,7 @@ func (a *app) tellFocus() {
 
 // looksAt reports whether the user sees the block.
 func (a *app) looksAt(id string) bool {
-	return !a.unfocused && slices.ContainsFunc(a.layout, func(pl layout.Placed) bool { return pl.BlockID == id })
+	return !a.unfocused && layout.InSight(a.layout, a.boxes, id)
 }
 
 // notifyStatus tells the user about a new status of a program. old is the state
@@ -75,7 +76,7 @@ func (a *app) notifyStatus(id, old string, r rexapi.StatusRecord) {
 	if text == "" {
 		text = r.Title
 	}
-	a.notify(id, r.State, what, text)
+	a.notify(id, false, what, text)
 }
 
 // notifyProgram passes on a notification that a program asked for.
@@ -83,32 +84,29 @@ func (a *app) notifyProgram(id string, n rexapi.Notification) {
 	if n.Title == "" && n.Body == "" {
 		return
 	}
-	a.notify(id, "", n.Title, n.Body)
+	a.notify(id, true, n.Title, n.Body)
 }
 
 // notify shows a notification about a block. The title starts with the place of
 // the block, so no program can speak for another one.
-func (a *app) notify(id, state, title, body string) {
+func (a *app) notify(id string, asked bool, title, body string) {
 	w := a.windowOf(id)
-	if w == nil || a.looksAt(id) || !a.notices.allow(id, state, time.Now()) {
+	body = plain(body, 300)
+	if w == nil || a.looksAt(id) || !a.notices.allow(id, asked, body, time.Now()) {
 		return
 	}
 	n := slices.IndexFunc(a.view.Windows, func(o rexapi.Window) bool { return o.WindowID == w.WindowID }) + 1
 	place := fmt.Sprintf("%s %d:%s", a.view.Label, n, a.windowName(w))
-	if state == "" && title != "" {
+	if asked && title != "" {
 		place += ":"
 	}
-	_ = term.Notify(a.out, plain(place+" "+title, 100), plain(body, 300))
+	_ = term.Notify(a.out, plain(place+" "+title, 100), body)
 }
 
 // allow reports whether a notification of a block can come now, and counts it.
-func (n *notices) allow(id, state string, now time.Time) bool {
-	rank := map[string]int{"done": 1, "error": 2, "blocked": 3}
-	if l, ok := n.last[id]; ok && now.Sub(l.at) < sameNews {
-		one := (l.state == "") != (state == "")                 // asked for, and reported
-		if one || state != "" && rank[state] <= rank[l.state] { // or less urgent
-			return false
-		}
+func (n *notices) allow(id string, asked bool, body string, now time.Time) bool {
+	if l, ok := n.last[id]; ok && now.Sub(l.at) < sameNews && asked != l.asked && body != "" && body == l.body {
+		return false
 	}
 	n.sent = slices.DeleteFunc(n.sent, func(t time.Time) bool { return now.Sub(t) >= noticeWindow })
 	if len(n.sent) >= noticeLimit {
@@ -123,7 +121,7 @@ func (n *notices) allow(id, state string, now time.Time) bool {
 			delete(n.last, b)
 		}
 	}
-	n.last[id] = notice{now, state}
+	n.last[id] = notice{now, asked, body}
 	return true
 }
 

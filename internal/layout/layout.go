@@ -64,7 +64,7 @@ func Place(w *rexapi.Window, W, H int) ([]Placed, []Box) {
 	// a floating layer with no cell in sight, because its layer has no
 	// room at this size or layers in front cover it, shows over the
 	// window, as a zoom does.
-	if f := w.FocusedBlockID; f != "" && floats(w, f) && !inSight(out, boxes, f) {
+	if f := w.FocusedBlockID; f != "" && floats(w, f) && !InSight(out, boxes, f) {
 		return placeTiled([]rexapi.Leaf{{BlockID: f, Rect: all}}, whole), nil
 	}
 	return out, boxes
@@ -80,9 +80,9 @@ func floats(w *rexapi.Window, id string) bool {
 	return false
 }
 
-// inSight reports whether the pane of block id is placed and has a cell
+// InSight reports whether the pane of block id is placed and has a cell
 // that no frame of a layer in front covers.
-func inSight(out []Placed, boxes []Box, id string) bool {
+func InSight(out []Placed, boxes []Box, id string) bool {
 	for _, pl := range out {
 		if pl.BlockID != id {
 			continue
