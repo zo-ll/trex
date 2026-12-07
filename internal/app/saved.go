@@ -181,7 +181,7 @@ func (a *app) restoreSession() {
 //
 // It runs off the main loop, under a lock, so that two clients do not replace the
 // same session. It goes on when the user detaches, and Run waits for it, so that
-// no half session stays.
+// a detach leaves no unfinished session.
 func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 	c, theme := a.c, a.theme
 	a.restores.Add(1)
@@ -209,10 +209,23 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			return
 		}
 
-		// The session gets its label at the end, when the old one is gone.
-		sid, v, err := session.Restore(ctx, c, &s, theme)
+		// The user can enter the new session and leave it before it is complete. So
+		// that this does not detach the restore, or the other way round, the restore
+		// has a connection of its own.
+		own, err := session.Dial(ctx, a.sock, "", false)
 		if err != nil {
 			fail(err)
+			return
+		}
+		defer own.Close()
+		// The session gets its label at the end, when the old one is gone.
+		sid, v, err := session.Restore(ctx, own, &s, theme)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
+			fail(fmt.Errorf("%s is complete, but trex cannot show it: %w", v.Label, err))
 			return
 		}
 		// Someone can give the label to another session meanwhile. The user did
@@ -222,8 +235,12 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			err = errors.New("another session got the name " + label + " meanwhile")
 		}
 		if err != nil {
-			_ = c.Call(ctx, "session.destroy", map[string]any{"session_id": sid}, nil)
-			fail(err)
+			// Another client can use the new session by now, so it stays, with the
+			// label that the server gave it.
+			a.onMain(func() {
+				a.enterSession(sid, v)
+				a.status("restored as " + v.Label + ": " + err.Error())
+			})
 			return
 		}
 		old = now // "" if it is gone or has another label
@@ -237,16 +254,11 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 		})
 		if old != "" {
 			if err := destroyReplaced(ctx, c, old, label); err != nil {
-				a.onMain(func() {
-					a.status("the old session still runs: " + err.Error())
-					if old != a.sid {
-						a.leaveSession(old)
-					}
-				})
+				a.onMain(func() { a.status("the old session still runs: " + err.Error()) })
 			}
 		}
 		if label != "" {
-			if err := c.Call(ctx, "session.set_label", map[string]any{"session_id": sid, "label": label}, nil); err != nil {
+			if err := own.Call(ctx, "session.set_label", map[string]any{"session_id": sid, "label": label}, nil); err != nil {
 				fail(err)
 			}
 		}

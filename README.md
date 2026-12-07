@@ -169,7 +169,8 @@ rex.bind("alt+q>s>d", "session.delete_saved")
 ```
 
 Each pane starts with a new shell. trex does not save programs, scrollback or the zoom
-of a pane. A second save with the same label replaces the first. The saves are in
+of a pane. If a restore fails halfway, the unfinished session stays, and the status line
+names it. A second save with the same label replaces the first. The saves are in
 `$XDG_STATE_HOME/trex/sessions.json`, by default `~/.local/state/trex/sessions.json`.
 
 ## Undo a close
