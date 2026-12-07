@@ -56,11 +56,23 @@ func (a *app) searchKey(p *pane.Pane, k input.Key) {
 			s.typing = false
 			return
 		}
-		s.typed = s.typed[:len(s.typed)-1]
+		s.typed = []rune(dropLast(string(s.typed)))
 	case ctrl && k.Rune == 'u':
 		s.typed = nil
 	case k.Text() != "":
 		s.typed = append(s.typed, []rune(k.Text())...)
+	}
+}
+
+// dropLast returns s without its last character, which can be several runes,
+// such as an emoji with a skin tone.
+func dropLast(s string) string {
+	for i := 0; ; {
+		ch, _ := text.Grapheme(s[i:])
+		if i+len(ch) == len(s) {
+			return s[:i]
+		}
+		i += len(ch)
 	}
 }
 
