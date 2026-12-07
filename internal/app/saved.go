@@ -44,34 +44,36 @@ func loadSaved(path string) (map[string]session.Saved, error) {
 	return saved, nil
 }
 
-// lockFile locks the file path+suffix for this trex until unlock. If another one
-// has the lock, it waits for it, or without wait returns errLocked.
-func lockFile(path, suffix string, wait bool) (unlock func(), err error) {
-	if path == "" {
-		return nil, errNoHome
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(path+suffix, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
+// flock locks f for this trex until it closes f. If another one has the lock, it
+// waits for it, or without wait returns errLocked. With an error, it closes f.
+func flock(f *os.File, wait bool) error {
 	how := syscall.LOCK_EX
 	if !wait {
 		how |= syscall.LOCK_NB
 	}
-	for err = syscall.EINTR; err == syscall.EINTR; {
+	err := error(syscall.EINTR)
+	for err == syscall.EINTR {
 		err = syscall.Flock(int(f.Fd()), how)
 	}
-	if err != nil {
-		f.Close()
-		if err == syscall.EWOULDBLOCK {
-			return nil, errLocked
-		}
-		return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
+	if err == nil {
+		return nil
 	}
-	return func() { f.Close() }, nil
+	f.Close()
+	if err == syscall.EWOULDBLOCK {
+		return errLocked
+	}
+	return fmt.Errorf("lock %s: %w", f.Name(), err)
+}
+
+// lockRestore lets one trex restore at a time. It locks the folder of the
+// server's socket, which all clients of the server have, whatever their state
+// folder is, and which needs no new file.
+func lockRestore(sock string) (*os.File, error) {
+	f, err := os.Open(filepath.Dir(sock))
+	if err != nil {
+		return nil, err
+	}
+	return f, flock(f, false)
 }
 
 var errLocked = errors.New("trex still restores another session")
@@ -80,11 +82,20 @@ var errLocked = errors.New("trex still restores another session")
 // trex from a change at the same time, which would lose one of the two. The lock
 // is a file of its own, because writeState replaces the other one.
 func (a *app) changeSaved(change func(map[string]session.Saved)) error {
-	unlock, err := lockFile(a.savedFile, ".lock", true)
+	if a.savedFile == "" {
+		return errNoHome
+	}
+	if err := os.MkdirAll(filepath.Dir(a.savedFile), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(a.savedFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	if err := flock(lock, true); err != nil {
+		return err
+	}
+	defer lock.Close()
 	saved, err := loadSaved(a.savedFile)
 	if err != nil {
 		return err
@@ -180,32 +191,16 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 		defer cancel()
 		fail := func(err error) { a.onMain(func() { a.status("restore session: " + err.Error()) }) }
 
-		unlock, err := lockFile(a.savedFile, ".restore.lock", false)
+		lock, err := lockRestore(a.sock)
 		if err != nil {
 			fail(err)
 			return
 		}
-		defer unlock()
-		var list struct {
-			Sessions []struct {
-				ID    string `json:"session_id"`
-				Label string `json:"label"`
-			} `json:"sessions"`
-		}
-		if err := c.Call(ctx, "session.list", map[string]any{}, &list); err != nil {
+		defer lock.Close()
+		old, err := labeled(ctx, c, label)
+		if err != nil {
 			fail(err)
 			return
-		}
-		old := ""
-		for _, r := range list.Sessions {
-			if r.Label != label {
-				continue
-			}
-			if old != "" {
-				fail(errors.New("several sessions have the name " + label + ": rename or destroy the others first"))
-				return
-			}
-			old = r.ID
 		}
 		if old != "" && old != agreed {
 			a.onMain(func() {
@@ -220,6 +215,18 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			fail(err)
 			return
 		}
+		// Someone can give the label to another session meanwhile. The user did
+		// not agree to replace that one.
+		now, err := labeled(ctx, c, label)
+		if err == nil && now != "" && now != old {
+			err = errors.New("another session got the name " + label + " meanwhile")
+		}
+		if err != nil {
+			_ = c.Call(ctx, "session.destroy", map[string]any{"session_id": sid}, nil)
+			fail(err)
+			return
+		}
+		old = now // "" if it is gone or has another label
 		v.Label = label
 		a.onMain(func() {
 			// A detach from old would end the panes that the user closed there
@@ -244,6 +251,31 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			}
 		}
 	}()
+}
+
+// labeled returns the session with the label, or "". Labels can repeat, and trex
+// does not choose one of several.
+func labeled(ctx context.Context, c *rexapi.Control, label string) (string, error) {
+	var list struct {
+		Sessions []struct {
+			ID    string `json:"session_id"`
+			Label string `json:"label"`
+		} `json:"sessions"`
+	}
+	if err := c.Call(ctx, "session.list", map[string]any{}, &list); err != nil {
+		return "", err
+	}
+	id := ""
+	for _, r := range list.Sessions {
+		if r.Label != label {
+			continue
+		}
+		if id != "" {
+			return "", errors.New("several sessions have the name " + label + ": rename or destroy the others first")
+		}
+		id = r.ID
+	}
+	return id, nil
 }
 
 // onMain runs f on the main loop and waits for it. It does nothing once trex

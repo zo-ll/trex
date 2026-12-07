@@ -22,6 +22,7 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	a.savedFile = filepath.Join(t.TempDir(), "sessions.json")
 	a.laterCh = make(chan func())
 	a.quitting = make(chan struct{})
+	a.sock = s.sock
 	a.viewCh = make(chan *rexapi.View, 4)
 	a.sendHook = func(method string, args map[string]any) { // trex changes no layout here
 		if method == "session.detach" {
@@ -232,17 +233,52 @@ func TestSaveAndRestoreSession(t *testing.T) {
 
 	// Another trex restores at the same time.
 	a.restores.Wait()
-	unlock, err := lockFile(a.savedFile, ".restore.lock", false)
+	lock, err := lockRestore(s.sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.msg = ""
 	a.restoreSaved("later", want, "")
 	restored("locked")
-	unlock()
+	lock.Close()
 	if named("later") != 0 {
 		t.Error("two restores at the same time")
 	}
+
+	// Another session gets the label during a restore: it stays the only one.
+	sessions := func() (ids []string) {
+		var list struct {
+			Sessions []struct {
+				ID string `json:"session_id"`
+			} `json:"sessions"`
+		}
+		if err := a.c.Call(a.ctx, "session.list", map[string]any{}, &list); err != nil {
+			t.Error(err)
+		}
+		for _, s := range list.Sessions {
+			ids = append(ids, s.ID)
+		}
+		return ids
+	}
+	before, shown := sessions(), a.sid
+	renamed := make(chan struct{})
+	a.msg = ""
+	a.restoreSaved("later", want, "")
+	go func() {
+		defer close(renamed)
+		for a.ctx.Err() == nil && len(sessions()) == len(before) {
+			time.Sleep(time.Millisecond)
+		}
+		if err := a.c.Call(a.ctx, "session.set_label", map[string]any{"session_id": shown, "label": "later"}, nil); err != nil {
+			t.Error(err)
+		}
+	}()
+	restored("label taken")
+	<-renamed
+	if a.sid != shown || a.msg == "" || named("later") != 1 || !reflect.DeepEqual(sessions(), before) {
+		t.Errorf("a label taken in a restore: notice %q, %d sessions with it", a.msg, named("later"))
+	}
+	label(shown, "gone")
 
 	// The user detaches during a restore: it becomes complete.
 	a.restores.Wait()
