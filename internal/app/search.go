@@ -57,7 +57,8 @@ func (a *app) searchKey(p *pane.Pane, k input.Key) {
 			s.typing = false
 			return
 		}
-		s.typed = dropLast(s.typed)
+		n, _ := lastChar(s.typed)
+		s.typed = s.typed[:len(s.typed)-n]
 	case ctrl && k.Rune == 'u':
 		s.typed = nil
 	case k.Text() != "":
@@ -65,14 +66,16 @@ func (a *app) searchKey(p *pane.Pane, k input.Key) {
 	}
 }
 
-// dropLast returns t without its last character, which can be several runes,
-// such as an emoji with a skin tone. It reads only the end of a long text.
-func dropLast(t []rune) []rune {
+// lastChar returns the number of runes and cells of the last character of t. It
+// can be several runes, such as an emoji with a skin tone. It reads only the end
+// of t, because a paste can be long. The number of runes that it reads is even,
+// so it does not start between the two runes of a flag in a row of flags.
+func lastChar(t []rune) (runes, cells int) {
 	end := string(t[max(0, len(t)-64):])
 	for {
-		ch, _ := text.Grapheme(end)
+		ch, w := text.Grapheme(end)
 		if len(ch) == len(end) {
-			return t[:len(t)-utf8.RuneCountInString(ch)]
+			return utf8.RuneCountInString(ch), w
 		}
 		end = end[len(ch):]
 	}
@@ -92,15 +95,16 @@ func (a *app) searchText(width int) string {
 	if a.search.typedBack {
 		sign = "?"
 	}
-	// A paste can be long, so read only its end: no common character has more
-	// than 16 runes for a cell.
-	t := string(a.search.typed[max(0, len(a.search.typed)-16*(max(width, 0)+1)):])
-	for over := text.DisplayWidth(t) - width; over > 0 && t != ""; {
-		ch, w := text.Grapheme(t)
-		t = t[len(ch):]
-		over -= w
+	t := a.search.typed
+	from := len(t)
+	for from > 0 {
+		n, w := lastChar(t[:from])
+		if width -= w; width < 0 {
+			break
+		}
+		from -= n
 	}
-	return sign + t + "▏"
+	return sign + string(t[from:]) + "▏"
 }
 
 // find moves the copy cursor to the next match, or with other in the other

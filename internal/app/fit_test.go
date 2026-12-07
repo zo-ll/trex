@@ -30,12 +30,24 @@ func TestCutWholeCharacters(t *testing.T) {
 			t.Errorf("after Backspace: %+q, typing %v, want %+q", got, a.search.typing, want)
 		}
 	}
-	// Only the end of a long text is read.
-	flag := "🇮🇹"
-	a.search.typed = []rune(strings.Repeat(flag, 1000) + thumb)
-	if got, want := a.searchText(7), "/"+flag+flag+thumb+"▏"; got != want {
-		t.Errorf("end of a long text: %+q, want %+q", got, want)
+	// In a long text, the end is still cut between characters.
+	const flag = "🇮🇹"
+	tabs := "PENDING" + strings.Repeat("\t", 300) + "OK"
+	for _, c := range []struct {
+		typed string
+		width int
+		want  string
+	}{
+		{strings.Repeat(flag, 58) + "!", 6, flag + flag + "!"},
+		{strings.Repeat(flag, 1000) + thumb, 7, flag + flag + thumb},
+		{tabs, 20, tabs},
+	} {
+		a.search.typed = []rune(c.typed)
+		if got := a.searchText(c.width); got != "/"+c.want+"▏" {
+			t.Errorf("end of a long text: %+q, want %+q", got, c.want)
+		}
 	}
+	a.search.typed = []rune(strings.Repeat(flag, 1000) + thumb)
 	for _, want := range []int{2000, 1998} {
 		a.searchKey(nil, input.Key{Name: input.KeyBackspace})
 		if got := len(a.search.typed); got != want {
