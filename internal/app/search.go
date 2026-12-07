@@ -3,6 +3,7 @@ package app
 import (
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/screen"
@@ -56,11 +57,27 @@ func (a *app) searchKey(p *pane.Pane, k input.Key) {
 			s.typing = false
 			return
 		}
-		s.typed = s.typed[:len(s.typed)-1]
+		n, _ := lastChar(s.typed)
+		s.typed = s.typed[:len(s.typed)-n]
 	case ctrl && k.Rune == 'u':
 		s.typed = nil
 	case k.Text() != "":
 		s.typed = append(s.typed, []rune(k.Text())...)
+	}
+}
+
+// lastChar returns the number of runes and cells of the last character of t. It
+// can be several runes, such as an emoji with a skin tone. It reads only the end
+// of t, because a paste can be long. The number of runes that it reads is even,
+// so it does not start between the two runes of a flag in a row of flags.
+func lastChar(t []rune) (runes, cells int) {
+	end := string(t[max(0, len(t)-64):])
+	for {
+		ch, w := text.Grapheme(end)
+		if len(ch) == len(end) {
+			return utf8.RuneCountInString(ch), w
+		}
+		end = end[len(ch):]
 	}
 }
 
@@ -81,10 +98,11 @@ func (a *app) searchText(width int) string {
 	t := a.search.typed
 	from := len(t)
 	for from > 0 {
-		if width -= text.DisplayWidth(string(t[from-1])); width < 0 {
+		n, w := lastChar(t[:from])
+		if width -= w; width < 0 {
 			break
 		}
-		from--
+		from -= n
 	}
 	return sign + string(t[from:]) + "▏"
 }
