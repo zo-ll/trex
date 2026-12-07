@@ -47,6 +47,8 @@ type app struct {
 	shown      string                // the active window of the last view
 	visitsFile string                // keeps visited between runs, or ""
 	savedFile  string                // the saved sessions, or ""
+	restores   sync.WaitGroup        // running restores, waited for on quit
+	quitting   chan struct{}         // closed when the main loop ends
 	dataCh     chan paneMsg
 	viewCh     chan *rexapi.View
 	laterCh    chan func() // the main loop part of work started with later

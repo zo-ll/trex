@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
 )
@@ -113,14 +114,19 @@ func folder(ctx context.Context, c Caller, sid, block string) (string, error) {
 }
 
 // Restore creates a session from s, with a new shell in each pane, and attaches
-// to it. The server starts a shell in the home folder if its folder is gone.
-func Restore(ctx context.Context, c Caller, label string, s *Saved, theme map[string]any) (string, *rexapi.View, error) {
+// to it. The server gives it a label, and starts a shell in the home folder if its
+// folder is gone.
+func Restore(ctx context.Context, c Caller, s *Saved, theme map[string]any) (string, *rexapi.View, error) {
 	if len(s.Windows) == 0 {
 		return "", nil, errors.New("the save has no windows")
 	}
 	var windows []any
 	for _, w := range s.Windows {
-		req := map[string]any{"layout": w.Layout.layout(theme)}
+		first := w.Layout
+		if first == nil && len(w.Floating) > 0 {
+			first = w.Floating[0].Layout.first() // finish makes it float
+		}
+		req := map[string]any{"layout": first.layout(theme)}
 		if w.Label != "" {
 			req["window_label"] = w.Label
 		}
@@ -133,11 +139,7 @@ func Restore(ctx context.Context, c Caller, label string, s *Saved, theme map[st
 			BlockIDs []string `json:"block_ids"`
 		} `json:"initial_windows"`
 	}
-	req := map[string]any{"initial_windows": windows}
-	if label != "" {
-		req["label"] = label
-	}
-	if err := c.Call(ctx, "session.create", req, &created); err != nil {
+	if err := c.Call(ctx, "session.create", map[string]any{"initial_windows": windows}, &created); err != nil {
 		return "", nil, err
 	}
 	sid := created.SessionID
@@ -165,7 +167,10 @@ func Restore(ctx context.Context, c Caller, label string, s *Saved, theme map[st
 		return c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v)
 	}()
 	if err != nil {
-		_ = c.Call(ctx, "session.destroy", map[string]any{"session_id": sid}, nil) // not half a session
+		// Leave no half session, also if the time of ctx is over.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = c.Call(ctx, "session.destroy", map[string]any{"session_id": sid}, nil)
 		return "", nil, err
 	}
 	return sid, v, nil
@@ -176,10 +181,27 @@ func Restore(ctx context.Context, c Caller, label string, s *Saved, theme map[st
 func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, blocks []string, theme map[string]any) error {
 	focused := w.Layout.focused(blocks)
 	var layers []string
-	for _, l := range w.Floating {
+	for i, l := range w.Floating {
 		var made struct {
 			LayerID  string   `json:"layer_id"`
 			BlockIDs []string `json:"block_ids"`
+		}
+		if i == 0 && w.Layout == nil && len(blocks) == 1 {
+			// A new window needs a tiled pane, so it has the first pane of this
+			// layer. Float it, and then split it as the layer was.
+			if err := c.Call(ctx, "session.float_block", map[string]any{"session_id": sid, "block_id": blocks[0],
+				"bounds": l.Bounds}, &made); err != nil {
+				return err
+			}
+			f, err := l.Layout.split(ctx, c, sid, blocks[0], theme)
+			if err != nil {
+				return err
+			}
+			if f != "" {
+				focused = f
+			}
+			layers = append(layers, made.LayerID)
+			continue
 		}
 		if err := c.Call(ctx, "session.new_layer", map[string]any{"session_id": sid, "window_id": id,
 			"bounds": l.Bounds, "layout": l.Layout.layout(theme)}, &made); err != nil {
@@ -188,14 +210,6 @@ func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, bloc
 		layers = append(layers, made.LayerID)
 		if f := l.Layout.focused(made.BlockIDs); f != "" {
 			focused = f
-		}
-	}
-	if w.Layout == nil && len(layers) > 0 {
-		// A new window needs a tiled pane. This one had none.
-		for _, b := range blocks {
-			if err := c.Call(ctx, "block.close", map[string]any{"session_id": sid, "block_id": b}, nil); err != nil {
-				return err
-			}
 		}
 	}
 	if focused != "" {
@@ -215,10 +229,39 @@ func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, bloc
 	return nil
 }
 
+// first is the first pane of the node, in layout order.
+func (n *SavedNode) first() *SavedNode {
+	for n != nil && n.Direction != "" {
+		n = n.Before
+	}
+	return n
+}
+
+// split adds the other panes of the node to block, its first pane. It returns the
+// block with the focus, or "".
+func (n *SavedNode) split(ctx context.Context, c Caller, sid, block string, theme map[string]any) (focused string, err error) {
+	for ; n != nil && n.Direction != ""; n = n.Before { // the outer split first
+		var made struct {
+			BlockIDs []string `json:"block_ids"`
+		}
+		if err := c.Call(ctx, "session.new_split", map[string]any{"session_id": sid, "anchor_id": block,
+			"direction": n.Direction, "side": "after", "ratio": n.Ratio, "layout": n.After.layout(theme)}, &made); err != nil {
+			return "", err
+		}
+		if f := n.After.focused(made.BlockIDs); f != "" {
+			focused = f
+		}
+	}
+	if n != nil && n.Focused {
+		focused = block
+	}
+	return focused, nil
+}
+
 // layout is the node as session.create takes it.
 func (n *SavedNode) layout(theme map[string]any) map[string]any {
 	switch {
-	case n == nil: // a window with only floating panes
+	case n == nil: // someone edited the file
 		return NewShell("", theme)
 	case n.Direction == "":
 		return NewShell(n.Cwd, theme)

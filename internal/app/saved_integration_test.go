@@ -20,7 +20,8 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	s := newStackServer(t)
 	a := s.a
 	a.savedFile = filepath.Join(t.TempDir(), "sessions.json")
-	a.laterCh = make(chan func(), 16)
+	a.laterCh = make(chan func())
+	a.quitting = make(chan struct{})
 	a.viewCh = make(chan *rexapi.View, 4)
 	a.sendHook = func(method string, args map[string]any) { // trex changes no layout here
 		if method == "session.detach" {
@@ -41,10 +42,42 @@ func TestSaveAndRestoreSession(t *testing.T) {
 				a.handleEvent(ev)
 			case v := <-a.viewCh:
 				a.gotView(v)
+			case <-time.After(10 * time.Millisecond): // ask done again
 			case <-deadline:
 				t.Fatalf("%s: timeout, notice %q", what, a.msg)
 			}
 		}
+	}
+	// restored runs the main loop until the restore is over.
+	restored := func(what string) {
+		t.Helper()
+		over := make(chan struct{})
+		go func() { a.restores.Wait(); close(over) }()
+		run(what, func() bool {
+			select {
+			case <-over:
+				return true
+			case <-time.After(10 * time.Millisecond):
+				return false
+			}
+		})
+	}
+	named := func(label string) (n int) {
+		t.Helper()
+		var list struct {
+			Sessions []struct {
+				Label string `json:"label"`
+			} `json:"sessions"`
+		}
+		if err := a.c.Call(a.ctx, "session.list", map[string]any{}, &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range list.Sessions {
+			if s.Label == label {
+				n++
+			}
+		}
+		return n
 	}
 	enter := func() { a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Name: input.KeyEnter}}) }
 
@@ -60,7 +93,10 @@ func TestSaveAndRestoreSession(t *testing.T) {
 			After: &session.SavedNode{Direction: "vertical", Ratio: 0.3, Before: focused, After: pane("/etc")}},
 			Floating: []session.SavedLayer{{Bounds: [4]float64{0.125, 0.125, 0.75, 0.75}, State: minimized, Layout: pane("/usr")}}},
 		{Layout: single, Floating: []session.SavedLayer{{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: floating}}},
-		{Label: "float", Floating: []session.SavedLayer{{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: floating}}},
+		{Label: "float", Floating: []session.SavedLayer{
+			{Bounds: [4]float64{0, 0, 0.5, 0.5}, Layout: &session.SavedNode{Direction: "vertical", Ratio: 0.25, After: pane("/etc"),
+				Before: &session.SavedNode{Direction: "horizontal", Ratio: 0.75, Before: pane("/"), After: floating}}},
+			{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: pane("/usr")}}},
 	}}
 	if err := a.changeSaved(func(m map[string]session.Saved) {
 		m["work"] = want
@@ -73,7 +109,10 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	a.restoreSession()
 	typeKeys(a, "work")
 	enter()
-	run("restore", func() bool { return a.sid != first })
+	restored("restore")
+	if a.sid == first || named("work") != 1 {
+		t.Fatalf("not restored, notice %q", a.msg)
+	}
 	work := a.sid
 	if a.view.Label != "work" {
 		t.Fatalf("the label is %q", a.view.Label)
@@ -113,7 +152,7 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	a.restoreSession()
 	typeKeys(a, "work")
 	enter()
-	run("question", func() bool { return a.modal != nil })
+	restored("question")
 	typeKeys(a, "n")
 	if a.sid != work || a.modal != nil {
 		t.Fatal("no did not keep the session")
@@ -124,7 +163,10 @@ func TestSaveAndRestoreSession(t *testing.T) {
 		a.restoreSession()
 		typeKeys(a, "work")
 		enter()
-		run("question", func() bool { return a.modal != nil })
+		restored("question")
+		if a.modal == nil {
+			t.Fatalf("no question, notice %q", a.msg)
+		}
 	}
 	label := func(sid, label string) {
 		t.Helper()
@@ -135,7 +177,10 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	ask()
 	label(work, "renamed")
 	typeKeys(a, "y")
-	run("restore beside the renamed session", func() bool { return a.sid != work })
+	restored("restore beside the renamed session")
+	if a.sid == work || named("work") != 1 {
+		t.Fatalf("not restored, notice %q", a.msg)
+	}
 	var att struct {
 		View rexapi.View `json:"view"`
 	}
@@ -150,23 +195,11 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	}
 	ask()
 	typeKeys(a, "y")
-	count := func() (n int) {
-		var list struct {
-			Sessions []struct {
-				Label string `json:"label"`
-			} `json:"sessions"`
-		}
-		if err := a.c.Call(a.ctx, "session.list", map[string]any{}, &list); err != nil {
-			t.Fatal(err)
-		}
-		for _, s := range list.Sessions {
-			if s.Label == "work" {
-				n++
-			}
-		}
-		return n
+	count := func() int { return named("work") }
+	restored("replace")
+	if a.sid == work || count() != 1 {
+		t.Fatalf("not replaced, notice %q", a.msg)
 	}
-	run("replace", func() bool { return a.sid != work && count() == 1 })
 	var undo struct {
 		SessionID string `json:"session_id"`
 	}
@@ -182,7 +215,7 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	a.restoreSession()
 	typeKeys(a, "work")
 	enter()
-	run("two sessions", func() bool { return a.msg != "" })
+	restored("two sessions")
 	if a.modal != nil || count() != 2 {
 		t.Errorf("notice %q, question %v, %d sessions", a.msg, a.modal != nil, count())
 	}
@@ -192,7 +225,33 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	a.restoreSession()
 	typeKeys(a, "gone")
 	enter()
-	run("restore without the folder", func() bool { return a.sid != now })
+	restored("restore without the folder")
+	if a.sid == now || named("gone") != 1 {
+		t.Fatalf("not restored, notice %q", a.msg)
+	}
+
+	// Another trex restores at the same time.
+	a.restores.Wait()
+	unlock, err := lockFile(a.savedFile, ".restore.lock", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.msg = ""
+	a.restoreSaved("later", want, "")
+	restored("locked")
+	unlock()
+	if named("later") != 0 {
+		t.Error("two restores at the same time")
+	}
+
+	// The user detaches during a restore: it becomes complete.
+	a.restores.Wait()
+	a.restoreSaved("later", want, "")
+	close(a.quitting) // as Run does
+	a.restores.Wait()
+	if named("later") != 1 {
+		t.Error("the restore did not end after a detach")
+	}
 }
 
 func roundRatios(n *session.SavedNode) {

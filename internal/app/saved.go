@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"syscall"
+	"time"
 
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -43,30 +44,47 @@ func loadSaved(path string) (map[string]session.Saved, error) {
 	return saved, nil
 }
 
+// lockFile locks the file path+suffix for this trex until unlock. If another one
+// has the lock, it waits for it, or without wait returns errLocked.
+func lockFile(path, suffix string, wait bool) (unlock func(), err error) {
+	if path == "" {
+		return nil, errNoHome
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path+suffix, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	how := syscall.LOCK_EX
+	if !wait {
+		how |= syscall.LOCK_NB
+	}
+	for err = syscall.EINTR; err == syscall.EINTR; {
+		err = syscall.Flock(int(f.Fd()), how)
+	}
+	if err != nil {
+		f.Close()
+		if err == syscall.EWOULDBLOCK {
+			return nil, errLocked
+		}
+		return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
+	}
+	return func() { f.Close() }, nil
+}
+
+var errLocked = errors.New("trex still restores another session")
+
 // changeSaved changes the file with the saved sessions. A lock keeps another
 // trex from a change at the same time, which would lose one of the two. The lock
 // is a file of its own, because writeState replaces the other one.
 func (a *app) changeSaved(change func(map[string]session.Saved)) error {
-	if a.savedFile == "" {
-		return errNoHome
-	}
-	if err := os.MkdirAll(filepath.Dir(a.savedFile), 0o700); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(a.savedFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	unlock, err := lockFile(a.savedFile, ".lock", true)
 	if err != nil {
 		return err
 	}
-	defer lock.Close() // also unlocks
-	for {
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
-		if err == nil {
-			break
-		}
-		if err != syscall.EINTR {
-			return fmt.Errorf("lock %s: %w", lock.Name(), err)
-		}
-	}
+	defer unlock()
 	saved, err := loadSaved(a.savedFile)
 	if err != nil {
 		return err
@@ -149,87 +167,114 @@ func (a *app) restoreSession() {
 // restoreSaved restores s. The user agreed to replace the session agreed, or
 // none if it is "". The sessions can change while the question is open, so trex
 // looks again after the answer, and asks again about another session.
+//
+// It runs off the main loop, under a lock, so that two clients do not replace the
+// same session. It goes on when the user detaches, and Run waits for it, so that
+// no half session stays.
 func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
-	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+	c, theme := a.c, a.theme
+	a.restores.Add(1)
+	go func() {
+		defer a.restores.Done()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 30*time.Second)
+		defer cancel()
+		fail := func(err error) { a.onMain(func() { a.status("restore session: " + err.Error()) }) }
+
+		unlock, err := lockFile(a.savedFile, ".restore.lock", false)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer unlock()
 		var list struct {
 			Sessions []struct {
 				ID    string `json:"session_id"`
 				Label string `json:"label"`
 			} `json:"sessions"`
 		}
-		err := c.Call(ctx, "session.list", map[string]any{}, &list)
-		return func() {
-			if err != nil {
-				a.status("restore session: " + err.Error())
-				return
-			}
-			var old []string
-			for _, r := range list.Sessions {
-				if r.Label == label {
-					old = append(old, r.ID)
-				}
-			}
-			switch {
-			case len(old) == 0:
-				a.createSaved(label, s, "")
-			case len(old) > 1:
-				a.status("several sessions have the name " + label + ": rename or destroy the others first")
-			case old[0] == agreed:
-				a.createSaved(label, s, agreed)
-			default:
-				a.confirm("Replace session "+label+"? Its programs end.", func() { a.restoreSaved(label, s, old[0]) })
-			}
+		if err := c.Call(ctx, "session.list", map[string]any{}, &list); err != nil {
+			fail(err)
+			return
 		}
-	})
-}
-
-// createSaved creates a session from s, switches to it, and then destroys the
-// session old, if there is one. If it cannot create the session, old stays.
-func (a *app) createSaved(label string, s session.Saved, old string) {
-	theme := a.theme
-	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		sid, v, err := session.Restore(ctx, c, label, &s, theme)
-		return func() {
-			if err != nil {
-				a.status("restore session: " + err.Error())
+		old := ""
+		for _, r := range list.Sessions {
+			if r.Label != label {
+				continue
+			}
+			if old != "" {
+				fail(errors.New("several sessions have the name " + label + ": rename or destroy the others first"))
 				return
 			}
+			old = r.ID
+		}
+		if old != "" && old != agreed {
+			a.onMain(func() {
+				a.confirm("Replace session "+label+"? Its programs end.", func() { a.restoreSaved(label, s, old) })
+			})
+			return
+		}
+
+		// The session gets its label at the end, when the old one is gone.
+		sid, v, err := session.Restore(ctx, c, &s, theme)
+		if err != nil {
+			fail(err)
+			return
+		}
+		v.Label = label
+		a.onMain(func() {
 			// A detach from old would end the panes that the user closed there
 			// and can still bring back. An undoable destroy keeps them.
 			if left := a.showSession(sid, v); left != "" && left != old {
 				a.leaveSession(left)
 			}
-			if old != "" {
-				a.destroyReplaced(old, label)
+		})
+		if old != "" {
+			if err := destroyReplaced(ctx, c, old, label); err != nil {
+				a.onMain(func() {
+					a.status("the old session still runs: " + err.Error())
+					if old != a.sid {
+						a.leaveSession(old)
+					}
+				})
 			}
 		}
-	})
+		if label != "" {
+			if err := c.Call(ctx, "session.set_label", map[string]any{"session_id": sid, "label": label}, nil); err != nil {
+				fail(err)
+			}
+		}
+	}()
 }
 
-// destroyReplaced destroys session old, which trex does not show any more, if it
-// still has the label that the user agreed to. The user can undo it. Only an
-// attached client may destroy a session.
-func (a *app) destroyReplaced(old, label string) {
-	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		var att struct {
-			View rexapi.View `json:"view"`
-		}
-		req := map[string]any{"session_id": old}
-		err := c.Call(ctx, "session.attach", req, &att)
-		if err == nil && att.View.Label != label {
-			err = errors.New("its name is now " + att.View.Label)
-		} else if err == nil {
-			err = c.Call(ctx, "session.destroy", undoable(req), nil)
-		}
-		return func() {
-			var e *rexapi.Error
-			if err == nil || errors.As(err, &e) && e.Code == "session_not_found" {
-				return
-			}
-			a.status("the old session still runs: " + err.Error())
-			if old != a.sid {
-				a.leaveSession(old)
-			}
-		}
-	})
+// onMain runs f on the main loop and waits for it. It does nothing once trex
+// quits.
+func (a *app) onMain(f func()) {
+	done := make(chan struct{})
+	select {
+	case a.laterCh <- func() { f(); close(done) }:
+		<-done
+	case <-a.quitting:
+	case <-a.ctx.Done():
+	}
+}
+
+// destroyReplaced destroys session old, if it still has the label that the user
+// agreed to. The user can undo it. Only an attached client may destroy a session.
+func destroyReplaced(ctx context.Context, c *rexapi.Control, old, label string) error {
+	var att struct {
+		View rexapi.View `json:"view"`
+	}
+	req := map[string]any{"session_id": old}
+	err := c.Call(ctx, "session.attach", req, &att)
+	if err == nil && att.View.Label != label {
+		return errors.New("its name is now " + att.View.Label)
+	}
+	if err == nil {
+		err = c.Call(ctx, "session.destroy", undoable(req), nil)
+	}
+	var e *rexapi.Error
+	if errors.As(err, &e) && e.Code == "session_not_found" {
+		return nil
+	}
+	return err
 }
