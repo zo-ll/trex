@@ -9,7 +9,8 @@ It speaks the server's protocol (served at `/llms.txt`), draws each pane
 with [libghostty-vt](https://lib.ghostty.org/vt/), and drives the host
 terminal with [tide](https://github.com/zo-ll/tide).
 
-Status: spike. It works for daily-driver testing; see the issues for gaps.
+Status: in daily use on Linux. It is still young, so details can change between
+releases; see the [issues](https://github.com/zo-ll/trex/issues) for gaps.
 
 ## Install
 
