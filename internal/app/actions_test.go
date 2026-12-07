@@ -60,6 +60,9 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"session.undo_close", nil, "client.undo_close"},
 		{"session.pick", nil, ""}, // needs a server: see the session tests
 		{"session.new", nil, ""},
+		{"session.save", nil, ""},
+		{"session.restore", nil, ""},
+		{"session.delete_saved", nil, ""},
 		{"copy.enter", nil, "copy mode"},
 		{"client.detach", nil, "quit detached"},
 	}

@@ -81,8 +81,10 @@ func Run(sock, label string) error {
 		dataCh:   make(chan paneMsg, 256),
 		viewCh:   make(chan *rexapi.View, 4),
 		laterCh:  make(chan func()),
+		quitting: make(chan struct{}),
 	}
-	a.visitsFile = visitsPath()
+	a.visitsFile = statePath("visits.json")
+	a.savedFile = statePath("sessions.json")
 	a.visited = loadVisits(a.visitsFile)
 	if a.renderer, err = pane.NewRenderer(); err != nil {
 		return err
@@ -184,6 +186,9 @@ func Run(sock, label string) error {
 	if !a.reconnecting {
 		a.releaseAll()
 	}
+
+	close(a.quitting)
+	a.restores.Wait() // they need the connection
 
 	cancel() // stop a running reconnect before the deferred closes
 	// Wait for it: a dial that succeeded meanwhile closes its connection

@@ -97,6 +97,18 @@ func (a *app) switchSession(sid string) {
 // still attached; then the connection detaches from it. An open modal
 // asked about the old session, so it closes without an answer.
 func (a *app) enterSession(sid string, v *rexapi.View) {
+	if old := a.showSession(sid, v); old != "" {
+		a.leaveSession(old)
+	}
+}
+
+func (a *app) leaveSession(sid string) {
+	a.call("session.detach", map[string]any{"session_id": sid}, func(error) {})
+}
+
+// showSession is enterSession without the detach. It returns the session to
+// detach from, or "".
+func (a *app) showSession(sid string, v *rexapi.View) string {
 	a.modal = nil
 	a.releaseAll()
 	a.held = nil
@@ -119,9 +131,10 @@ func (a *app) enterSession(sid string, v *rexapi.View) {
 		a.fetchView()
 	}
 	a.tellFocus()
-	if old != sid && !empty {
-		a.call("session.detach", map[string]any{"session_id": old}, func(error) {})
+	if old == sid || empty {
+		return ""
 	}
+	return old
 }
 
 // sessionEnded moves to another session after the current one closed or
@@ -164,7 +177,7 @@ func (a *app) renameSession() {
 func (a *app) renameWindow() {
 	if w := a.view.Active(); w != nil {
 		label := w.Label
-		if autoNamed(w) {
+		if w.AutoNamed() {
 			label = "" // an empty label keeps the automatic name
 		}
 		a.rename("Rename window", label, "session.set_window_label", map[string]any{"window_id": w.WindowID})

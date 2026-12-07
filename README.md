@@ -94,10 +94,13 @@ Actions that `init.lua` can bind:
 | `pane.split` | Split Pane | `layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients |
 | `pane.toggle_floating` | Toggle Floating Pane | `width` and `height`: the size of a new one in percent of the window, 80 and 70 if left out |
 | `pane.zoom` | Zoom Pane |  |
+| `session.delete_saved` | Delete Saved Session… |  |
 | `session.destroy` | Destroy Session… |  |
 | `session.new` | New Session… |  |
 | `session.pick` | Switch Session… |  |
 | `session.rename` | Rename Session… |  |
+| `session.restore` | Restore Session… |  |
+| `session.save` | Save Session |  |
 | `session.undo_close` | Undo Close |  |
 | `window.close` | Close Window… |  |
 | `window.focus` | Focus Window | `number`: the window's number on the status line, from 1 |
@@ -134,6 +137,24 @@ programs keep running. Each window has its own.
 ```lua
 rex.bind("alt+f", "pane.toggle_floating", { width = 80, height = 70 })
 ```
+
+## Save a session
+
+`session.save` saves the current session under its label: its windows, the layout of
+their panes, also of floating ones, and the folder of each pane. `session.restore` lists the saved sessions,
+creates the one that you pick, and switches to it. This also works after a restart of
+the machine. If a session with that label runs, trex asks, and then replaces it;
+`session.undo_close` brings the old one back. `session.delete_saved` deletes a save.
+
+```lua
+rex.bind("alt+q>s>s", "session.save")
+rex.bind("alt+q>s>p", "session.restore")
+rex.bind("alt+q>s>d", "session.delete_saved")
+```
+
+Each pane starts with a new shell. trex does not save programs, scrollback or the zoom
+of a pane. A second save with the same label replaces the first. The saves are in
+`$XDG_STATE_HOME/trex/sessions.json`, by default `~/.local/state/trex/sessions.json`.
 
 ## Undo a close
 
@@ -221,7 +242,7 @@ attach again.
 | Package | Concern |
 | --- | --- |
 | [`app`](internal/app) | trex itself: the main loop and its state |
-| [`session`](internal/session) | Connect to the server; find, create and recover sessions |
+| [`session`](internal/session) | Connect to the server; find, create, save and recover sessions |
 | [`pane`](internal/pane) | The terminal of one block, and how to draw it |
 | [`layout`](internal/layout) | Where the panes of a window go on the screen |
 | [`rexinput`](internal/rexinput) | Translate keys and the mouse for Rex |
@@ -237,6 +258,7 @@ The files of `app`:
 | Copy mode, clipboard and questions | `copymode.go`, `search.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
 | Floating terminals | `floating.go` |
+| Saved sessions | `saved.go` |
 | Undo of a close | `undo.go` |
 | Notifications and the focus of the host terminal | `notify.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |
