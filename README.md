@@ -13,6 +13,21 @@ Status: spike. It works for daily-driver testing; see the issues for gaps.
 
 ## Install
 
+```
+curl -fsSL https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh | sh
+```
+
+This puts the latest release in `~/.local/bin`, after a check of its checksum. Run it
+again to update. To pass options, download the script, or write `sh -s --` and the
+options at the end:
+
+| Option | Meaning |
+| --- | --- |
+| `--version 0.2.5` | Install this release |
+| `--dir FOLDER` | Use this folder and not `~/.local/bin` |
+| `--file BINARY` | Install a local build |
+| `--uninstall` | Remove trex. Your Rex config and saved sessions stay |
+
 Each [release](https://github.com/zo-ll/trex/releases) has static
 binaries for Linux, `trex-linux-amd64` and `trex-linux-arm64`, and their
 `SHA256SUMS`. `THIRD_PARTY_LICENSES` has the licenses of the software in them. They link musl, so they run on any Linux distribution.
@@ -27,6 +42,8 @@ make build
 rex server start
 ./trex [session-label]
 ```
+
+`make install` installs this build, and `make uninstall` removes it.
 
 With a label, trex attaches to that session, or creates it. Without one, it
 attaches to the first session. When a session ends, trex moves to the first
