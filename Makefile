@@ -6,6 +6,9 @@ ZIG_VERSION := 0.17
 LGV_CPU ?= native
 DEPS := $(CURDIR)/.deps
 LGV_SRC := $(DEPS)/src/libghostty-vt-$(LGV_VERSION)
+# The build of libghostty-vt takes the git tags of its folder for its own. The
+# folder is in the repository of trex, so keep git from finding that.
+LGV_GIT := GIT_CEILING_DIRECTORIES='$(DEPS)/src'
 # The version in the path makes a version change rebuild the release libraries.
 RELEASE_DEPS := $(DEPS)/lgv-$(LGV_VERSION)
 export PKG_CONFIG_PATH := $(DEPS)/lib/pkgconfig
@@ -75,11 +78,11 @@ $(LGV_SRC)/build.zig:
 
 $(DEPS)/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
 	$(ZIG_CHECK)
-	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast -Dcpu=$(LGV_CPU) --prefix $(DEPS)
+	cd $(LGV_SRC) && $(LGV_GIT) zig build -Doptimize=ReleaseFast -Dcpu=$(LGV_CPU) --prefix $(DEPS)
 
 $(RELEASE_DEPS)/linux-%/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
 	$(ZIG_CHECK)
-	cd $(LGV_SRC) && zig build -Doptimize=ReleaseFast -Dtarget=$(call zigarch,$*)-linux-musl --prefix $(RELEASE_DEPS)/linux-$*
+	cd $(LGV_SRC) && $(LGV_GIT) zig build -Doptimize=ReleaseFast -Dtarget=$(call zigarch,$*)-linux-musl --prefix $(RELEASE_DEPS)/linux-$*
 
 clean:
 	rm -f trex
