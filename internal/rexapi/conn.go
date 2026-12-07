@@ -13,9 +13,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -24,7 +26,8 @@ import (
 // APIRevision is the control API revision this client is written for.
 const APIRevision = 31
 
-// DefaultSocket returns the personal server socket path.
+// DefaultSocket returns the personal server socket path, where the rex command
+// looks for it. TestDefaultSocketIsThatOfRex compares the two.
 func DefaultSocket() string {
 	if s := os.Getenv("REX_SERVER"); s != "" {
 		if len(s) > 7 && s[:7] == "unix://" {
@@ -32,11 +35,37 @@ func DefaultSocket() string {
 		}
 		return s
 	}
-	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
-		dir = fmt.Sprintf("/run/user/%d", os.Getuid())
+	if dir := os.Getenv("REX_RUNTIME_DIR"); dir != "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+		return filepath.Join(dir, "server.sock")
 	}
-	return dir + "/rex/server.sock"
+	for _, dir := range []string{os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("%s/%d", runUser, os.Getuid())} {
+		if private(dir) {
+			return filepath.Join(dir, "rex", "server.sock")
+		}
+	}
+	// Many containers have no such folder.
+	state := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(state) {
+		state = filepath.Join("/", os.Getenv("HOME"), ".local", "state")
+	}
+	return filepath.Join(state, "rex", "run", "server.sock")
+}
+
+// runUser has the runtime folders of the users. Tests replace it.
+var runUser = "/run/user"
+
+// private reports whether dir is a folder that only this user can use. Rex puts
+// its socket in no other runtime folder.
+func private(dir string) bool {
+	fi, err := os.Stat(dir)
+	if err != nil || !filepath.IsAbs(dir) || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
 }
 
 func unixClient(sock string) *http.Client {
