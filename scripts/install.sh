@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs trex for this user, without administrator access. Linux only.
 #
-#   curl -fsSLO https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh && sh install.sh
+#   s=$(curl -fsSL https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh) && sh -c "$s" install.sh
 #   sh install.sh --version 0.2.5 --dir "$HOME/bin"
 #   sh install.sh --file ./trex     # a local build, as make install does
 #   sh install.sh --uninstall

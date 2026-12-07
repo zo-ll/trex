@@ -14,11 +14,12 @@ Status: spike. It works for daily-driver testing; see the issues for gaps.
 ## Install
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh && sh install.sh
+s=$(curl -fsSL https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh) && sh -c "$s" install.sh
 ```
 
 This puts the latest release in `~/.local/bin`, after a check of its checksum. Run it
-again to update. `sh install.sh` takes these options:
+again to update. Options go at the end, such as `sh -c "$s" install.sh --uninstall`. In a
+clone, run `scripts/install.sh`:
 
 | Option | Meaning |
 | --- | --- |
