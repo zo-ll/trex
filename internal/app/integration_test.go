@@ -297,7 +297,8 @@ rex.bind("alt+q>t", function(ctx) return true end)
 
 // TestUserConfigBindsTrexActions checks the user's Rex config file, such
 // as the one in the Dotfiles repo, if there is one: a server reads it with
-// no problems, and each of its bindings names a trex action.
+// no problems, and trex can perform each of its bindings: an action of trex, or
+// one that the file defines.
 func TestUserConfigBindsTrexActions(t *testing.T) {
 	path := os.Getenv("REX_CONFIG")
 	if path == "" {
@@ -329,9 +330,11 @@ func TestUserConfigBindsTrexActions(t *testing.T) {
 	if len(km.Bindings) == 0 {
 		t.Fatalf("%s binds no keys", path)
 	}
+	a, _ := testApp(t, twoPanes(), "left")
+	a.applyKeymap(&km)
 	for _, b := range km.Bindings {
-		if _, ok := actions[b.Action]; !ok {
-			t.Errorf("%s: %s binds %v to %s, which is not a trex action", path, b.Source, b.Keys, b.Action)
+		if !a.canPerform(b.Action) {
+			t.Errorf("%s: %s binds %v to %s, which trex cannot perform", path, b.Source, b.Keys, b.Action)
 		}
 	}
 }
