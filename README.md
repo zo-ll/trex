@@ -14,7 +14,7 @@ Status: spike. It works for daily-driver testing; see the issues for gaps.
 ## Install
 
 ```
-s=$(curl -fsSL https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh) && sh -c "$s" install.sh
+s=$(curl -q -fsSL https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh) && sh -c "$s" install.sh
 ```
 
 This puts the latest release in `~/.local/bin`, after a check of its checksum. Run it
