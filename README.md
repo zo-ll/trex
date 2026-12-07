@@ -1,6 +1,6 @@
 # trex
 
-A terminal (TUI) client for a [Rex](https://www.superlogical.com/rex) server.
+A terminal (TUI) linux client for a [Rex](https://www.superlogical.com/rex) server.
 It shows a Rex session's windows and split panes inside another terminal, the
 way `tmux attach` does. Rex has no Linux desktop client yet; trex fills that
 gap from the terminal.
