@@ -107,7 +107,8 @@ func TestNotificationLimits(t *testing.T) {
 	step(0, "a", false, "x", true)
 	step(time.Second, "a", true, "x", false) // the same news in the other way
 	step(0, "b", true, "x", true)            // another pane
-	step(0, "a", true, "", true)
+	step(0, "a", true, "z", true)
+	step(0, "a", false, "z", false)            // the same news, with others after it
 	step(0, "a", false, "", true)              // no text tells that it is the same
 	step(3*time.Second, "b", false, "x", true) // later
 	step(0, "c", false, "y", false)            // too many

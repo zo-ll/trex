@@ -27,8 +27,43 @@ func (a *app) fetchView() {
 	}()
 }
 
+// gotView takes a view that fetchView read, or nil if that failed.
+func (a *app) gotView(v *rexapi.View) {
+	a.fetchIn = false
+	// A view fetched before a session switch is of the old session.
+	if v != nil && v.SessionID == a.sid && (a.view == nil || v.Revision >= a.view.Revision) {
+		a.applyView(v)
+	}
+	more := a.fetchMore
+	a.fetchMore = false
+	if more || v != nil && a.viewIsOld() {
+		a.fetchView()
+	}
+}
+
+// viewIsOld reports whether the server told of a newer view. It sends a
+// session_view_changed event with the new revision for each change of the view.
+func (a *app) viewIsOld() bool {
+	return a.view == nil || a.revisions[a.sid] > a.view.Revision
+}
+
 func (a *app) handleEvent(ev rexapi.Event) {
 	switch {
+	case ev.Type == "session_view_changed":
+		var p struct {
+			Revision int64 `json:"revision"`
+		}
+		if json.Unmarshal(ev.Payload, &p) != nil {
+			return
+		}
+		// Also for a session that trex enters now.
+		if a.revisions == nil {
+			a.revisions = map[string]int64{}
+		}
+		a.revisions[ev.SessionID] = max(a.revisions[ev.SessionID], p.Revision)
+		if ev.SessionID == a.sid && !a.fetchIn && a.viewIsOld() {
+			a.fetchView() // else gotView compares the revisions
+		}
 	case ev.Type == "session_destroyed":
 		var p struct {
 			SessionID string `json:"session_id"`
@@ -50,7 +85,6 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		if json.Unmarshal(ev.Payload, &p) == nil {
 			a.forgetMouseFor(p.BlockID)
 		}
-		a.fetchView()
 	case ev.SessionID == a.sid && ev.Type == "block_event":
 		var be rexapi.BlockEvent
 		if json.Unmarshal(ev.Payload, &be) != nil || be.Creator != rexapi.TerminalCreator {
@@ -61,8 +95,6 @@ func (a *app) handleEvent(ev rexapi.Event) {
 		} else {
 			a.handleStatusEvent(be)
 		}
-	case ev.SessionID == a.sid:
-		a.fetchView()
 	}
 }
 

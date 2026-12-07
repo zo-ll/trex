@@ -147,15 +147,7 @@ func Run(sock, label string) error {
 		case m := <-a.dataCh:
 			a.handlePane(m)
 		case v := <-a.viewCh:
-			a.fetchIn = false
-			if a.fetchMore {
-				a.fetchMore = false
-				a.fetchView()
-			}
-			// A view fetched before a session switch is of the old session.
-			if v != nil && v.SessionID == a.sid && (a.view == nil || v.Revision >= a.view.Revision) {
-				a.applyView(v)
-			}
+			a.gotView(v)
 		case ev := <-a.c.Events:
 			a.handleEvent(ev)
 		case then := <-a.laterCh:
@@ -167,6 +159,9 @@ func Run(sock, label string) error {
 		case <-resize:
 			a.relayout()
 		case <-slowTick.C:
+			if a.viewIsOld() && !a.fetchIn && !a.reconnecting {
+				a.fetchView() // the last read failed
+			}
 			a.findIdle()
 		case <-a.idleWork():
 			a.idleStep()

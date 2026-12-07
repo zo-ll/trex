@@ -51,6 +51,7 @@ type app struct {
 	laterCh    chan func() // the main loop part of work started with later
 	fetchIn    bool
 	fetchMore  bool
+	revisions  map[string]int64 // by session, the newest that the server told of
 
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout

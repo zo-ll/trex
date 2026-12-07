@@ -16,15 +16,12 @@ import (
 // program asks for, and one when a program such as an agent needs an answer, has
 // an error or is done. Only for a pane that the user does not look at.
 
-// notices limits the notifications.
-type notices struct {
-	sent []time.Time // the last ones, at most noticeLimit
-	last map[string]notice
-}
+// notices holds the notifications of the last noticeWindow, at most noticeLimit.
+type notices []notice
 
-// notice is the last notification of a block.
 type notice struct {
 	at    time.Time
+	block string
 	asked bool // the program asked for it, and it is no status
 	body  string
 }
@@ -104,24 +101,15 @@ func (a *app) notify(id string, asked bool, title, body string) {
 }
 
 // allow reports whether a notification of a block can come now, and counts it.
-func (n *notices) allow(id string, asked bool, body string, now time.Time) bool {
-	if l, ok := n.last[id]; ok && now.Sub(l.at) < sameNews && asked != l.asked && body != "" && body == l.body {
+func (n *notices) allow(block string, asked bool, body string, now time.Time) bool {
+	*n = slices.DeleteFunc(*n, func(o notice) bool { return now.Sub(o.at) >= noticeWindow })
+	same := func(o notice) bool {
+		return now.Sub(o.at) < sameNews && o.block == block && o.asked != asked && body != "" && o.body == body
+	}
+	if len(*n) >= noticeLimit || slices.ContainsFunc(*n, same) {
 		return false
 	}
-	n.sent = slices.DeleteFunc(n.sent, func(t time.Time) bool { return now.Sub(t) >= noticeWindow })
-	if len(n.sent) >= noticeLimit {
-		return false
-	}
-	n.sent = append(n.sent, now)
-	if n.last == nil {
-		n.last = map[string]notice{}
-	}
-	for b, l := range n.last {
-		if now.Sub(l.at) >= sameNews {
-			delete(n.last, b)
-		}
-	}
-	n.last[id] = notice{now, asked, body}
+	*n = append(*n, notice{now, block, asked, body})
 	return true
 }
 
