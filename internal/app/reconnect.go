@@ -99,6 +99,7 @@ func (a *app) finishReconnect(res reconnResult) {
 	a.themed = map[string]bool{}
 	a.splitting, a.changed = 0, 0
 	a.applyView(res.view)
+	a.tellFocus()  // a change during the outage was lost
 	a.loadKeymap() // the server may have restarted with another config file
 }
 

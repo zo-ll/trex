@@ -87,11 +87,13 @@ type app struct {
 	sizeHook func() term.Size
 
 	stacks    map[string]*stack // the windows with the master and stack layout
-	closed    []*closedPane     // for an undo, the last one at the end
-	returning bool              // a pane came back, and waits for a current view
-	splitting int               // panes of newPane that are not in the view yet
-	changing  int               // requests that change the view, without an answer
-	changed   int64             // the highest revision in their answers
+	unfocused bool              // the host terminal does not have the focus
+	notices   notices
+	closed    []*closedPane // for an undo, the last one at the end
+	returning bool          // a pane came back, and waits for a current view
+	splitting int           // panes of newPane that are not in the view yet
+	changing  int           // requests that change the view, without an answer
+	changed   int64         // the highest revision in their answers
 
 	colors map[int]input.Color // of the host terminal, by index
 	theme  map[string]any      // the same for set_theme, or nil

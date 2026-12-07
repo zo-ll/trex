@@ -11,6 +11,9 @@ func (a *app) handleInput(ev input.Event) {
 	case input.EventColor:
 		a.hostColor(ev.Color)
 		return
+	case input.EventFocus:
+		a.hostFocus(ev.Focused)
+		return
 	case input.EventTheme:
 		term.QueryColors(a.out)
 		return

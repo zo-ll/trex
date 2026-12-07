@@ -8,6 +8,8 @@ import "time"
 type StatusRecord struct {
 	ID        string    `json:"id"`
 	State     string    `json:"state"`
+	Title     string    `json:"title"`
+	Msg       string    `json:"msg"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -21,4 +23,11 @@ type StatusChanged struct {
 // StatusRemoved is the payload of a program_status_removed block event.
 type StatusRemoved struct {
 	IDs []string `json:"ids"`
+}
+
+// Notification is the payload of a desktop_notification block event. A program
+// asks for one with OSC 9, which has no title, or OSC 777.
+type Notification struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
 }

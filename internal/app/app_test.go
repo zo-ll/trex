@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,6 +31,7 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 	a := &app{
 		ctx:     ctx,
 		sid:     "session:test",
+		out:     io.Discard,
 		panes:   map[string]*pane.Pane{},
 		opening: map[string]pendingOpen{},
 		owned:   map[string]bool{},

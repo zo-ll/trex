@@ -115,6 +115,7 @@ func (a *app) enterSession(sid string, v *rexapi.View) {
 	a.splitting, a.changed = 0, 0 // revisions belong to one session
 	a.actedAt = time.Now()
 	a.applyView(v)
+	a.tellFocus()
 	if old != sid && !empty {
 		a.call("session.detach", map[string]any{"session_id": old}, func(error) {})
 	}

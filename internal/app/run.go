@@ -60,6 +60,7 @@ func Run(sock, label string) error {
 	tt.EnableMouseDrag()
 	tt.EnableKittyKeys(term.KittyDisambiguate)
 	tt.EnableThemeReports()
+	tt.EnableFocusReports()
 	defer func() {
 		io.WriteString(os.Stdout, "\x1b[0 q\x1b[0m")
 		term.ShowCursor(os.Stdout)
@@ -117,6 +118,7 @@ func Run(sock, label string) error {
 
 	a.actedAt = time.Now()
 	a.applyView(&att.View)
+	a.tellFocus()
 	a.loadKeymap()
 	term.QueryColors(a.out)
 	noColors := time.After(colorWait)

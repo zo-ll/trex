@@ -146,6 +146,22 @@ programs of a closed pane run on, and keep their ports and files.
 rex.bind("alt+q>u", "session.undo_close")
 ```
 
+## Notifications
+
+trex shows a desktop notification when a program asks for one (OSC 9 or OSC 777),
+and when a program that reports its status (OSC 7501), such as an agent, needs an
+answer, has an error or is done. It does so for the panes of the session that you do
+not look at: they are in another window, or your terminal does not have the focus.
+At most 5 come in 30 seconds.
+
+The host terminal must know OSC 777. foot shows none while it has the focus. To get
+them for other windows of trex then too, set this in `foot.ini`:
+
+```ini
+[desktop-notifications]
+inhibit-when-focused=no
+```
+
 ## Key modes
 
 In a [key mode](https://www.superlogical.com/rex/docs/customize/key-modes), keys
@@ -222,6 +238,7 @@ The files of `app`:
 | New panes: the master and stack layout | `stack.go` |
 | Floating terminals | `floating.go` |
 | Undo of a close | `undo.go` |
+| Notifications and the focus of the host terminal | `notify.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |
 | Work while idle | `idle.go` |
 

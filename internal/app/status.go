@@ -46,6 +46,11 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 	switch be.Name {
 	case "bell":
 		a.markWindow(be.BlockID, func(m *winMarks) { m.bell = true })
+	case "desktop_notification":
+		var n rexapi.Notification
+		if json.Unmarshal(be.Payload, &n) == nil {
+			a.notifyProgram(be.BlockID, n)
+		}
 	case "process_changed":
 		var p rexapi.ProcessChanged
 		if json.Unmarshal(be.Payload, &p) == nil {
@@ -57,9 +62,14 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 			return
 		}
 		b := a.block(be.BlockID)
+		reading := b.changed != nil
 		b.change(s.ID)
 		states := b.states
 		old, ok := states[s.ID]
+		if ok || !reading { // else it may be no change
+			s.Record.ID = s.ID
+			a.notifyStatus(be.BlockID, old.State, s.Record)
+		}
 		states[s.ID] = s.Record
 		// A program that is done again is news, also after the same state.
 		news := s.Record.State == "done" || s.Record.State == "error"
