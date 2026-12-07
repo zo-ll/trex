@@ -9,17 +9,10 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// autoNamed reports whether window w has the label that Rex makes from its
-// ID, such as "Window 89abcdef". The user did not name such a window.
-func autoNamed(w *rexapi.Window) bool {
-	id := w.WindowID
-	return len(id) >= 8 && w.Label == "Window "+id[len(id)-8:]
-}
-
 // windowName is the name to show for window w: the label that the user
 // gave it, or else the program in the foreground of its focused pane.
 func (a *app) windowName(w *rexapi.Window) string {
-	if autoNamed(w) {
+	if w.AutoNamed() {
 		if b := a.blocks[w.FocusedBlockID]; b != nil && b.program != "" {
 			return b.program
 		}

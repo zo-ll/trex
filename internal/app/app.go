@@ -46,6 +46,7 @@ type app struct {
 	visited    map[string]time.Time  // by window, when the user was last in it
 	shown      string                // the active window of the last view
 	visitsFile string                // keeps visited between runs, or ""
+	savedFile  string                // the saved sessions, or ""
 	dataCh     chan paneMsg
 	viewCh     chan *rexapi.View
 	laterCh    chan func() // the main loop part of work started with later

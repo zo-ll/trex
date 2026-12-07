@@ -104,6 +104,13 @@ func (v *View) Window(id string) *Window {
 	return nil
 }
 
+// AutoNamed reports whether the window has the label that Rex makes from its
+// ID, such as "Window 89abcdef". The user did not name such a window.
+func (w *Window) AutoNamed() bool {
+	id := w.WindowID
+	return len(id) >= 8 && w.Label == "Window "+id[len(id)-8:]
+}
+
 // Owner returns the client that owns a block of the window, or "".
 func (w *Window) Owner(blockID string) string {
 	for _, l := range w.Layers {

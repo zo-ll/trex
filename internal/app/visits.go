@@ -12,8 +12,9 @@ import (
 // that a mark for old news does not come back after a detach, trex saves when
 // the user was last in each window.
 
-// visitsPath is the file with the visits, or "" if there is no place for it.
-func visitsPath() string {
+// statePath is the file name that trex keeps between runs, or "" if there is no
+// place for it.
+func statePath(name string) string {
 	dir := os.Getenv("XDG_STATE_HOME")
 	if !filepath.IsAbs(dir) {
 		home, err := os.UserHomeDir()
@@ -22,7 +23,7 @@ func visitsPath() string {
 		}
 		dir = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(dir, "trex", "visits.json")
+	return filepath.Join(dir, "trex", name)
 }
 
 // forgetVisits is the age at which a visit is dropped from the file. Windows
@@ -57,15 +58,29 @@ func (a *app) saveVisits() {
 	}
 	maps.DeleteFunc(v, func(_ string, t time.Time) bool { return now.Sub(t) > forgetVisits })
 	b, err := json.Marshal(v)
-	if err != nil || os.MkdirAll(filepath.Dir(a.visitsFile), 0o700) != nil {
-		return
+	if err == nil {
+		_ = writeState(a.visitsFile, b)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(a.visitsFile), "visits")
+}
+
+// writeState replaces the file path with b, at once or not at all.
+func writeState(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
-		return
+		return err
 	}
 	_, err = tmp.Write(b)
-	if cerr := tmp.Close(); err != nil || cerr != nil || os.Rename(tmp.Name(), a.visitsFile) != nil {
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
 		os.Remove(tmp.Name())
 	}
+	return err
 }

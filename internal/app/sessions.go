@@ -164,7 +164,7 @@ func (a *app) renameSession() {
 func (a *app) renameWindow() {
 	if w := a.view.Active(); w != nil {
 		label := w.Label
-		if autoNamed(w) {
+		if w.AutoNamed() {
 			label = "" // an empty label keeps the automatic name
 		}
 		a.rename("Rename window", label, "session.set_window_label", map[string]any{"window_id": w.WindowID})

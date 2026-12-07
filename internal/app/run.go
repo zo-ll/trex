@@ -82,7 +82,8 @@ func Run(sock, label string) error {
 		viewCh:   make(chan *rexapi.View, 4),
 		laterCh:  make(chan func()),
 	}
-	a.visitsFile = visitsPath()
+	a.visitsFile = statePath("visits.json")
+	a.savedFile = statePath("sessions.json")
 	a.visited = loadVisits(a.visitsFile)
 	if a.renderer, err = pane.NewRenderer(); err != nil {
 		return err
