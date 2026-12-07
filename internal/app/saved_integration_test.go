@@ -333,9 +333,31 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	if err := other.Call(a.ctx, "session.attach", map[string]any{"session_id": unfinished}, &left); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(a.msg, "the unfinished session "+left.View.Label+" stays") ||
+	if !strings.Contains(a.msg, "restore session: "+left.View.Label+" stays unfinished") ||
 		!slices.ContainsFunc(left.View.Windows, func(w rexapi.Window) bool { return w.Label == "mine" }) {
 		t.Errorf("a failed restore: notice %q, left %+v", a.msg, left.View)
+	}
+
+	// The user enters the unfinished session before the restore fails. trex stays
+	// attached to it, and a narrow terminal shows its name.
+	before = during(bad, func(sid string) {
+		a.onMain(func() { a.switchSession(sid) })
+		for a.ctx.Err() == nil {
+			here := false
+			a.onMain(func() { here = a.sid == sid })
+			if here {
+				return
+			}
+		}
+	})
+	if a.sid == shown || len(sessions()) != len(before)+1 {
+		t.Fatalf("not in the unfinished session, notice %q", a.msg)
+	}
+	if !strings.Contains(statusLine(a, 40), a.view.Label) {
+		t.Errorf("a narrow status line %q does not name %s", statusLine(a, 40), a.view.Label)
+	}
+	if err := a.c.Call(a.ctx, "session.set_label", map[string]any{"session_id": a.sid, "label": "mine"}, nil); err != nil {
+		t.Errorf("trex is not attached to the session that it shows: %v", err)
 	}
 
 	// The user detaches during a restore: it becomes complete.

@@ -209,10 +209,23 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			return
 		}
 
-		// The session gets its label at the end, when the old one is gone.
-		sid, v, err := session.Restore(ctx, c, &s, theme)
+		// The user can enter the new session and leave it before it is complete. So
+		// that this does not detach the restore, or the other way round, the restore
+		// has a connection of its own.
+		own, err := session.Dial(ctx, a.sock, "", false)
 		if err != nil {
 			fail(err)
+			return
+		}
+		defer own.Close()
+		// The session gets its label at the end, when the old one is gone.
+		sid, v, err := session.Restore(ctx, own, &s, theme)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
+			fail(fmt.Errorf("%s is complete, but trex cannot show it: %w", v.Label, err))
 			return
 		}
 		// Someone can give the label to another session meanwhile. The user did
@@ -241,16 +254,11 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 		})
 		if old != "" {
 			if err := destroyReplaced(ctx, c, old, label); err != nil {
-				a.onMain(func() {
-					a.status("the old session still runs: " + err.Error())
-					if old != a.sid {
-						a.leaveSession(old)
-					}
-				})
+				a.onMain(func() { a.status("the old session still runs: " + err.Error()) })
 			}
 		}
 		if label != "" {
-			if err := c.Call(ctx, "session.set_label", map[string]any{"session_id": sid, "label": label}, nil); err != nil {
+			if err := own.Call(ctx, "session.set_label", map[string]any{"session_id": sid, "label": label}, nil); err != nil {
 				fail(err)
 			}
 		}

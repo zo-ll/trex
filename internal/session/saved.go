@@ -176,8 +176,7 @@ func Restore(ctx context.Context, c Caller, s *Saved, theme map[string]any) (str
 		if c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v) == nil {
 			name = v.Label
 		}
-		_ = c.Call(ctx, "session.detach", map[string]any{"session_id": sid}, nil)
-		return "", nil, fmt.Errorf("the unfinished session %s stays: %w", name, err)
+		return "", nil, fmt.Errorf("%s stays unfinished: %w", name, err) // the name first, for a narrow terminal
 	}
 	return sid, v, nil
 }
