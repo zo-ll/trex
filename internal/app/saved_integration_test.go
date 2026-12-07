@@ -307,15 +307,35 @@ func TestSaveAndRestoreSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A restore fails: the unfinished session goes, unless another client uses it.
+	// A restore fails. Another client used the unfinished session and left a
+	// program there, so it stays, and the notice names it.
 	bad := session.Saved{Windows: append(slices.Clone(want.Windows), want.Windows...)}
 	bad.Windows = append(bad.Windows, session.SavedWindow{Layout: pane("/"),
 		Floating: []session.SavedLayer{{Bounds: [4]float64{0, 0, 2, 2}, Layout: pane("/")}}})
-	if before = during(bad, func(string) {}); a.msg == "" || !reflect.DeepEqual(sessions(), before) {
-		t.Errorf("a failed restore: notice %q, sessions %v, before %v", a.msg, sessions(), before)
+	var unfinished string
+	shown = a.sid
+	before = during(bad, func(sid string) {
+		unfinished = sid
+		attach(sid)
+		if err := other.Call(a.ctx, "session.new_window", map[string]any{"session_id": sid, "window_label": "mine", "layout": s.pane}, nil); err != nil {
+			t.Error(err)
+		}
+		if err := other.Call(a.ctx, "session.detach", map[string]any{"session_id": sid}, nil); err != nil {
+			t.Error(err)
+		}
+	})
+	if len(sessions()) != len(before)+1 || a.sid != shown {
+		t.Fatalf("a failed restore: notice %q, sessions %v, before %v", a.msg, sessions(), before)
 	}
-	if before = during(bad, attach); !strings.Contains(a.msg, "another client uses it") || len(sessions()) != len(before)+1 {
-		t.Errorf("a failed restore with another client: notice %q, sessions %v, before %v", a.msg, sessions(), before)
+	var left struct {
+		View rexapi.View `json:"view"`
+	}
+	if err := other.Call(a.ctx, "session.attach", map[string]any{"session_id": unfinished}, &left); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(a.msg, "the unfinished session "+left.View.Label+" stays") ||
+		!slices.ContainsFunc(left.View.Windows, func(w rexapi.Window) bool { return w.Label == "mine" }) {
+		t.Errorf("a failed restore: notice %q, left %+v", a.msg, left.View)
 	}
 
 	// The user detaches during a restore: it becomes complete.

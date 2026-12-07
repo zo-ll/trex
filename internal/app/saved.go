@@ -181,7 +181,7 @@ func (a *app) restoreSession() {
 //
 // It runs off the main loop, under a lock, so that two clients do not replace the
 // same session. It goes on when the user detaches, and Run waits for it, so that
-// no half session stays.
+// a detach leaves no unfinished session.
 func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 	c, theme := a.c, a.theme
 	a.restores.Add(1)
