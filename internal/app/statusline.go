@@ -93,14 +93,6 @@ func textUpTo(f *screen.Frame, x, y, limit int, s, sgr string) int {
 	return f.Text(x, y, s, sgr)
 }
 
-// fit returns the longest prefix of s that is at most w cells wide. A
-// combining mark stays with its base rune.
-func fit(s string, w int) string {
-	n := 0
-	for i, r := range s {
-		if n += text.DisplayWidth(string(r)); n > w {
-			return s[:i]
-		}
-	}
-	return s
-}
+// fit returns the longest prefix of s that is at most w cells wide. It cuts no
+// character in two, such as an emoji with a skin tone.
+func fit(s string, w int) string { return text.Clip(s, w) }

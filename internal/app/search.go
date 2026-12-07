@@ -78,15 +78,13 @@ func (a *app) searchText(width int) string {
 	if a.search.typedBack {
 		sign = "?"
 	}
-	t := a.search.typed
-	from := len(t)
-	for from > 0 {
-		if width -= text.DisplayWidth(string(t[from-1])); width < 0 {
-			break
-		}
-		from--
+	t := string(a.search.typed)
+	for over := text.DisplayWidth(t) - width; over > 0 && t != ""; {
+		ch, w := text.Grapheme(t)
+		t = t[len(ch):]
+		over -= w
 	}
-	return sign + string(t[from:]) + "▏"
+	return sign + t + "▏"
 }
 
 // find moves the copy cursor to the next match, or with other in the other
