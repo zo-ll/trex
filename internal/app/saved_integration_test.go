@@ -6,6 +6,8 @@ import (
 	"math"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,14 +247,19 @@ func TestSaveAndRestoreSession(t *testing.T) {
 		t.Error("two restores at the same time")
 	}
 
-	// Another session gets the label during a restore: it stays the only one.
+	// Others act while a restore runs, as soon as its session shows up.
+	other, err := rexapi.Dial(a.ctx, s.sock, "trex-test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
 	sessions := func() (ids []string) {
 		var list struct {
 			Sessions []struct {
 				ID string `json:"session_id"`
 			} `json:"sessions"`
 		}
-		if err := a.c.Call(a.ctx, "session.list", map[string]any{}, &list); err != nil {
+		if err := other.Call(a.ctx, "session.list", map[string]any{}, &list); err != nil {
 			t.Error(err)
 		}
 		for _, s := range list.Sessions {
@@ -260,25 +267,56 @@ func TestSaveAndRestoreSession(t *testing.T) {
 		}
 		return ids
 	}
-	before, shown := sessions(), a.sid
-	renamed := make(chan struct{})
-	a.msg = ""
-	a.restoreSaved("later", want, "")
-	go func() {
-		defer close(renamed)
-		for a.ctx.Err() == nil && len(sessions()) == len(before) {
-			time.Sleep(time.Millisecond)
-		}
-		if err := a.c.Call(a.ctx, "session.set_label", map[string]any{"session_id": shown, "label": "later"}, nil); err != nil {
+	during := func(s session.Saved, do func(sid string)) (before []string) {
+		t.Helper()
+		before = sessions()
+		acted := make(chan struct{})
+		a.msg = ""
+		a.restoreSaved("later", s, "")
+		go func() {
+			defer close(acted)
+			for ids := before; a.ctx.Err() == nil; time.Sleep(time.Millisecond) {
+				if ids = sessions(); len(ids) > len(before) {
+					do(ids[len(ids)-1])
+					return
+				}
+			}
+		}()
+		restored("restore with others")
+		<-acted
+		return before
+	}
+	attach := func(sid string) {
+		if err := other.Call(a.ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
 			t.Error(err)
 		}
-	}()
-	restored("label taken")
-	<-renamed
-	if a.sid != shown || a.msg == "" || named("later") != 1 || !reflect.DeepEqual(sessions(), before) {
+	}
+
+	// Another session gets the label. Both stay, and trex shows the new one.
+	shown := a.sid
+	attach(shown)
+	before := during(want, func(string) {
+		if err := other.Call(a.ctx, "session.set_label", map[string]any{"session_id": shown, "label": "later"}, nil); err != nil {
+			t.Error(err)
+		}
+	})
+	if a.sid == shown || a.view.Label == "later" || a.msg == "" || named("later") != 1 || len(sessions()) != len(before)+1 {
 		t.Errorf("a label taken in a restore: notice %q, %d sessions with it", a.msg, named("later"))
 	}
-	label(shown, "gone")
+	if err := other.Call(a.ctx, "session.set_label", map[string]any{"session_id": shown, "label": "gone"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// A restore fails: the unfinished session goes, unless another client uses it.
+	bad := session.Saved{Windows: append(slices.Clone(want.Windows), want.Windows...)}
+	bad.Windows = append(bad.Windows, session.SavedWindow{Layout: pane("/"),
+		Floating: []session.SavedLayer{{Bounds: [4]float64{0, 0, 2, 2}, Layout: pane("/")}}})
+	if before = during(bad, func(string) {}); a.msg == "" || !reflect.DeepEqual(sessions(), before) {
+		t.Errorf("a failed restore: notice %q, sessions %v, before %v", a.msg, sessions(), before)
+	}
+	if before = during(bad, attach); !strings.Contains(a.msg, "another client uses it") || len(sessions()) != len(before)+1 {
+		t.Errorf("a failed restore with another client: notice %q, sessions %v, before %v", a.msg, sessions(), before)
+	}
 
 	// The user detaches during a restore: it becomes complete.
 	a.restores.Wait()

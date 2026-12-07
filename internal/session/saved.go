@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -167,9 +168,17 @@ func Restore(ctx context.Context, c Caller, s *Saved, theme map[string]any) (str
 		return c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v)
 	}()
 	if err != nil {
-		// Leave no half session, also if the time of ctx is over.
+		// Leave no half session, also if the time of ctx is over. But every client
+		// sees it, and one that uses it can have started programs there.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
+		var l struct {
+			Clients []struct{} `json:"clients"`
+		}
+		if lerr := c.Call(ctx, "session.list_clients", map[string]any{"session_id": sid}, &l); lerr == nil && len(l.Clients) > 1 {
+			_ = c.Call(ctx, "session.detach", map[string]any{"session_id": sid}, nil)
+			return "", nil, fmt.Errorf("%w; the unfinished session stays, because another client uses it", err)
+		}
 		_ = c.Call(ctx, "session.destroy", map[string]any{"session_id": sid}, nil)
 		return "", nil, err
 	}

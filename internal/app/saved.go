@@ -222,8 +222,12 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			err = errors.New("another session got the name " + label + " meanwhile")
 		}
 		if err != nil {
-			_ = c.Call(ctx, "session.destroy", map[string]any{"session_id": sid}, nil)
-			fail(err)
+			// Another client can use the new session by now, so it stays, with the
+			// label that the server gave it.
+			a.onMain(func() {
+				a.enterSession(sid, v)
+				a.status("restored as " + v.Label + ": " + err.Error())
+			})
 			return
 		}
 		old = now // "" if it is gone or has another label
