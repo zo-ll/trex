@@ -21,6 +21,7 @@ type reconnResult struct {
 	c    *rexapi.Control
 	view *rexapi.View // nil when gone
 	gone bool         // the session no longer exists
+	self bool         // the session has the pane of trex by now
 	// newClient: the server started a new client, which must claim its
 	// panes again.
 	newClient bool
@@ -46,10 +47,11 @@ func (a *app) startReconnect() {
 				newClient = newClient || !c.Resumed
 				ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 				v, gone, err := session.Recover(ctx, c, a.sid, newClient)
+				self := err == nil && !gone && session.HasSelf(ctx, c, a.sid, v)
 				cancel()
 				if err == nil {
 					select {
-					case a.reconnCh <- reconnResult{c: c, view: v, gone: gone, newClient: newClient}:
+					case a.reconnCh <- reconnResult{c: c, view: v, gone: gone, self: self, newClient: newClient}:
 					case <-a.ctx.Done(): // trex is quitting
 						c.Close()
 					}
@@ -98,7 +100,11 @@ func (a *app) finishReconnect(res reconnResult) {
 	}
 	a.themed = map[string]bool{}
 	a.splitting, a.changed = 0, 0
-	a.applyView(res.view)
+	if res.self {
+		a.sessionEnded(session.ErrSelf.Error()) // go to another one
+	} else {
+		a.applyView(res.view)
+	}
 	a.tellFocus()  // a change during the outage was lost
 	a.loadKeymap() // the server may have restarted with another config file
 }

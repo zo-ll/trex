@@ -84,10 +84,11 @@ func TestDestroyPickedSession(t *testing.T) {
 		t.Fatalf("the undo brought back %q: %v", undo.SessionID, err)
 	}
 
-	// Two sessions have one label: the question has the end of the ID.
+	// Two sessions have one label: the question has the end of the ID, before
+	// the label, which can be too long for the terminal.
 	twin := create("other")
 	destroy(twin[len(twin)-6:], "")
-	if q := a.modal.w.(*widget.Confirm).Question; !strings.Contains(q, "other "+twin[len(twin)-6:]) {
+	if q := a.modal.w.(*widget.Confirm).Question; !strings.Contains(q, twin[len(twin)-6:]+" other") {
 		t.Errorf("the question is %q", q)
 	}
 	typeKeys(a, "y")

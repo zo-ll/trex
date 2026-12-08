@@ -18,8 +18,8 @@ func (a *app) pickSession() {
 }
 
 // chooseSession lists the sessions in a picker, and runs then with the one that
-// the user picks. Labels can repeat; name then also has the end of the ID, as
-// rex ls shows it.
+// the user picks. Labels can repeat; name then starts with the end of the ID,
+// as rex ls shows it.
 func (a *app) chooseSession(title string, then func(sid, label, name string)) {
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		var list struct {
@@ -44,7 +44,7 @@ func (a *app) chooseSession(title string, then func(sid, label, name string)) {
 			for i, s := range list.Sessions {
 				names[i] = s.Label
 				if labels[s.Label] > 1 {
-					names[i] += " " + s.ID[max(0, len(s.ID)-6):]
+					names[i] = s.ID[max(0, len(s.ID)-6):] + " " + s.Label // a long label is cut
 				}
 				item := fmt.Sprintf("%d  %s", i+1, names[i])
 				if s.ID == a.sid {
