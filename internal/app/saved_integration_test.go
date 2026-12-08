@@ -283,7 +283,14 @@ func TestSaveAndRestoreSession(t *testing.T) {
 			}
 		}()
 		restored("restore with others")
-		<-acted
+		run("the others", func() bool { // do can need the main loop after the restore
+			select {
+			case <-acted:
+				return true
+			default:
+				return false
+			}
+		})
 		return before
 	}
 	attach := func(sid string) {
