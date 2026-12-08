@@ -40,6 +40,7 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"pane.split", map[string]any{"layout": "vertical"}, "session.new_split vertical 0.5"},
 		{"pane.resize", map[string]any{"direction": "right"}, "session.resize_pane horizontal 0.55"},
 		{"pane.resize", map[string]any{"direction": "left", "amount": 20.0}, "session.resize_pane horizontal 0.3"},
+		{"pane.move", map[string]any{"direction": "right"}, "session.swap_blocks left right"},
 		{"client.mode.enter", nil, ""}, // see the mode tests
 		{"client.mode.exit", nil, ""},
 		{"client.mode.exit_all", nil, ""},
@@ -88,6 +89,8 @@ func TestActionsSendTheirRequests(t *testing.T) {
 				switch g {
 				case "session.new_split", "session.resize_pane":
 					g += fmt.Sprint(" ", s.payload["direction"], " ", s.payload["ratio"])
+				case "session.swap_blocks":
+					g += fmt.Sprint(" ", s.payload["block_id"], " ", s.payload["other_block_id"])
 				case "session.focus_direction":
 					g += fmt.Sprint(" ", s.payload["direction"])
 				case "session.focus_window":

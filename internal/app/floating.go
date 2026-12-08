@@ -55,12 +55,7 @@ func (a *app) minimizeFloating() {
 	if w == nil {
 		return
 	}
-	var top *rexapi.Layer
-	for i := range w.Layers {
-		if l := &w.Layers[i]; l.Kind != "tiled" && hasBlock(l, w.FocusedBlockID) {
-			top = l
-		}
-	}
+	top := focusedFloating(w)
 	if top == nil {
 		if hidden := topLayer(w, true); hidden != nil {
 			a.showLayer(hidden)
@@ -75,6 +70,67 @@ func (a *app) minimizeFloating() {
 	default:
 		a.send("session.set_layer_state", map[string]any{"layer_id": top.LayerID, "state": minimized})
 	}
+}
+
+// The smallest size that resizeFloating makes, in cells with the frame.
+const (
+	minFloatingCols = 12
+	minFloatingRows = 4
+)
+
+// moveFloating moves a floating layer by amount percent of the window, up to the
+// edge of the window.
+func (a *app) moveFloating(l *rexapi.Layer, dir string, amount float64) {
+	i, by, _ := a.floatingStep(dir, amount)
+	b := l.Bounds
+	b[i] = min(max(b[i]+by, 0), 1-b[i+2])
+	a.setBounds(l, b)
+}
+
+// resizeFloating makes a floating layer larger (right, down) or smaller (left,
+// up) by amount percent of the window. Its left and upper edges stay, until the
+// other ones are at the edge of the window.
+func (a *app) resizeFloating(l *rexapi.Layer, dir string, amount float64) {
+	i, by, least := a.floatingStep(dir, amount)
+	b := l.Bounds
+	if by < 0 {
+		least = min(least, b[i+2]) // a smaller one does not grow
+	}
+	b[i+2] = min(max(b[i+2]+by, least), 1)
+	b[i] = max(min(b[i], 1-b[i+2]), 0)
+	a.setBounds(l, b)
+}
+
+// floatingStep returns the index in the bounds that a direction changes, by how
+// much, at least one cell, and the smallest size, as fractions of the window.
+func (a *app) floatingStep(dir string, amount float64) (i int, by, least float64) {
+	size := a.hostSize()
+	cells, smallest := size.Cols, minFloatingCols
+	if dir == "up" || dir == "down" {
+		i, cells, smallest = 1, size.Rows-1, minFloatingRows
+	}
+	cell := 1 / float64(max(cells, 1))
+	by = max(amount/100, cell)
+	if dir == "left" || dir == "up" {
+		by = -by
+	}
+	return i, by, min(float64(smallest)*cell, 1)
+}
+
+func (a *app) setBounds(l *rexapi.Layer, b [4]float64) {
+	if b != l.Bounds {
+		a.send("session.resize_layer", map[string]any{"layer_id": l.LayerID, "bounds": b})
+	}
+}
+
+// focusedFloating returns the floating layer of w that has the focus, or nil.
+func focusedFloating(w *rexapi.Window) *rexapi.Layer {
+	for i := range w.Layers {
+		if l := &w.Layers[i]; l.Kind != "tiled" && hasBlock(l, w.FocusedBlockID) {
+			return l
+		}
+	}
+	return nil
 }
 
 const minimized = "minimized"

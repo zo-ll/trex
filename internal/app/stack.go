@@ -176,7 +176,8 @@ var changesView = map[string]bool{
 	"session.focus_direction": true, "session.focus_next_window": true,
 	"session.focus_previous_window": true, "session.focus_window": true,
 	"session.move_block": true, "session.new_layer": true, "session.new_split": true,
-	"session.new_window": true, "session.set_layer_state": true, "session.zoom_block": true,
+	"session.new_window": true, "session.resize_layer": true, "session.set_layer_state": true,
+	"session.swap_blocks": true, "session.zoom_block": true,
 }
 
 // viewIsCurrent reports whether the view has the effect of all requests that
@@ -208,6 +209,7 @@ func (a *app) sendChange(method string, payload map[string]any) {
 				return
 			}
 			a.changed = max(a.changed, res.Revision)
+			defer a.runSteps() // after an error, no new view comes
 			if a.returning && a.changing == 0 {
 				a.fetchView()
 			}

@@ -150,6 +150,7 @@ func (a *app) applyView(v *rexapi.View) {
 	a.sendTheme(inView)
 	a.followStacks(old)
 	a.relayout()
+	a.runSteps()
 }
 
 func (a *app) focusedBlock() string {

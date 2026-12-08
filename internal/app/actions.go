@@ -18,6 +18,7 @@ var actions = map[string]action{
 	"pane.close":             {"Close Pane", func(a *app, _ map[string]any) { a.closePane() }},
 	"pane.zoom":              {"Zoom Pane", func(a *app, _ map[string]any) { a.send("session.zoom_block", map[string]any{}) }},
 	"pane.resize":            {"Resize Pane", (*app).resizePane},
+	"pane.move":              {"Move Pane", (*app).movePane},
 	"pane.toggle_floating":   {"Toggle Floating Pane", (*app).toggleFloating},
 	"pane.new_floating":      {"New Floating Pane", (*app).newFloating},
 	"pane.minimize_floating": {"Minimize Floating Pane", func(a *app, _ map[string]any) { a.minimizeFloating() }},
@@ -52,7 +53,8 @@ var actionArgs = map[string]string{
 	"pane.focus":           "`direction`: `left`, `down`, `up` or `right`",
 	"pane.toggle_floating": "`width` and `height`: the size of a new one in percent of the window, 80 and 70 if left out",
 	"pane.new_floating":    "`width` and `height`: the size in percent of the window, 80 and 70 if left out",
-	"pane.resize":          "`direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out",
+	"pane.resize":          "`direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out. A floating pane gets larger with `right` and `down`, and smaller with `left` and `up`, in percent of the window",
+	"pane.move":            "`direction`: `left`, `down`, `up` or `right`; `amount`: how far to move a floating pane, in percent of the window, 5 if left out",
 	"client.mode.enter":    "`name`: the mode; `once`: leave it after one key, `false` if left out",
 	"window.focus":         "`number`: the window's number on the status line, from 1",
 }
