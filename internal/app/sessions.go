@@ -12,9 +12,15 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// pickSession lists the sessions in a picker and switches to the one the
-// user picks.
+// pickSession switches to the session that the user picks.
 func (a *app) pickSession() {
+	a.chooseSession("Sessions", func(sid, _, _ string) { a.switchSession(sid) })
+}
+
+// chooseSession lists the sessions in a picker, and runs then with the one that
+// the user picks. Labels can repeat; name then starts with the end of the ID,
+// as rex ls shows it.
+func (a *app) chooseSession(title string, then func(sid, label, name string)) {
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		var list struct {
 			Sessions []struct {
@@ -28,19 +34,29 @@ func (a *app) pickSession() {
 				a.status("sessions: " + err.Error())
 				return
 			}
-			p := &widget.Picker{Title: "Sessions"}
-			ids := map[string]string{}
+			p := &widget.Picker{Title: title}
+			labels := map[string]int{}
+			for _, s := range list.Sessions {
+				labels[s.Label]++
+			}
+			picked := map[string]int{}
+			names := make([]string, len(list.Sessions))
 			for i, s := range list.Sessions {
-				item := fmt.Sprintf("%d  %s", i+1, s.Label)
+				names[i] = s.Label
+				if labels[s.Label] > 1 {
+					names[i] = s.ID[max(0, len(s.ID)-6):] + " " + s.Label // a long label is cut
+				}
+				item := fmt.Sprintf("%d  %s", i+1, names[i])
 				if s.ID == a.sid {
 					item += "  (this one)"
 				}
 				p.Items = append(p.Items, item)
-				ids[item] = s.ID
+				picked[item] = i
 			}
 			a.open(p, func(ok bool) {
 				if ok {
-					a.switchSession(ids[p.Choice()])
+					i := picked[p.Choice()]
+					then(list.Sessions[i].ID, list.Sessions[i].Label, names[i])
 				}
 			})
 		}
@@ -78,16 +94,13 @@ func (a *app) switchSession(sid string) {
 		return
 	}
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		var att struct {
-			View rexapi.View `json:"view"`
-		}
-		err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &att)
+		v, err := session.Attach(ctx, c, sid)
 		return func() {
 			if err != nil {
 				a.status("attach: " + err.Error())
 				return
 			}
-			a.enterSession(sid, &att.View)
+			a.enterSession(sid, v)
 		}
 	})
 }
@@ -147,7 +160,10 @@ func (a *app) sessionEnded(reason string) {
 	a.ended = old
 	keep := slices.Clone(a.emptied)
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		sid, v := session.Next(ctx, c, old, keep...)
+		sid, v, err := session.Next(ctx, c, old, keep...)
+		if err != nil {
+			reason += "; " + err.Error()
+		}
 		return func() { a.leaveEnded(old, reason, sid, v) }
 	})
 }
@@ -214,12 +230,23 @@ func (a *app) rename(title, label, method string, args map[string]any) {
 	ask(label)
 }
 
+// destroySession destroys the session that the user picks, after a question.
 func (a *app) destroySession() {
-	sid := a.sid
-	a.confirm("Destroy session "+a.view.Label+"? Its programs end.", func() {
-		if sid == a.sid { // never another session than the one named
-			a.send("session.destroy", undoable(map[string]any{}))
-		}
+	a.chooseSession("Destroy session", func(sid, label, name string) {
+		a.confirm("Destroy session "+name+"? Its programs end.", func() {
+			a.later(func(ctx context.Context, c *rexapi.Control) func() {
+				err := destroyLabeled(ctx, c, sid, label)
+				return func() {
+					if err == nil {
+						return // if it was this one, an event tells
+					}
+					a.status("destroy session: " + err.Error())
+					if sid != a.sid && !slices.Contains(a.emptied, sid) {
+						a.leaveSession(sid) // destroyLabeled attached to it
+					}
+				}
+			})
+		})
 	})
 }
 
