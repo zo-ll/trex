@@ -84,18 +84,26 @@ func (a *app) perform(b rexapi.Binding, keys []input.Key) {
 	case ok:
 		act.run(a, b.Args)
 	case b.Action == forward:
-		a.actedAt, a.changedAt = time.Now(), time.Now() // as in serverAction
+		a.mayChangeAll()
 		a.sendKey(keys[len(keys)-1], b.Keys[:len(b.Keys)-1])
 	default:
 		a.serverAction(b.Action, b.Args)
 	}
 }
 
+// mayChangeAll notes that the user runs something on the server that can do
+// anything, such as change the window and the focus.
+func (a *app) mayChangeAll() {
+	a.actedAt, a.changedAt = time.Now(), time.Now()
+	a.focuses++
+	a.nextWindow = ""
+}
+
 // serverAction runs an action of the config file or a block on the
 // focused block. A config file action may ask trex to perform its own
 // actions afterwards.
 func (a *app) serverAction(name string, args map[string]any) {
-	a.actedAt, a.changedAt = time.Now(), time.Now() // it can do anything
+	a.mayChangeAll()
 	req := map[string]any{"action": name, "origin": "key", "session_id": a.sid}
 	if args != nil {
 		req["args"] = args

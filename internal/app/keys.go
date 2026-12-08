@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 	"github.com/zo-ll/trex/internal/rexinput"
@@ -15,6 +16,20 @@ import (
 // The list runs actions, so it cannot be in their table from the start.
 func init() {
 	actions["client.keys"] = action{"Show Keys…", func(a *app, _ map[string]any) { a.showKeys() }}
+}
+
+// keyList is a picker that takes Enter also without a match if a new keymap came,
+// so that Enter then always leads to the new list.
+type keyList struct {
+	widget.Picker
+	old func() bool
+}
+
+func (l *keyList) Key(k input.Key) (done, ok bool) {
+	if k.Name == input.KeyEnter && l.old() {
+		return true, true
+	}
+	return l.Picker.Key(k)
 }
 
 // showKeys lists the key bindings, and runs the one that the user picks.
@@ -29,7 +44,8 @@ func (a *app) showKeys() {
 	for _, b := range bindings {
 		width = max(width, len([]rune(keysText(b))))
 	}
-	p, keymap := &widget.Picker{Title: "Keys"}, a.keymaps
+	keymap := a.keymaps
+	p := &keyList{Picker: widget.Picker{Title: "Keys"}, old: func() bool { return keymap != a.keymaps }}
 	picked := map[string]rexapi.Binding{}
 	for _, b := range bindings {
 		item := fmt.Sprintf("%-*s  %s", width, keysText(b), a.bindingText(b))
@@ -42,7 +58,7 @@ func (a *app) showKeys() {
 		}
 		b := picked[p.Choice()]
 		switch {
-		case keymap != a.keymaps: // the list is old, so the user picks again
+		case p.old(): // the list is old, so the user picks again
 			a.showKeys()
 			a.status("the keys changed")
 		case b.Action == forward:

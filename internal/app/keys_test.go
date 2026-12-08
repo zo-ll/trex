@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide/input"
-	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
@@ -34,9 +33,9 @@ func TestShowKeys(t *testing.T) {
 		Actions: []rexapi.Action{{Name: "greet", Title: "Say Hello"}},
 	}
 	a.applyKeymap(km)
-	open := func() *widget.Picker {
+	open := func() *keyList {
 		actions["client.keys"].run(a, nil)
-		return a.modal.w.(*widget.Picker)
+		return a.modal.w.(*keyList)
 	}
 	want := []string{
 		"alt+b      Say Hello",
@@ -64,8 +63,9 @@ func TestShowKeys(t *testing.T) {
 	}
 
 	// Enter in the list of an old keymap runs nothing and reaches no pane. The
-	// user picks again from the new one.
+	// user picks again from the new one, also if nothing matched the filter.
 	open()
+	typeKeys(a, "no such key")
 	a.applyKeymap(&rexapi.Keymap{Bindings: []rexapi.Binding{
 		bind("alt+x", "pane.zoom"), bind("alt+[KeyX]", "pane.close"), // the same key
 		bind("alt+y [BracketLeft]", "pane.zoom"), bind("alt+y", "pane.close"), // trex waits after alt+y
@@ -75,11 +75,42 @@ func TestShowKeys(t *testing.T) {
 	if a.modal == nil || len(*log) != 0 {
 		t.Fatalf("Enter in an old list sent %q", methods(*log))
 	}
-	if got := a.modal.w.(*widget.Picker).Items; !slices.Equal(got, []string{"alt+x  Zoom Pane"}) {
+	if got := a.modal.w.(*keyList).Items; !slices.Equal(got, []string{"alt+x  Zoom Pane"}) {
 		t.Errorf("the new list: %q", got)
 	}
 	a.handleInput(enter)
 	if got := methods(*log); got != "session.zoom_block" {
 		t.Errorf("Enter in the new list sent %q", got)
+	}
+}
+
+// A move that waits for a change of the focus does not run after a key that can
+// do anything on the server: trex does not know its pane any more.
+func TestServerKeyDropsWaitingMove(t *testing.T) {
+	for _, action := range []string{forward, "named"} {
+		a, log := testApp(t, twoPanes(), "left")
+		a.runSteps() // the view is current
+		run := func(b rexapi.Binding) { a.perform(b, []input.Key{{Rune: 'z', Mods: input.ModAlt}}) }
+		window := map[string]any{"number": 1.0}
+		run(bind("alt+z", action))
+		a.focusPane(map[string]any{"direction": "right"})
+		a.changed = a.view.Revision + 1 // the answer came, and the view did not
+		a.movePane(map[string]any{"direction": "right"})
+		a.focusWindow(window) // the server key may have left this window
+		a.changed = a.view.Revision
+		a.runSteps()
+		if n := count(*log, "session.swap_blocks"); n != 0 || len(a.steps) != 0 {
+			t.Errorf("%s: %d moves, %d waiting", action, n, len(a.steps))
+		}
+		*log = nil
+		a.focusPane(map[string]any{"direction": "right"})
+		a.changed = a.view.Revision + 1
+		a.movePane(map[string]any{"direction": "right"})
+		a.focusWindow(window) // the active one
+		a.changed = a.view.Revision
+		a.runSteps()
+		if n := count(*log, "session.swap_blocks"); n != 1 {
+			t.Errorf("without a server key: %d moves, want 1", n)
+		}
 	}
 }
