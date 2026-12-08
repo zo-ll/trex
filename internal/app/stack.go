@@ -173,7 +173,7 @@ func (a *app) resizeSplits(rs []layout.Resize) {
 // focus or the panes. Their answers have the revision of the view after them.
 var changesView = map[string]bool{
 	"session.transfer_window": true,
-	"block.close": true, "client.undo_close": true, "session.close_window": true, "session.focus_block": true,
+	"block.close":             true, "client.undo_close": true, "session.close_window": true, "session.focus_block": true,
 	"session.focus_direction": true, "session.focus_next_window": true,
 	"session.focus_previous_window": true, "session.focus_window": true,
 	"session.move_block": true, "session.new_layer": true, "session.new_split": true,
