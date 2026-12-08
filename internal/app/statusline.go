@@ -14,34 +14,43 @@ func (a *app) drawStatus(f *screen.Frame) {
 	for x := 0; x < f.Cols; x++ {
 		f.Set(x, y, screen.Cell{SGR: base})
 	}
+	// Reverse video takes the text color from the host's background, so
+	// the label is as readable as green text in any theme. The name of a
+	// mode takes the place of the session's, in another color.
+	label, labelSGR := " "+a.view.Label+" ", "\x1b[7;32m"
+	mode := a.modeName()
+	if a.copy != nil {
+		mode = "copy" // it takes the keys before a key mode does
+	}
+	if mode != "" {
+		label, labelSGR = " "+mode+" ", "\x1b[7;33m"
+	}
 	// The right side gets its space first, so a long window list cannot
-	// push it off a narrow screen. In it, the indicators (reconnect state,
-	// key sequence, [copy]) say what the keys do now, so a notice gets
-	// only the space that they leave. The notice comes before [copy]: it
-	// may say why a selection ended.
-	var lead, mode string
+	// push it off a narrow screen. The indicators (mode, reconnect state,
+	// key sequence, search) say what the keys do now, so a notice gets
+	// only the space that they leave.
+	var lead, keys string
 	notice := a.msg
 	if a.reconnecting { // from the state, so no key or table can hide it
 		lead = "reconnecting…"
 	}
 	switch {
 	case len(a.pending) > 0:
-		mode, notice = "["+a.pendingText()+"]", ""
+		keys, notice = "["+a.pendingText()+"]", ""
 	case a.copy != nil && a.search.typing:
-		mode = a.searchText(max(f.Cols-20, f.Cols/2))
-	case a.copy != nil:
-		mode = "[copy]"
-	case a.modeName() != "":
-		mode = "[" + a.modeName() + "]"
+		keys = a.searchText(max(f.Cols-20, f.Cols/2))
 	}
-	room := f.Cols - 1 - text.DisplayWidth(lead) - text.DisplayWidth(mode)
-	for _, s := range []string{lead, mode} {
+	room := f.Cols - 1 - text.DisplayWidth(lead) - text.DisplayWidth(keys)
+	if mode != "" {
+		room -= text.DisplayWidth(label) + 1
+	}
+	for _, s := range []string{lead, keys} {
 		if s != "" {
 			room-- // the space after it, or before it
 		}
 	}
 	var parts []string
-	for _, s := range []string{lead, strings.TrimRight(fit(notice, room), " "), mode} {
+	for _, s := range []string{lead, strings.TrimRight(fit(notice, room), " "), keys} {
 		if s != "" {
 			parts = append(parts, s)
 		}
@@ -53,12 +62,10 @@ func (a *app) drawStatus(f *screen.Frame) {
 		f.Text(start, y, right, "\x1b[33m")
 		limit = start - 1
 	}
-	// Reverse video takes the text color from the host's background, so
-	// the label is as readable as green text in any theme.
-	x := textUpTo(f, 0, y, limit, " "+a.view.Label+" ", "\x1b[7;32m")
+	x := textUpTo(f, 0, y, limit, label, labelSGR)
 	x = textUpTo(f, x, y, limit, "│ ", base)
 	for i, w := range a.view.Windows {
-		label := a.windowName(&w)
+		name := a.windowName(&w)
 		sgr, num := base, fmt.Sprintf(" %d:", i+1)
 		if w.WindowID == a.view.ActiveWindowID {
 			sgr, num = "\x1b[1;37m", " •"+num
@@ -75,7 +82,7 @@ func (a *app) drawStatus(f *screen.Frame) {
 		if x+text.DisplayWidth(num)+mw > limit {
 			break
 		}
-		x = textUpTo(f, x, y, limit-mw, num+label, sgr)
+		x = textUpTo(f, x, y, limit-mw, num+name, sgr)
 		for _, m := range marks {
 			x = textUpTo(f, x, y, limit, m.text, m.sgr)
 		}

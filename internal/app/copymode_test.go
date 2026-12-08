@@ -176,7 +176,7 @@ func TestCopyModeShowsNotices(t *testing.T) {
 	typeKeys(a, "v")
 	_ = a.panes["left"].Term.Resize(20, 24, 8, 16)
 	a.copyPane() // render notices the resize
-	if got := statusLine(a, 81); !strings.Contains(got, "selection cleared") || !strings.Contains(got, "[copy]") {
+	if got := statusLine(a, 81); !strings.Contains(got, "selection cleared") || !strings.HasPrefix(got, " copy ") {
 		t.Fatalf("status %q", got)
 	}
 }
