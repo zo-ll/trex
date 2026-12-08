@@ -103,20 +103,83 @@ func (a *app) setModes(modes []rexapi.Mode) {
 	a.modes = slices.DeleteFunc(a.modes, func(m activeMode) bool { _, ok := a.modeInfo[m.name]; return !ok })
 }
 
-// resizePane moves a border of the focused pane in a direction, by amount
-// percent of the split, 5 if left out.
-func (a *app) resizePane(args map[string]any) {
-	dir, _ := args["direction"].(string)
+// step reads the arguments of pane.resize and pane.move: a direction, or "" if
+// it is none, and an amount in percent, 5 if left out.
+func step(args map[string]any) (dir string, amount float64) {
+	dir, _ = args["direction"].(string)
 	if !slices.Contains([]string{"left", "right", "up", "down"}, dir) {
-		return
+		return "", 0
 	}
 	amount, ok := args["amount"].(float64)
 	if !ok || amount <= 0 {
 		amount = 5
 	}
+	return dir, amount
+}
+
+// movePane swaps the focused pane with its neighbor in a direction. A floating
+// pane moves over the window instead.
+func (a *app) movePane(args map[string]any) {
+	dir, amount := step(args)
+	if dir == "" {
+		return
+	}
+	a.whenCurrent(func(w *rexapi.Window) {
+		if w.ZoomedBlockID != "" {
+			return
+		}
+		if l := focusedFloating(w); l != nil {
+			a.moveFloating(l, dir, amount)
+		} else if other := layout.Neighbor(w.Tiled(), w.FocusedBlockID, dir); other != "" {
+			a.send("session.swap_blocks", map[string]any{"block_id": w.FocusedBlockID, "other_block_id": other})
+		}
+	})
+}
+
+// paneStep is a change of the focused pane that waits for a current view.
+type paneStep struct {
+	block string
+	do    func(w *rexapi.Window)
+}
+
+// whenCurrent runs do with the active window once the view has the effect of
+// the requests before it: each step of a held key counts from the one before.
+func (a *app) whenCurrent(do func(w *rexapi.Window)) {
+	a.steps = append(a.steps, paneStep{a.focusedBlock(), do})
+	a.runSteps()
+}
+
+// runSteps runs the waiting steps while the view is current. It drops those of
+// a pane that lost the focus meanwhile.
+func (a *app) runSteps() {
+	for len(a.steps) > 0 && a.viewIsCurrent() {
+		s := a.steps[0]
+		a.steps = a.steps[1:]
+		if w := a.view.Active(); w != nil && w.FocusedBlockID == s.block {
+			s.do(w)
+		}
+	}
+}
+
+// resizePane moves a border of the focused pane in a direction, by amount
+// percent of the split. A floating pane that is alone in its layer changes its
+// size instead.
+func (a *app) resizePane(args map[string]any) {
+	dir, amount := step(args)
+	if dir == "" {
+		return
+	}
 	w := a.view.Active()
 	if w == nil || w.ZoomedBlockID != "" {
 		return // a zoomed pane has no border
+	}
+	if l := focusedFloating(w); l != nil && len(l.Layout.Leaves()) == 1 {
+		a.whenCurrent(func(w *rexapi.Window) {
+			if l := focusedFloating(w); l != nil {
+				a.resizeFloating(l, dir, amount)
+			}
+		})
+		return
 	}
 	size := a.hostSize()
 	for _, l := range w.Layers {

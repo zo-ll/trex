@@ -98,6 +98,7 @@ type app struct {
 	splitting int           // panes of newPane that are not in the view yet
 	changing  int           // requests that change the view, without an answer
 	changed   int64         // the highest revision in their answers
+	steps     []paneStep    // they wait for a current view
 
 	colors map[int]input.Color // of the host terminal, by index
 	theme  map[string]any      // the same for set_theme, or nil

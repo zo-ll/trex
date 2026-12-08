@@ -111,8 +111,9 @@ Actions that `init.lua` can bind:
 | `pane.close` | Close Pane |  |
 | `pane.focus` | Focus Pane | `direction`: `left`, `down`, `up` or `right` |
 | `pane.minimize_floating` | Minimize Floating Pane |  |
+| `pane.move` | Move Pane | `direction`: `left`, `down`, `up` or `right`; `amount`: how far to move a floating pane, in percent of the window, 5 if left out |
 | `pane.new_floating` | New Floating Pane | `width` and `height`: the size in percent of the window, 80 and 70 if left out |
-| `pane.resize` | Resize Pane | `direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out |
+| `pane.resize` | Resize Pane | `direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out. A floating pane gets larger with `right` and `down`, and smaller with `left` and `up`, in percent of the window |
 | `pane.split` | Split Pane | `layout`: `master-stack` (the default), `horizontal` (side by side) or `vertical` (one above the other); `size`: for the last two, the new pane's share in percent, 50 if left out. `direction`, `right` or `down`, works as in other Rex clients |
 | `pane.toggle_floating` | Toggle Floating Pane | `width` and `height`: the size of a new one in percent of the window, 80 and 70 if left out |
 | `pane.zoom` | Zoom Pane |  |
@@ -150,11 +151,23 @@ rex.bind("alt+q>p>v", "pane.split", { layout = "vertical", size = 30 })
 `pane.resize` moves a border of the focused pane. The master keeps the width that
 you give it when panes come and go.
 
+`pane.move` swaps the focused pane with its neighbor. With `left`, a pane of the
+stack becomes the master.
+
+```lua
+rex.mode("move", { exclusive = true })
+rex.bind("alt+q>p>m", "client.mode.enter", { name = "move" })
+rex.bind("move/h", "pane.move", { direction = "left" })
+rex.bind("move/l", "pane.move", { direction = "right" })
+rex.bind("move/enter", "client.mode.exit")
+```
+
 ## Floating terminal
 
 `pane.toggle_floating` is one key for a terminal over your panes. It opens in the
 folder of the focused pane. The same key hides it and shows it again, and its
-programs keep running. Each window has its own.
+programs keep running. Each window has its own. `pane.move` moves it over the window,
+and `pane.resize` changes its size.
 
 ```lua
 rex.bind("alt+f", "pane.toggle_floating", { width = 80, height = 70 })
