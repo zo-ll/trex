@@ -20,6 +20,7 @@ type dialog interface {
 type modal struct {
 	w    dialog
 	done func(ok bool)
+	keys bool // the list of the keys, which a new keymap closes
 }
 
 // open shows a dialog over the panes. It takes every key until the user
@@ -35,7 +36,7 @@ func (a *app) open(w dialog, done func(ok bool)) {
 			delete(a.held, b)
 		}
 	}
-	a.modal = &modal{w, done}
+	a.modal = &modal{w: w, done: done}
 	a.dirty = true
 }
 

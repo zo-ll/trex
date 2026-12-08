@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/rexinput"
 )
 
 // The list runs actions, so it cannot be in their table from the start.
@@ -40,28 +42,48 @@ func (a *app) showKeys() {
 			return
 		}
 		b := picked[p.Choice()]
-		if b.Action == forward { // the server needs the key itself
-			a.status("press " + keysText(b) + " to run it")
-			return
-		}
-		a.perform(b, nil)
+		last, _ := rexinput.Parse(b.Keys[len(b.Keys)-1]) // a Lua function gets the key
+		a.perform(b, []input.Key{last})
 	})
+	a.modal.keys = true
 }
 
 // workingBindings returns the bindings that a key can run. One never runs if
 // another above it has the same keys, or the first of them, or goes on from them.
 func (a *app) workingBindings() []rexapi.Binding {
+	type used struct {
+		mode string
+		keys []string
+	}
 	var out []rexapi.Binding
+	var above []used
 	for _, b := range a.bindings {
-		hidden := slices.ContainsFunc(out, func(above rexapi.Binding) bool {
-			n := min(len(above.Keys), len(b.Keys))
-			return above.Mode == b.Mode && slices.Equal(above.Keys[:n], b.Keys[:n])
-		})
-		if !hidden && a.canPerform(b.Action) {
+		keys, ok := oneSpelling(b.Keys)
+		if !ok || !a.canPerform(b.Action) {
+			continue
+		}
+		if !slices.ContainsFunc(above, func(u used) bool {
+			n := min(len(u.keys), len(keys))
+			return u.mode == b.Mode && slices.Equal(u.keys[:n], keys[:n])
+		}) {
 			out = append(out, b)
+			above = append(above, used{b.Mode, keys})
 		}
 	}
 	return out
+}
+
+// oneSpelling spells the keys of a binding in one way: alt+[KeyX] as alt+x. ok is
+// false if trex cannot know one of them.
+func oneSpelling(keys []string) (out []string, ok bool) {
+	for _, s := range keys {
+		k, ok := rexinput.Parse(s)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, rexinput.Spellings(k)[0])
+	}
+	return out, true
 }
 
 // keysText shows the keys of a binding, such as "alt+q p n" or "resize/h".

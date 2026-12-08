@@ -170,8 +170,8 @@ func (a *app) runSteps() {
 		s := a.steps[0]
 		a.steps = a.steps[1:]
 		w := a.view.Active()
-		if w == nil || s.focuses != a.focuses {
-			continue
+		if w == nil || s.block == "" && s.focuses != a.focuses {
+			continue // the focus changed again, so its pane is not known
 		}
 		if s.block == "" { // the change of the focus is done: the rest is for this pane too
 			s.block = w.FocusedBlockID

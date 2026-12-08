@@ -7,6 +7,7 @@ import (
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/rexinput"
 )
 
 // client.keys lists the bindings that work, and Enter runs the selected one.
@@ -59,7 +60,18 @@ func TestShowKeys(t *testing.T) {
 	open()
 	typeKeys(a, "lua")
 	a.handleInput(enter)
-	if len(*log) != 0 || a.msg != "press alt+x to run it" {
-		t.Errorf("a Lua function: sent %q, notice %q", methods(*log), a.msg)
+	if got := methods(*log); got != "client.key" || (*log)[0].payload["key"].(*rexinput.KeyEvent).Key != "key_x" {
+		t.Errorf("a Lua function: sent %v", *log)
+	}
+
+	// A new keymap closes the list: its bindings are old.
+	*log = nil
+	open()
+	a.applyKeymap(&rexapi.Keymap{Bindings: []rexapi.Binding{bind("alt+x", "pane.zoom"), bind("alt+[KeyX]", "pane.close"), bind("alt+[BracketLeft]", "pane.close")}})
+	if a.modal != nil || len(*log) != 0 {
+		t.Error("the list stays open with a new keymap")
+	}
+	if got := open().Items; !slices.Equal(got, []string{"alt+x  Zoom Pane"}) {
+		t.Errorf("another spelling of a key: %q", got)
 	}
 }

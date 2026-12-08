@@ -143,3 +143,47 @@ func Spellings(k input.Key) []string {
 	}
 	return out
 }
+
+// spelled has the keys without modifiers, by their spellings.
+var spelled = func() map[string]input.Key {
+	keys := map[string]input.Key{}
+	add := func(k input.Key) {
+		for _, s := range Spellings(k) {
+			keys[s] = k
+		}
+	}
+	for name := range namedKeys {
+		add(input.Key{Name: name})
+	}
+	for _, r := range "abcdefghijklmnopqrstuvwxyz0123456789" {
+		add(input.Key{Rune: r})
+	}
+	return keys
+}()
+
+// Parse returns the key of a spelling in a binding, as the terminal tells it. ok
+// is false for a key that trex cannot know, such as [BracketLeft].
+func Parse(spelling string) (k input.Key, ok bool) {
+	var mods input.Mods
+	base := spelling
+	for _, m := range []struct {
+		name string
+		mod  input.Mods
+	}{{"ctrl+", input.ModCtrl}, {"alt+", input.ModAlt}, {"shift+", input.ModShift}, {"cmd+", input.ModSuper}} {
+		if rest, found := strings.CutPrefix(base, m.name); found {
+			base, mods = rest, mods|m.mod
+		}
+	}
+	if k, ok = spelled[base]; !ok {
+		r := []rune(base)
+		if len(r) != 1 {
+			return input.Key{}, false
+		}
+		k = input.Key{Rune: r[0]}
+	}
+	if unicode.IsLower(k.Rune) && mods&input.ModShift != 0 {
+		k.Rune, mods = unicode.ToUpper(k.Rune), mods&^input.ModShift
+	}
+	k.Mods = mods
+	return k, len(Spellings(k)) > 0
+}

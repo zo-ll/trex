@@ -183,6 +183,10 @@ func (a *app) applyKeymap(km *rexapi.Keymap) {
 	}
 	a.pending = nil
 	a.dirty = true
+	if a.modal != nil && a.modal.keys {
+		a.modal = nil
+		a.status("the keys changed")
+	}
 	msg := ""
 	if len(km.Diagnostics) > 0 {
 		d := km.Diagnostics[0]
