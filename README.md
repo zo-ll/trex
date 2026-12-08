@@ -128,6 +128,7 @@ Actions that `init.lua` can bind:
 | `window.focus` | Focus Window | `number`: the window's number on the status line, from 1 |
 | `window.new` | New Window |  |
 | `window.rename` | Rename Window… |  |
+| `window.send` | Send Window to Session… |  |
 
 <!-- keys end -->
 
@@ -158,6 +159,16 @@ programs keep running. Each window has its own.
 
 ```lua
 rex.bind("alt+f", "pane.toggle_floating", { width = 80, height = 70 })
+```
+
+## Send a window to another session
+
+`window.send` lists the other sessions, and moves the window to the one that you pick.
+Its programs keep running. trex stays in the current session. If it was the last
+window there, trex follows it.
+
+```lua
+rex.bind("alt+q>w>s", "window.send")
 ```
 
 ## Save a session

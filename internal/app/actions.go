@@ -29,6 +29,7 @@ var actions = map[string]action{
 	}},
 	"window.focus":         {"Focus Window", (*app).focusWindow},
 	"window.rename":        {"Rename Window…", func(a *app, _ map[string]any) { a.renameWindow() }},
+	"window.send":          {"Send Window to Session…", func(a *app, _ map[string]any) { a.sendWindow() }},
 	"window.close":         {"Close Window…", func(a *app, _ map[string]any) { a.closeWindow() }},
 	"session.pick":         {"Switch Session…", func(a *app, _ map[string]any) { a.pickSession() }},
 	"session.new":          {"New Session…", func(a *app, _ map[string]any) { a.newSession() }},
