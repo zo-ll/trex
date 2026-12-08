@@ -80,6 +80,7 @@ func TestMovePane(t *testing.T) {
 	s.a.focusPane(map[string]any{"direction": "up"})
 	s.a.movePane(map[string]any{"direction": "up"})
 	s.a.movePane(map[string]any{"direction": "left"})
+	s.a.focusWindow(map[string]any{"number": 1.0}) // it is active already
 	s.settle()
 	if got, want := s.panes(0), []string{p[1], p[0], p[3], p[2]}; !slices.Equal(got, want) {
 		t.Errorf("moves after a focus key: panes %v, want %v", got, want)

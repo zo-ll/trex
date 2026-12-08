@@ -164,6 +164,7 @@ func (a *app) whenCurrent(do func(w *rexapi.Window)) {
 func (a *app) runSteps() {
 	for a.viewIsCurrent() {
 		a.settled = a.focuses
+		a.nextWindow = a.view.ActiveWindowID
 		if len(a.steps) == 0 {
 			return
 		}

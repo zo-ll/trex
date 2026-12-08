@@ -176,6 +176,7 @@ func (a *app) loadKeymap() {
 // the last one, or clears that.
 func (a *app) applyKeymap(km *rexapi.Keymap) {
 	a.bindings, a.keymapHash = km.Bindings, km.Config.Hash
+	a.keymaps++
 	a.setModes(km.Modes)
 	a.serverActions = map[string]string{}
 	for _, act := range km.Actions {
@@ -183,10 +184,6 @@ func (a *app) applyKeymap(km *rexapi.Keymap) {
 	}
 	a.pending = nil
 	a.dirty = true
-	if a.modal != nil && a.modal.keys {
-		a.modal = nil
-		a.status("the keys changed")
-	}
 	msg := ""
 	if len(km.Diagnostics) > 0 {
 		d := km.Diagnostics[0]

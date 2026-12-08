@@ -249,7 +249,7 @@ rex.bind("resize/l", "pane.resize", { direction = "right" })
 
 `client.keys` lists the keys of your config file and what they do, also those of the
 key modes, such as `resize/h`. Type to filter the list. Enter runs the selected action,
-and Escape closes the list.
+and Escape closes the list. A Lua function runs only with its own key.
 
 ```lua
 rex.bind("alt+q>h", "client.keys")

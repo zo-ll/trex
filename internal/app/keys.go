@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 	"github.com/zo-ll/trex/internal/rexinput"
@@ -30,7 +29,7 @@ func (a *app) showKeys() {
 	for _, b := range bindings {
 		width = max(width, len([]rune(keysText(b))))
 	}
-	p := &widget.Picker{Title: "Keys"}
+	p, keymap := &widget.Picker{Title: "Keys"}, a.keymaps
 	picked := map[string]rexapi.Binding{}
 	for _, b := range bindings {
 		item := fmt.Sprintf("%-*s  %s", width, keysText(b), a.bindingText(b))
@@ -42,10 +41,18 @@ func (a *app) showKeys() {
 			return
 		}
 		b := picked[p.Choice()]
-		last, _ := rexinput.Parse(b.Keys[len(b.Keys)-1]) // a Lua function gets the key
-		a.perform(b, []input.Key{last})
+		switch {
+		case keymap != a.keymaps: // the list is old, so the user picks again
+			a.showKeys()
+			a.status("the keys changed")
+		case b.Action == forward:
+			// The server runs a Lua function only for its key, and types the key
+			// into the pane if the function does not take it.
+			a.status("press " + keysText(b) + " to run it")
+		default:
+			a.perform(b, nil)
+		}
 	})
-	a.modal.keys = true
 }
 
 // workingBindings returns the bindings that a key can run. One never runs if
@@ -58,32 +65,37 @@ func (a *app) workingBindings() []rexapi.Binding {
 	var out []rexapi.Binding
 	var above []used
 	for _, b := range a.bindings {
-		keys, ok := oneSpelling(b.Keys)
-		if !ok || !a.canPerform(b.Action) {
+		if !a.canPerform(b.Action) {
 			continue
 		}
-		if !slices.ContainsFunc(above, func(u used) bool {
+		keys, known := oneSpelling(b.Keys)
+		if slices.ContainsFunc(above, func(u used) bool {
 			n := min(len(u.keys), len(keys))
 			return u.mode == b.Mode && slices.Equal(u.keys[:n], keys[:n])
 		}) {
+			continue
+		}
+		above = append(above, used{b.Mode, keys}) // trex waits for the rest, also if it cannot know it
+		if known {
 			out = append(out, b)
-			above = append(above, used{b.Mode, keys})
 		}
 	}
 	return out
 }
 
-// oneSpelling spells the keys of a binding in one way: alt+[KeyX] as alt+x. ok is
-// false if trex cannot know one of them.
-func oneSpelling(keys []string) (out []string, ok bool) {
+// oneSpelling spells the keys of a binding in one way: alt+[KeyX] as alt+x. known
+// is false if trex cannot know one of them. That one stays as it is.
+func oneSpelling(keys []string) (out []string, known bool) {
+	known = true
 	for _, s := range keys {
-		k, ok := rexinput.Parse(s)
-		if !ok {
-			return nil, false
+		if k, ok := rexinput.Parse(s); ok {
+			s = rexinput.Spellings(k)[0]
+		} else {
+			known = false
 		}
-		out = append(out, rexinput.Spellings(k)[0])
+		out = append(out, s)
 	}
-	return out, true
+	return out, known
 }
 
 // keysText shows the keys of a binding, such as "alt+q p n" or "resize/h".

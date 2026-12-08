@@ -7,7 +7,6 @@ import (
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
-	"github.com/zo-ll/trex/internal/rexinput"
 )
 
 // client.keys lists the bindings that work, and Enter runs the selected one.
@@ -60,18 +59,27 @@ func TestShowKeys(t *testing.T) {
 	open()
 	typeKeys(a, "lua")
 	a.handleInput(enter)
-	if got := methods(*log); got != "client.key" || (*log)[0].payload["key"].(*rexinput.KeyEvent).Key != "key_x" {
-		t.Errorf("a Lua function: sent %v", *log)
+	if len(*log) != 0 || a.msg != "press alt+x to run it" {
+		t.Errorf("a Lua function: sent %q, notice %q", methods(*log), a.msg)
 	}
 
-	// A new keymap closes the list: its bindings are old.
-	*log = nil
+	// Enter in the list of an old keymap runs nothing and reaches no pane. The
+	// user picks again from the new one.
 	open()
-	a.applyKeymap(&rexapi.Keymap{Bindings: []rexapi.Binding{bind("alt+x", "pane.zoom"), bind("alt+[KeyX]", "pane.close"), bind("alt+[BracketLeft]", "pane.close")}})
-	if a.modal != nil || len(*log) != 0 {
-		t.Error("the list stays open with a new keymap")
+	a.applyKeymap(&rexapi.Keymap{Bindings: []rexapi.Binding{
+		bind("alt+x", "pane.zoom"), bind("alt+[KeyX]", "pane.close"), // the same key
+		bind("alt+y [BracketLeft]", "pane.zoom"), bind("alt+y", "pane.close"), // trex waits after alt+y
+		bind("alt+[BracketLeft]", "pane.close"),
+	}})
+	a.handleInput(enter)
+	if a.modal == nil || len(*log) != 0 {
+		t.Fatalf("Enter in an old list sent %q", methods(*log))
 	}
-	if got := open().Items; !slices.Equal(got, []string{"alt+x  Zoom Pane"}) {
-		t.Errorf("another spelling of a key: %q", got)
+	if got := a.modal.w.(*widget.Picker).Items; !slices.Equal(got, []string{"alt+x  Zoom Pane"}) {
+		t.Errorf("the new list: %q", got)
+	}
+	a.handleInput(enter)
+	if got := methods(*log); got != "session.zoom_block" {
+		t.Errorf("Enter in the new list sent %q", got)
 	}
 }
