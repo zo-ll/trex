@@ -125,19 +125,7 @@ func (a *app) applyView(v *rexapi.View) {
 			}
 		}
 	}
-	for id, p := range a.panes {
-		if !inView[id] {
-			p.Close()
-			delete(a.panes, id)
-			delete(a.owned, id)
-		}
-	}
-	for id, po := range a.opening { // also stop opens that are still pending
-		if !inView[id] {
-			po.cancel()
-			delete(a.opening, id)
-		}
-	}
+	a.closePanes(inView)
 	// Every block streams, also in windows that are not shown, so a
 	// window switch shows its panes at once and output marks activity.
 	for id := range inView {
@@ -151,6 +139,23 @@ func (a *app) applyView(v *rexapi.View) {
 	a.followStacks(old)
 	a.relayout()
 	a.runSteps()
+}
+
+// closePanes closes the panes that are not in keep, and their streams.
+func (a *app) closePanes(keep map[string]bool) {
+	for id, p := range a.panes {
+		if !keep[id] {
+			p.Close()
+			delete(a.panes, id)
+			delete(a.owned, id)
+		}
+	}
+	for id, po := range a.opening { // also stop opens that are still pending
+		if !keep[id] {
+			po.cancel()
+			delete(a.opening, id)
+		}
+	}
 }
 
 func (a *app) focusedBlock() string {

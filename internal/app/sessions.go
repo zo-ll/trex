@@ -14,19 +14,16 @@ import (
 
 // pickSession switches to the session that the user picks.
 func (a *app) pickSession() {
-	a.chooseSession("Sessions", func(sid, _, _ string) { a.switchSession(sid) })
+	a.chooseSession("Sessions", false, func(sid, _, _ string) { a.switchSession(sid) })
 }
 
-// chooseSession lists the sessions in a picker, and runs then with the one that
-// the user picks. Labels can repeat; name then starts with the end of the ID,
+// chooseSession lists the sessions in a picker, with others only those that trex
+// does not show, and runs then with the one that the user picks. Labels can repeat; name then starts with the end of the ID,
 // as rex ls shows it.
-func (a *app) chooseSession(title string, then func(sid, label, name string)) {
+func (a *app) chooseSession(title string, others bool, then func(sid, label, name string)) {
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		var list struct {
-			Sessions []struct {
-				ID    string `json:"session_id"`
-				Label string `json:"label"`
-			} `json:"sessions"`
+			Sessions []sessionItem `json:"sessions"`
 		}
 		err := c.Call(ctx, "session.list", map[string]any{}, &list)
 		return func() {
@@ -37,7 +34,14 @@ func (a *app) chooseSession(title string, then func(sid, label, name string)) {
 			p := &widget.Picker{Title: title}
 			labels := map[string]int{}
 			for _, s := range list.Sessions {
-				labels[s.Label]++
+				labels[s.Label]++ // also of this one, so a name is the same in each list
+			}
+			if others {
+				list.Sessions = slices.DeleteFunc(list.Sessions, func(s sessionItem) bool { return s.ID == a.sid })
+				if len(list.Sessions) == 0 {
+					a.status("there is no other session")
+					return
+				}
 			}
 			picked := map[string]int{}
 			names := make([]string, len(list.Sessions))
@@ -60,6 +64,63 @@ func (a *app) chooseSession(title string, then func(sid, label, name string)) {
 				}
 			})
 		}
+	})
+}
+
+type sessionItem struct {
+	ID    string `json:"session_id"`
+	Label string `json:"label"`
+}
+
+// sendWindow moves the window that is active now to the session that the user
+// picks. Its programs run on. trex stays in this session, but follows the last
+// window, because the session is then empty.
+func (a *app) sendWindow() {
+	w := a.view.Active()
+	if w == nil {
+		return
+	}
+	id := w.WindowID
+	a.chooseSession("Send window "+a.windowName(w)+" to", true, func(to, _, _ string) {
+		req := map[string]any{"window_id": id, "to_session_id": to}
+		if len(a.view.Windows) > 1 || a.view.Window(id) == nil {
+			a.send("session.transfer_window", req)
+			return
+		}
+		old := a.sid
+		a.ended = old // so sessionEnded does not look for another one
+		req["session_id"], req["focus"] = old, true
+		a.later(func(ctx context.Context, c *rexapi.Control) func() {
+			var v *rexapi.View
+			gone := false
+			err := c.Call(ctx, "session.transfer_window", req, nil)
+			if err != nil {
+				_, gone, _ = session.Recover(ctx, c, old, false)
+			} else if v, err = session.Attach(ctx, c, to); err != nil {
+				gone = true // the window is there, but trex cannot follow it
+			}
+			return func() {
+				if err != nil {
+					a.status("send window: " + err.Error())
+				}
+				if v != nil && a.sid == old {
+					// The same blocks come again, but the server ended their
+					// streams in the old session.
+					if a.copy != nil {
+						a.exitCopy()
+					}
+					a.closePanes(nil)
+				}
+				if v != nil || a.sid != old {
+					a.leaveEnded(old, "", to, v)
+					return
+				}
+				a.ended = ""
+				if gone {
+					a.sessionEnded("session has no windows")
+				}
+			}
+		})
 	})
 }
 
@@ -232,7 +293,7 @@ func (a *app) rename(title, label, method string, args map[string]any) {
 
 // destroySession destroys the session that the user picks, after a question.
 func (a *app) destroySession() {
-	a.chooseSession("Destroy session", func(sid, label, name string) {
+	a.chooseSession("Destroy session", false, func(sid, label, name string) {
 		a.confirm("Destroy session "+name+"? Its programs end.", func() {
 			a.later(func(ctx context.Context, c *rexapi.Control) func() {
 				err := destroyLabeled(ctx, c, sid, label)
