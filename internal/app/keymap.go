@@ -72,8 +72,9 @@ func startsWith(bound []string, typed []input.Key) bool {
 const forward = "client.key.forward"
 
 func (a *app) canPerform(name string) bool {
-	_, ok := actions[name]
-	return ok || name == forward || a.serverActions[name]
+	_, own := actions[name]
+	_, server := a.serverActions[name]
+	return own || name == forward || server
 }
 
 // perform runs the binding of the typed keys: trex's own action, a key for
@@ -176,9 +177,9 @@ func (a *app) loadKeymap() {
 func (a *app) applyKeymap(km *rexapi.Keymap) {
 	a.bindings, a.keymapHash = km.Bindings, km.Config.Hash
 	a.setModes(km.Modes)
-	a.serverActions = map[string]bool{}
+	a.serverActions = map[string]string{}
 	for _, act := range km.Actions {
-		a.serverActions[act.Name] = true
+		a.serverActions[act.Name] = act.Title
 	}
 	a.pending = nil
 	a.dirty = true

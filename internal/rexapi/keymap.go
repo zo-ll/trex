@@ -17,13 +17,17 @@ type Keymap struct {
 	Diagnostics []Diagnostic `json:"diagnostics"`
 	// Actions lists the server's actions: those of the config file and
 	// of the blocks. A client runs them with client.action.
-	Actions []struct {
-		Name string `json:"name"`
-	} `json:"actions"`
-	Modes  []Mode `json:"modes"`
-	Config struct {
+	Actions []Action `json:"actions"`
+	Modes   []Mode   `json:"modes"`
+	Config  struct {
 		Hash string `json:"hash"`
 	} `json:"config"`
+}
+
+// Action is an action of the server. Some have no title.
+type Action struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
 }
 
 // Mode is a key mode: bindings that work only while it is active. In an

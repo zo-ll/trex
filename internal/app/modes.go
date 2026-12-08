@@ -136,26 +136,52 @@ func (a *app) movePane(args map[string]any) {
 	})
 }
 
-// paneStep is a change of the focused pane that waits for a current view.
+// paneStep is an action on the focused pane or the active window that waits for
+// a current view.
 type paneStep struct {
-	block string
-	do    func(w *rexapi.Window)
+	block   string // the focused pane, or "" while a change of the focus is open
+	focuses int    // a.focuses when the user asked for it
+	do      func(w *rexapi.Window)
 }
 
 // whenCurrent runs do with the active window once the view has the effect of
-// the requests before it: each step of a held key counts from the one before.
+// the requests before it: each step of a held key counts from the one before,
+// and a step after a change of the focus is for the new pane.
 func (a *app) whenCurrent(do func(w *rexapi.Window)) {
-	a.steps = append(a.steps, paneStep{a.focusedBlock(), do})
+	s := paneStep{focuses: a.focuses, do: do}
+	if a.viewIsCurrent() {
+		a.settled = a.focuses
+	}
+	if a.settled == a.focuses {
+		s.block = a.focusedBlock()
+	}
+	a.steps = append(a.steps, s)
 	a.runSteps()
 }
 
 // runSteps runs the waiting steps while the view is current. It drops those of
-// a pane that lost the focus meanwhile.
+// a pane that lost the focus after the user asked for them.
 func (a *app) runSteps() {
-	for len(a.steps) > 0 && a.viewIsCurrent() {
+	for a.viewIsCurrent() {
+		a.settled = a.focuses
+		if len(a.steps) == 0 {
+			return
+		}
 		s := a.steps[0]
 		a.steps = a.steps[1:]
-		if w := a.view.Active(); w != nil && w.FocusedBlockID == s.block {
+		w := a.view.Active()
+		if w == nil || s.focuses != a.focuses {
+			continue
+		}
+		if s.block == "" { // the change of the focus is done: the rest is for this pane too
+			s.block = w.FocusedBlockID
+			for i := range a.steps {
+				if a.steps[i].focuses == s.focuses {
+					a.steps[i].block = s.block
+				}
+			}
+		}
+		if w.FocusedBlockID == s.block {
 			s.do(w)
 		}
 	}

@@ -81,7 +81,7 @@ type app struct {
 	modeInfo      map[string]rexapi.Mode // the modes of the keymap, by name
 	keymapHash    string                 // of the config file the bindings came from
 	keymapMsg     string                 // the keymap's last notice on the status line
-	serverActions map[string]bool        // that the bindings may name
+	serverActions map[string]string      // that the bindings may name, with their titles
 	msg           string
 	quit          string
 
@@ -99,6 +99,8 @@ type app struct {
 	changing  int           // requests that change the view, without an answer
 	changed   int64         // the highest revision in their answers
 	steps     []paneStep    // they wait for a current view
+	focuses   int           // requests that can change the focus
+	settled   int           // how many of them the view has, if it was current then
 
 	colors map[int]input.Color // of the host terminal, by index
 	theme  map[string]any      // the same for set_theme, or nil
@@ -123,6 +125,9 @@ func (a *app) send(method string, payload map[string]any) {
 	}
 	if changesView[method] {
 		a.changedAt = time.Now()
+		if !keepsFocus[method] {
+			a.focuses++
+		}
 	}
 	if a.sendHook != nil {
 		a.sendHook(method, payload)

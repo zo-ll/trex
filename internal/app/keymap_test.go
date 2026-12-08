@@ -113,9 +113,7 @@ func TestKeymapRunsServerActionsAndForwards(t *testing.T) {
 	a.applyKeymap(&rexapi.Keymap{
 		Bindings: []rexapi.Binding{bind("alt+h", forward), bind("alt+h", "pane.focus"),
 			bind("alt+q t", forward), bind("alt+q x", "zoomit"), bind("alt+q y", "unknown")},
-		Actions: []struct {
-			Name string `json:"name"`
-		}{{"zoomit"}},
+		Actions: []rexapi.Action{{Name: "zoomit"}},
 	})
 	a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Rune: 'h', Mods: input.ModAlt}})
 	press(a, "t")

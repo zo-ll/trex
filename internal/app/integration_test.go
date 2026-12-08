@@ -257,9 +257,7 @@ rex.bind("alt+q>t", function(ctx) return true end)
 		bound[strings.Join(b.Keys, " ")] = b.Action
 	}
 	if bound["alt+q x"] != "zoomit" || bound["alt+q t"] != forward || !slices.ContainsFunc(km.Actions,
-		func(a struct {
-			Name string `json:"name"`
-		}) bool {
+		func(a rexapi.Action) bool {
 			return a.Name == "zoomit"
 		}) {
 		t.Fatalf("keymap binds alt+q x to %q and alt+q t to %q; actions %v", bound["alt+q x"], bound["alt+q t"], km.Actions)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
@@ -76,6 +77,19 @@ func TestSendWindow(t *testing.T) {
 	s.newWindow()
 	one, two := a.view.Windows[0].WindowID, a.view.ActiveWindowID
 
+	// The user goes to the first window, and trex has no new view yet.
+	call("session.set_window_label", map[string]any{"session_id": first, "window_id": one, "label": "one"}, nil)
+	run("the label", func() bool { return a.view.Window(one).Label == "one" })
+	a.send("session.focus_window", map[string]any{"window_id": one})
+	a.sendWindow()
+	run("picker for the new window", func() bool { return a.modal != nil })
+	if got := a.modal.w.(*widget.Picker).Title; got != "Send window one to" {
+		t.Errorf("the title is %q, but the first window is active", got)
+	}
+	a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Name: input.KeyEscape}})
+	a.send("session.focus_window", map[string]any{"window_id": two})
+	run("the second window", func() bool { return a.view.ActiveWindowID == two })
+
 	send("second")
 	run("the window leaves", func() bool { return len(a.view.Windows) == 1 })
 	if got := windows(second); a.sid != first || a.view.ActiveWindowID != one || len(got) != 2 || got[1] != two {
@@ -95,9 +109,28 @@ func TestSendWindow(t *testing.T) {
 		t.Error("trex keeps a pane whose stream ended with the move")
 	}
 
+	// Another client takes the last window first.
+	a.sendWindow()
+	run("picker", func() bool { return a.modal != nil })
+	for _, w := range a.view.Windows {
+		if w.WindowID != one {
+			call("session.close_window", map[string]any{"session_id": second, "window_id": w.WindowID}, nil)
+		}
+	}
+	run("one window", func() bool { return len(a.view.Windows) == 1 })
+	call("session.transfer_window", map[string]any{"session_id": second, "window_id": one, "to_session_id": first}, nil)
+	typeKeys(a, "first") // before trex knows
+	a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Name: input.KeyEnter}})
+	run("trex leaves the empty session", func() bool { return a.sid != second && len(a.view.Windows) > 0 })
+	call("session.transfer_window", map[string]any{"session_id": first, "window_id": one, "to_session_id": second}, nil)
+	a.switchSession(second)
+	run("back in the second session", func() bool { return a.sid == second && a.view.ActiveWindowID == one })
+	s.newWindow()
+	a.send("session.focus_window", map[string]any{"window_id": one})
+
 	// Back to the session that is empty now.
 	send("first")
-	run("the window goes back", func() bool { return len(a.view.Windows) == 2 })
+	run("the window goes back", func() bool { return len(a.view.Windows) == 1 })
 	if got := windows(first); a.sid != second || len(got) != 1 || got[0] != one {
 		t.Errorf("trex shows %s, and the first session has %v", a.sid, got)
 	}

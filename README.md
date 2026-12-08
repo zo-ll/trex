@@ -102,6 +102,7 @@ Actions that `init.lua` can bind:
 | Action | What it does | Arguments |
 | --- | --- | --- |
 | `client.detach` | Detach |  |
+| `client.keys` | Show Keys… |  |
 | `client.mode.enter` | Enter Mode | `name`: the mode; `once`: leave it after one key, `false` if left out |
 | `client.mode.exit` | Exit Mode |  |
 | `client.mode.exit_all` | Exit All Modes |  |
@@ -244,6 +245,16 @@ rex.bind("resize/h", "pane.resize", { direction = "left" })
 rex.bind("resize/l", "pane.resize", { direction = "right" })
 ```
 
+## List of the keys
+
+`client.keys` lists the keys of your config file and what they do, also those of the
+key modes, such as `resize/h`. Type to filter the list. Enter runs the selected action,
+and Escape closes the list.
+
+```lua
+rex.bind("alt+q>h", "client.keys")
+```
+
 ## Links
 
 trex passes the links that programs print (OSC 8) on to your terminal. In foot,
@@ -302,7 +313,7 @@ The files of `app`:
 | --- | --- |
 | Start and main loop | `run.go`, `app.go` |
 | Server events, sessions and connection | `view.go`, `sessions.go`, `streams.go`, `reconnect.go`, `perform.go`, `owner.go` |
-| Keys and mouse | `input.go`, `keymap.go`, `modes.go`, `actions.go`, `mouse.go` |
+| Keys and mouse | `input.go`, `keymap.go`, `keys.go`, `modes.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `search.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
 | Floating terminals | `floating.go` |

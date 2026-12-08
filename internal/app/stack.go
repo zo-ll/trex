@@ -181,6 +181,11 @@ var changesView = map[string]bool{
 	"session.swap_blocks": true, "session.zoom_block": true,
 }
 
+// keepsFocus names those of them that do not change the focus.
+var keepsFocus = map[string]bool{
+	"session.move_block": true, "session.resize_layer": true, "session.swap_blocks": true, "session.zoom_block": true,
+}
+
 // viewIsCurrent reports whether the view has the effect of all requests that
 // trex sent.
 func (a *app) viewIsCurrent() bool { return a.changing == 0 && a.view.Revision >= a.changed }

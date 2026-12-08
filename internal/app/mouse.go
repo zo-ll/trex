@@ -6,6 +6,7 @@ import (
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/pane"
+	"github.com/zo-ll/trex/internal/rexapi"
 	"github.com/zo-ll/trex/internal/rexinput"
 )
 
@@ -171,6 +172,17 @@ func (a *app) releaseAll() {
 	a.sendOwed()
 	for b, d := range a.held {
 		a.toDest(d, release(d.last, b))
+	}
+}
+
+// releaseIn gives the programs in window w the release of each held button.
+func (a *app) releaseIn(w *rexapi.Window) {
+	blocks := w.Blocks()
+	for b, d := range a.held {
+		if d.program && slices.Contains(blocks, d.blockID) {
+			a.toDest(d, release(d.last, b))
+			delete(a.held, b)
+		}
 	}
 }
 

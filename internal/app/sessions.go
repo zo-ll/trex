@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -75,14 +76,19 @@ type sessionItem struct {
 // sendWindow moves the window that is active now to the session that the user
 // picks. Its programs run on. trex stays in this session, but follows the last
 // window, because the session is then empty.
+//
+// It waits for a current view: the user may have changed the window just before.
 func (a *app) sendWindow() {
-	w := a.view.Active()
-	if w == nil {
-		return
-	}
+	a.whenCurrent(a.sendWindowOf)
+}
+
+func (a *app) sendWindowOf(w *rexapi.Window) {
 	id := w.WindowID
 	a.chooseSession("Send window "+a.windowName(w)+" to", true, func(to, _, _ string) {
 		req := map[string]any{"window_id": id, "to_session_id": to}
+		if w := a.view.Window(id); w != nil {
+			a.releaseIn(w) // the mouse cannot reach its programs in the other session
+		}
 		if len(a.view.Windows) > 1 || a.view.Window(id) == nil {
 			a.send("session.transfer_window", req)
 			return
@@ -95,7 +101,12 @@ func (a *app) sendWindow() {
 			gone := false
 			err := c.Call(ctx, "session.transfer_window", req, nil)
 			if err != nil {
-				_, gone, _ = session.Recover(ctx, c, old, false)
+				// Another client can have moved or closed the window.
+				var now *rexapi.View
+				now, gone, _ = session.Recover(ctx, c, old, false)
+				if gone || now != nil && len(now.Windows) == 0 {
+					gone, err = true, errors.New("the window is gone")
+				}
 			} else if v, err = session.Attach(ctx, c, to); err != nil {
 				gone = true // the window is there, but trex cannot follow it
 			}
