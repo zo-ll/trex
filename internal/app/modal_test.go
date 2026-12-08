@@ -62,17 +62,17 @@ func TestCloseWindowClosesTheNamedWindow(t *testing.T) {
 }
 
 // A session switch closes a question about the old session: a later yes
-// must not destroy the new one.
+// must not close anything.
 func TestSessionSwitchClosesTheQuestion(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
-	press(a, "s k")
+	press(a, "w k")
 	if a.modal == nil {
 		t.Fatal("no question")
 	}
 	a.enterSession("session:b", &rexapi.View{SessionID: "session:b", ActiveWindowID: "w",
 		Windows: []rexapi.Window{{WindowID: "w"}}})
 	typeKeys(a, "y")
-	if count(*log, "session.destroy") != 0 || count(*log, "session.detach") != 1 {
+	if count(*log, "session.close_window") != 0 || count(*log, "session.detach") != 1 {
 		t.Fatalf("sent %v", *log)
 	}
 }

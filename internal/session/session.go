@@ -126,9 +126,9 @@ func Recover(ctx context.Context, c Caller, sid string, attach bool) (v *rexapi.
 	return v, false, nil
 }
 
-// Next attaches to the first session other than old that has a
-// window. It returns a nil view if there is none. It stays attached to the
-// sessions in keep.
+// Next attaches to the first session other than old that has a window, and not
+// the pane that trex runs in. It returns a nil view if there is none. It stays
+// attached to the sessions in keep.
 func Next(ctx context.Context, c Caller, old string, keep ...string) (string, *rexapi.View) {
 	var list struct {
 		Sessions []struct {
@@ -142,18 +142,15 @@ func Next(ctx context.Context, c Caller, old string, keep ...string) (string, *r
 		if s.ID == old {
 			continue
 		}
-		var att struct {
-			View rexapi.View `json:"view"`
-		}
-		req := map[string]any{"session_id": s.ID}
-		if c.Call(ctx, "session.attach", req, &att) != nil {
+		v, err := Attach(ctx, c, s.ID)
+		if err != nil {
 			continue // it may have closed meanwhile
 		}
-		if len(att.View.Windows) > 0 {
-			return s.ID, &att.View
+		if len(v.Windows) > 0 {
+			return s.ID, v
 		}
 		if !slices.Contains(keep, s.ID) {
-			_ = c.Call(ctx, "session.detach", req, nil)
+			_ = c.Call(ctx, "session.detach", map[string]any{"session_id": s.ID}, nil)
 		}
 	}
 	return "", nil

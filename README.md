@@ -50,6 +50,10 @@ With a label, trex attaches to that session, or creates it. Without one, it
 attaches to the first session. When a session ends, trex moves to the first
 other session; it exits if there is none.
 
+trex does not show the session of the pane that it runs in: it would show itself
+without end. `session.pick` switches to another session from inside trex, and
+`session.destroy` lists the sessions and destroys the one that you pick.
+
 `make release` builds the release binaries into `dist/`. It needs only Go
 and Zig: `zig cc` cross-compiles them.
 

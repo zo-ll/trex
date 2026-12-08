@@ -14,12 +14,12 @@ func (a *app) fetchView() {
 		return
 	}
 	a.fetchIn = true
-	c := a.c // read on the main loop, which is the only writer of a.c
+	c, sid := a.c, a.sid // read on the main loop, which is their only writer
 	go func() {
 		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 		defer cancel()
 		var v rexapi.View
-		if err := c.Call(ctx, "session.view", map[string]any{"session_id": a.sid}, &v); err != nil {
+		if err := c.Call(ctx, "session.view", map[string]any{"session_id": sid}, &v); err != nil {
 			a.viewCh <- nil
 			return
 		}

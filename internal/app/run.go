@@ -42,10 +42,8 @@ func Run(sock, label string) error {
 	if err != nil {
 		return err
 	}
-	var att struct {
-		View rexapi.View `json:"view"`
-	}
-	if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &att); err != nil {
+	view, err := session.Attach(ctx, c, sid)
+	if err != nil {
 		return fmt.Errorf("attach: %w", err)
 	}
 
@@ -119,7 +117,7 @@ func Run(sock, label string) error {
 	events := in.Events()
 
 	a.actedAt = time.Now()
-	a.applyView(&att.View)
+	a.applyView(view)
 	a.tellFocus()
 	a.loadKeymap()
 	term.QueryColors(a.out)

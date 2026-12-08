@@ -253,7 +253,7 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			}
 		})
 		if old != "" {
-			if err := destroyReplaced(ctx, c, old, label); err != nil {
+			if err := destroyLabeled(ctx, c, old, label); err != nil {
 				a.onMain(func() { a.status("the old session still runs: " + err.Error()) })
 			}
 		}
@@ -302,13 +302,13 @@ func (a *app) onMain(f func()) {
 	}
 }
 
-// destroyReplaced destroys session old, if it still has the label that the user
+// destroyLabeled destroys session sid, if it still has the label that the user
 // agreed to. The user can undo it. Only an attached client may destroy a session.
-func destroyReplaced(ctx context.Context, c *rexapi.Control, old, label string) error {
+func destroyLabeled(ctx context.Context, c *rexapi.Control, sid, label string) error {
 	var att struct {
 		View rexapi.View `json:"view"`
 	}
-	req := map[string]any{"session_id": old}
+	req := map[string]any{"session_id": sid}
 	err := c.Call(ctx, "session.attach", req, &att)
 	if err == nil && att.View.Label != label {
 		return errors.New("its name is now " + att.View.Label)
