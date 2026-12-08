@@ -172,12 +172,12 @@ func (a *app) resizeSplits(rs []layout.Resize) {
 // changesView names the requests of trex that change the active window, the
 // focus or the panes. Their answers have the revision of the view after them.
 var changesView = map[string]bool{
+	"session.transfer_window": true,
 	"block.close": true, "client.undo_close": true, "session.close_window": true, "session.focus_block": true,
 	"session.focus_direction": true, "session.focus_next_window": true,
 	"session.focus_previous_window": true, "session.focus_window": true,
 	"session.move_block": true, "session.new_layer": true, "session.new_split": true,
-	"session.new_window": true, "session.set_layer_state": true,
-	"session.transfer_window": true, "session.zoom_block": true,
+	"session.new_window": true, "session.set_layer_state": true, "session.zoom_block": true,
 }
 
 // viewIsCurrent reports whether the view has the effect of all requests that
