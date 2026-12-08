@@ -51,8 +51,9 @@ func TestExclusiveMode(t *testing.T) {
 		t.Fatalf("l outside the mode: %q", got)
 	}
 	typed(a, log, alt('r'))
-	if got := statusLine(a, 60); !strings.Contains(got, "[resize]") {
-		t.Errorf("status %q does not show the mode", got)
+	a.view.Label = "work"
+	if got := statusLine(a, 60); !strings.HasPrefix(got, " resize │") || strings.Contains(got, "work") {
+		t.Errorf("status %q does not show the mode in place of the session", got)
 	}
 	if got := typed(a, log, r('l'), r('l')); strings.Count(got, "session.resize_pane") != 2 {
 		t.Errorf("l twice: %q", got)
@@ -69,6 +70,9 @@ func TestExclusiveMode(t *testing.T) {
 	}
 	if got := typed(a, log, esc, r('l')); got != "client.key" || a.modeName() != "" {
 		t.Errorf("after Escape: %q in mode %q", got, a.modeName())
+	}
+	if got := statusLine(a, 60); !strings.HasPrefix(got, " work │") {
+		t.Errorf("status %q does not show the session after the mode", got)
 	}
 }
 

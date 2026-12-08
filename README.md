@@ -209,7 +209,8 @@ inhibit-when-focused=no
 ## Key modes
 
 In a [key mode](https://www.superlogical.com/rex/docs/customize/key-modes), keys
-have another meaning until you press Escape. The status line shows its name.
+have another meaning until you press Escape. The status line then shows the name
+of the mode in place of the session, also for copy mode.
 With this mode, `alt+q p r` starts to resize:
 
 ```lua
