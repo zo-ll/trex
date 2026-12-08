@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/session"
 )
 
 func (a *app) fetchView() {
@@ -21,6 +22,17 @@ func (a *app) fetchView() {
 		var v rexapi.View
 		if err := c.Call(ctx, "session.view", map[string]any{"session_id": sid}, &v); err != nil {
 			a.viewCh <- nil
+			return
+		}
+		if session.HasSelf(ctx, c, sid, &v) {
+			a.onMain(func() {
+				a.fetchIn, a.fetchMore = false, false
+				if sid == a.sid {
+					a.sessionEnded(session.ErrSelf.Error()) // go to another one
+				} else {
+					a.fetchView() // a fetch for the new session can have waited
+				}
+			})
 			return
 		}
 		a.viewCh <- &v

@@ -57,7 +57,7 @@ func TestNextSession(t *testing.T) {
 		{nil, ""},
 	} {
 		s := &sessionServer{ids: c.ids, windows: windows}
-		got, v := Next(context.Background(), s, "old")
+		got, v, _ := Next(context.Background(), s, "old")
 		if got != c.want || (v != nil) != (c.want != "") {
 			t.Errorf("%v: got %q, view %v; want %q", c.ids, got, v, c.want)
 		}
@@ -74,7 +74,7 @@ func TestNextSession(t *testing.T) {
 // A detach from an empty session would end the pane that an undo brings back.
 func TestNextSessionKeepsAttached(t *testing.T) {
 	s := &sessionServer{ids: []string{"old", "empty", "b"}, windows: map[string]int{"old": 1, "empty": 0, "b": 1}}
-	if got, _ := Next(context.Background(), s, "old", "empty"); got != "b" || !reflect.DeepEqual(s.attached, []string{"empty", "b"}) {
+	if got, _, _ := Next(context.Background(), s, "old", "empty"); got != "b" || !reflect.DeepEqual(s.attached, []string{"empty", "b"}) {
 		t.Errorf("got %q, attached to %v", got, s.attached)
 	}
 }

@@ -3,10 +3,12 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/widget"
 )
 
 // The user destroys another session than the one that trex shows, and then the
@@ -81,6 +83,18 @@ func TestDestroyPickedSession(t *testing.T) {
 	if err := a.c.Call(a.ctx, "client.undo_close", map[string]any{}, &undo); err != nil || undo.SessionID != other {
 		t.Fatalf("the undo brought back %q: %v", undo.SessionID, err)
 	}
+
+	// Two sessions have one label: the question has the end of the ID.
+	twin := create("other")
+	destroy(twin[len(twin)-6:], "")
+	if q := a.modal.w.(*widget.Confirm).Question; !strings.Contains(q, "other "+twin[len(twin)-6:]) {
+		t.Errorf("the question is %q", q)
+	}
+	typeKeys(a, "y")
+	run("destroy the twin", func() bool {
+		id, err := labeled(a.ctx, a.c, "other")
+		return err == nil && id == other
+	})
 
 	destroy("shown", "y")
 	run("destroy the shown session", func() bool { return a.sid == other })
