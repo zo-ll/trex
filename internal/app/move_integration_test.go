@@ -61,6 +61,32 @@ func TestMovePane(t *testing.T) {
 	}
 	s.call("session.focus_block", map[string]any{"block_id": p[3]})
 	s.settle()
+	// A key for the window that is active already does not stop them.
+	s.call("session.focus_block", map[string]any{"block_id": p[2]})
+	s.settle()
+	s.a.movePane(map[string]any{"direction": "up"})
+	s.a.movePane(map[string]any{"direction": "up"})
+	s.a.focusWindow(map[string]any{"number": 1.0})
+	s.settle()
+	if got, want := s.panes(0), []string{p[0], p[2], p[3], p[1]}; !slices.Equal(got, want) {
+		t.Errorf("two moves and the same window: panes %v, want %v", got, want)
+	}
+	s.move("down")
+	s.move("down")
+	// Keys after a change of the focus move the new pane: from the bottom of the
+	// stack up to p[1], and that one up and to the left.
+	s.a.send("session.focus_block", map[string]any{"block_id": p[2]})
+	s.settle()
+	s.a.focusPane(map[string]any{"direction": "up"})
+	s.a.movePane(map[string]any{"direction": "up"})
+	s.a.movePane(map[string]any{"direction": "left"})
+	s.a.focusWindow(map[string]any{"number": 1.0}) // it is active already
+	s.settle()
+	if got, want := s.panes(0), []string{p[1], p[0], p[3], p[2]}; !slices.Equal(got, want) {
+		t.Errorf("moves after a focus key: panes %v, want %v", got, want)
+	}
+	s.call("session.focus_block", map[string]any{"block_id": p[3]})
+	s.settle()
 	// A zoomed pane does not move.
 	s.call("session.zoom_block", map[string]any{})
 	s.settle()

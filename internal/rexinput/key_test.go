@@ -2,6 +2,7 @@ package rexinput
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/zo-ll/tide/input"
@@ -83,6 +84,22 @@ func TestKeySpellings(t *testing.T) {
 	for _, c := range cases {
 		if got := Spellings(c.in); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%+v: got %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// Parse finds the key of each spelling that Spellings gives.
+func TestParse(t *testing.T) {
+	for _, s := range []string{"alt+h", "alt+shift+h", "shift+h", "5", "?", "ctrl+\\", "ctrl++", "ctrl+alt+cmd+x", "esc", "alt+left",
+		"shift+tab", "pageup", "f12", "é", "alt+[KeyX]", "alt+shift+[KeyH]", "[Digit1]", "alt+[ArrowLeft]"} {
+		k, ok := Parse(s)
+		if !ok || !slices.Contains(Spellings(k), s) {
+			t.Errorf("%s: got %+v, %v, spelled %q", s, k, ok, Spellings(k))
+		}
+	}
+	for _, s := range []string{"alt+[BracketLeft]", "hoem", ""} {
+		if k, ok := Parse(s); ok {
+			t.Errorf("%s: got %+v", s, k)
 		}
 	}
 }

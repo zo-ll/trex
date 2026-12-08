@@ -41,6 +41,7 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"pane.resize", map[string]any{"direction": "right"}, "session.resize_pane horizontal 0.55"},
 		{"pane.resize", map[string]any{"direction": "left", "amount": 20.0}, "session.resize_pane horizontal 0.3"},
 		{"pane.move", map[string]any{"direction": "right"}, "session.swap_blocks left right"},
+		{"client.keys", nil, ""},       // see TestShowKeys
 		{"client.mode.enter", nil, ""}, // see the mode tests
 		{"client.mode.exit", nil, ""},
 		{"client.mode.exit_all", nil, ""},

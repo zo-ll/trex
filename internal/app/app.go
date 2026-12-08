@@ -79,9 +79,10 @@ type app struct {
 	pending       []input.Key
 	modes         []activeMode           // the active key modes, the last one first
 	modeInfo      map[string]rexapi.Mode // the modes of the keymap, by name
+	keymaps       int                    // how many keymaps came, to know an old one
 	keymapHash    string                 // of the config file the bindings came from
 	keymapMsg     string                 // the keymap's last notice on the status line
-	serverActions map[string]bool        // that the bindings may name
+	serverActions map[string]string      // that the bindings may name, with their titles
 	msg           string
 	quit          string
 
@@ -99,6 +100,11 @@ type app struct {
 	changing  int           // requests that change the view, without an answer
 	changed   int64         // the highest revision in their answers
 	steps     []paneStep    // they wait for a current view
+	focuses   int           // requests that can change the focus
+	// nextWindow is the active window after all requests so far, or "" if trex
+	// does not know it yet.
+	nextWindow string
+	settled    int // how many of them the view has, if it was current then
 
 	colors map[int]input.Color // of the host terminal, by index
 	theme  map[string]any      // the same for set_theme, or nil
@@ -123,6 +129,17 @@ func (a *app) send(method string, payload map[string]any) {
 	}
 	if changesView[method] {
 		a.changedAt = time.Now()
+		// The window that is active already keeps its focus.
+		id, _ := payload["window_id"].(string)
+		same := method == "session.focus_window" && id != "" && id == a.nextWindow
+		if !keepsFocus[method] && !same {
+			a.focuses++
+		}
+		if method == "session.focus_window" {
+			a.nextWindow = id
+		} else if changesWindow[method] {
+			a.nextWindow = ""
+		}
 	}
 	if a.sendHook != nil {
 		a.sendHook(method, payload)
