@@ -63,10 +63,7 @@ func TestBindKeyFollowsTheKeymapOrder(t *testing.T) {
 func TestKeymapRequestedAndRefreshed(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
 	a.loadKeymap()
-	if got := methods(*log); got != "client.action client.keymap" || (*log)[0].payload["action"] != "trex_style" {
-		t.Fatalf("sent %q, want the style and the keymap", got)
-	}
-	req := (*log)[1].payload
+	req := (*log)[0].payload
 	if _, ok := req["defaults"]; ok {
 		t.Fatalf("trex sent bindings of its own: %v", req["defaults"])
 	}
@@ -88,9 +85,6 @@ func TestKeymapRequestedAndRefreshed(t *testing.T) {
 	a.finishReconnect(reconnResult{c: &rexapi.Control{}, view: a.view})
 	if n := count(*log, "client.keymap"); n != 2 {
 		t.Fatalf("read the keymap %d times, want 2: for a new config file and after a reconnect", n)
-	}
-	if n := count(*log, "client.action"); n != 2 {
-		t.Fatalf("read the style %d times, want 2, as the keymap", n)
 	}
 }
 

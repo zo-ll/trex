@@ -23,7 +23,6 @@ type Pane struct {
 	Term    *libghostty.Terminal
 	rs      *libghostty.RenderState
 	rows    [][]screen.Cell // the screen as of the last update
-	reread  bool            // the next update reads every row, not only the changed ones
 	pending []byte          // stream bytes held back because they may start a Rex APC
 
 	compress compression
@@ -52,10 +51,6 @@ func (p *Pane) SetTerminal(term *libghostty.Terminal) error {
 	p.Term, p.rs = term, rs
 	return nil
 }
-
-// Reread makes the next draw read every row again, also those that did not
-// change, such as after a new look of the selection.
-func (p *Pane) Reread() { p.reread = true }
 
 // Ready reports whether the snapshot came, so the pane has a terminal.
 func (p *Pane) Ready() bool { return p.Term != nil }

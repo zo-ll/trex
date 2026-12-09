@@ -20,15 +20,6 @@ func (a *app) relayout() {
 	}
 	before := a.layout
 	a.layout, a.boxes = layout.Place(w, W, H)
-	if top := a.paneTop(); top > 0 { // under the status line
-		for i := range a.layout {
-			a.layout[i].R.Y += top
-			a.layout[i].Outer.Y += top
-		}
-		for i := range a.boxes {
-			a.boxes[i].Outer.Y += top
-		}
-	}
 	opened := a.openedHere(w.WindowID, before)
 	var claim []string
 	for _, pl := range a.layout {

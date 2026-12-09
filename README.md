@@ -313,39 +313,6 @@ trex tells the Rex server the colors of your terminal, so programs that ask for
 them get the true ones. If the terminal does not tell its colors, the panes get
 the built-in ones, also a pane that a script gave its own colors.
 
-## Style
-
-trex has no look of its own in its code. Every color, attribute and glyph comes
-from one table, and your config file can change any part of it with a
-`trex_style` action. trex reads it when it starts and after each
-`rex config reload`, so a change shows at once.
-
-```lua
-rex.action{ name = "trex_style", title = "trex Style", run = function()
-  return {
-    ["pane.border"]         = { fg = "#3b3b3b", glyphs = "─│╭╮╰╯" },
-    ["pane.border.focused"] = { fg = "cyan" },
-    ["status.session"]      = { fg = "blue", reverse = true },
-    ["status.position"]     = "top",
-  }
-end }
-```
-
-- Each name is the full path of a part, such as `status.mark.error`. A part
-  takes what it does not set from its parent: `pane.border.focused` from
-  `pane.border`, and that from `pane`.
-- A part has `fg` and `bg` (a name such as `green` or `bright-red`, a number
-  from 0 to 255, `#rrggbb`, or `default`), `bold`, `dim`, `italic`,
-  `underline`, `reverse`, and `glyphs` if it draws characters.
-- A line set has 6 glyphs: horizontal, vertical, then the corners top left,
-  top right, bottom left and bottom right.
-- A name that does not exist, or a wrong value, keeps the built-in value, and the
-  problem shows on the status line.
-
-`trex --print-style` prints every name with its built-in value, as a
-`trex_style` action that you can put in the config file. `trex --check-style`
-checks the style of the running server's config file.
-
 ## Status line
 
 The status line shows the session and its windows.
@@ -379,7 +346,6 @@ attach again.
 | [`session`](internal/session) | Connect to the server; find, create, save and recover sessions |
 | [`pane`](internal/pane) | The terminal of one block, and how to draw it |
 | [`layout`](internal/layout) | Where the panes of a window go on the screen |
-| [`style`](internal/style) | The look: the built-in table of every part, and the changes of the config file |
 | [`rexinput`](internal/rexinput) | Translate keys and the mouse for Rex |
 | [`rexapi`](internal/rexapi) | The Rex protocol: connections, streams and messages |
 
@@ -397,7 +363,6 @@ The files of `app`:
 | Undo of a close | `undo.go` |
 | Notifications and the focus of the host terminal | `notify.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |
-| Style from the config file | `style.go`, `checkstyle.go` |
 | Work while idle | `idle.go` |
 
 ## Developing

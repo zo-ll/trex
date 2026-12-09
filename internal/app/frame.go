@@ -2,14 +2,12 @@ package app
 
 import (
 	"io"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/layout"
-	"github.com/zo-ll/trex/internal/style"
 )
 
 // frameInterval is the shortest time between two frames while the screen
@@ -59,19 +57,19 @@ func (a *app) frame() *screen.Frame {
 	f := a.blankFrame(size.Cols, size.Rows)
 	focused := a.focusedBlock()
 
-	tiled, floating := a.look("pane.border"), a.look("floating.border")
-	drawBorder := func(pl layout.Placed) {
-		o, g, sgr := pl.Outer, tiled.Box(), tiled.SGR
+	const dimBorder, hotBorder = "\x1b[38;5;238m", "\x1b[32m"
+	drawBorder := func(pl layout.Placed, sgr string) {
+		o := pl.Outer
 		if pl.R.W < o.W { // right border
 			for y := o.Y; y < o.Y+o.H; y++ {
-				f.Set(o.X+o.W-1, y, screen.Cell{Ch: g.Vertical, SGR: sgr})
+				f.Set(o.X+o.W-1, y, screen.Cell{Ch: "┃", SGR: sgr})
 			}
 		}
 		if pl.R.H < o.H { // bottom border
 			for x := o.X; x < o.X+o.W; x++ {
-				ch := g.Horizontal
+				ch := "━"
 				if x == o.X+o.W-1 && pl.R.W < o.W {
-					ch = g.BottomRight
+					ch = "┛"
 				}
 				f.Set(x, o.Y+o.H-1, screen.Cell{Ch: ch, SGR: sgr})
 			}
@@ -82,24 +80,18 @@ func (a *app) frame() *screen.Frame {
 		front = max(front, pl.Layer)
 	}
 	for layer := 0; layer <= front; layer++ {
-		boxed := false // a floating layer
 		for _, b := range a.boxes {
 			if b.Layer == layer {
-				boxed = true
-				drawBox(f, b.Outer, floating.Box(), floating.SGR)
+				drawBox(f, b.Outer, dimBorder)
 			}
 		}
 		for _, pl := range a.layout {
 			if pl.Layer == layer {
-				drawBorder(pl)
+				drawBorder(pl, dimBorder)
 			}
 		}
 		if pl, ok := a.placedBlock(focused); ok && pl.Layer == layer && len(a.layout) > 1 {
-			if boxed {
-				highlightRing(f, pl.R, floating.Box(), a.look("floating.border.focused"))
-			} else {
-				highlightRing(f, pl.R, tiled.Box(), a.look("pane.border.focused"))
-			}
+			highlightRing(f, pl.R, hotBorder)
 		}
 		for _, pl := range a.layout {
 			if pl.Layer != layer {
@@ -107,12 +99,12 @@ func (a *app) frame() *screen.Frame {
 			}
 			p := a.panes[pl.BlockID]
 			if p == nil {
-				f.Text(pl.R.X, pl.R.Y, "connecting…", a.look("pane.connecting").SGR)
+				f.Text(pl.R.X, pl.R.Y, "connecting…", "\x1b[2m")
 				continue
 			}
 			a.renderer.Draw(f, p, pl.R, pl.BlockID == focused, &f.Cursor)
 			if a.copy != nil && !a.copy.mouse && a.copy.blockID == pl.BlockID && a.search.s != nil {
-				markMatches(f, pl.R, a.search.text, a.look("copy.match").SGR, wraps(p))
+				markMatches(f, pl.R, a.search.text, wraps(p))
 			}
 		}
 	}
@@ -137,42 +129,55 @@ func (a *app) frame() *screen.Frame {
 		f.Cursor.Visible = false
 	}
 	if a.modal != nil {
-		a.styleDialog(a.modal.w)
 		a.modal.w.Draw(f) // a prompt shows its own cursor
 	}
 	return f
 }
 
 // drawBox clears the cells of a floating layer, which hide the layers
-// behind it, and draws its frame with glyphs g.
-func drawBox(f *screen.Frame, o layout.Rect, g screen.BoxGlyphs, sgr string) {
-	f.Fill(o.X, o.Y, o.W, o.H, screen.Cell{})
-	f.Box(o.X, o.Y, o.W, o.H, g, sgr)
+// behind it, and draws its frame.
+func drawBox(f *screen.Frame, o layout.Rect, sgr string) {
+	for y := o.Y; y < o.Y+o.H; y++ {
+		for x := o.X; x < o.X+o.W; x++ {
+			ch := ""
+			switch {
+			case y == o.Y && x == o.X:
+				ch = "┏"
+			case y == o.Y && x == o.X+o.W-1:
+				ch = "┓"
+			case y == o.Y+o.H-1 && x == o.X:
+				ch = "┗"
+			case y == o.Y+o.H-1 && x == o.X+o.W-1:
+				ch = "┛"
+			case y == o.Y || y == o.Y+o.H-1:
+				ch = "━"
+			case x == o.X || x == o.X+o.W-1:
+				ch = "┃"
+			}
+			f.Set(x, y, screen.Cell{Ch: ch, SGR: sgr})
+		}
+	}
 }
 
-// highlightRing gives the focused look to the border cells around rect r,
-// on every side, so the focused pane stands out wherever it sits in the
-// layout. A cell with a glyph of the line set g gets the glyph at the same
-// place in the focused set.
-func highlightRing(f *screen.Frame, r layout.Rect, g screen.BoxGlyphs, focused style.Look) {
-	from, to := boxGlyphs(g), boxGlyphs(focused.Box())
+// highlightRing colors the border cells around rect r, on every side, so
+// the focused pane stands out wherever it sits in the layout.
+func highlightRing(f *screen.Frame, r layout.Rect, sgr string) {
 	for y := r.Y - 1; y <= r.Y+r.H; y++ {
 		for x := r.X - 1; x <= r.X+r.W; x++ {
 			if x != r.X-1 && x != r.X+r.W && y != r.Y-1 && y != r.Y+r.H {
 				continue
 			}
-			c := f.At(x, y)
-			if c == nil {
-				continue
-			}
-			if i := slices.Index(from, c.Ch); i >= 0 && c.Ch != "" {
-				c.Ch, c.SGR = to[i], focused.SGR
+			if c := f.At(x, y); c != nil && isBorder(c.Ch) {
+				c.SGR = sgr
 			}
 		}
 	}
 }
 
-// boxGlyphs returns the glyphs of a line set in a fixed order.
-func boxGlyphs(g screen.BoxGlyphs) []string {
-	return []string{g.Horizontal, g.Vertical, g.TopLeft, g.TopRight, g.BottomLeft, g.BottomRight, g.LeftJoin, g.RightJoin}
+func isBorder(ch string) bool {
+	switch ch {
+	case "┃", "━", "┛", "┏", "┓", "┗":
+		return true
+	}
+	return false
 }

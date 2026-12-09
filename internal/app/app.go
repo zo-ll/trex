@@ -15,7 +15,6 @@ import (
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/pane"
 	"github.com/zo-ll/trex/internal/rexapi"
-	"github.com/zo-ll/trex/internal/style"
 )
 
 // app is the state of a running trex.
@@ -84,9 +83,6 @@ type app struct {
 	keymapHash    string                 // of the config file the bindings came from
 	keymapMsg     string                 // the keymap's last notice on the status line
 	serverActions map[string]string      // that the bindings may name, with their titles
-	st            *style.Style           // the look; style() gives it
-	styleLoads    int                    // how many times trex asked for the style
-	styleMsg      string                 // the style's last notice on the status line
 	msg           string
 	quit          string
 

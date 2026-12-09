@@ -47,24 +47,6 @@ func (a *app) paneRows(rows int) int {
 	return rows - 1 // the last row is the status line
 }
 
-// statusRow returns the row of the status line on a screen of rows rows: the
-// last one, or the first with status.position top.
-func (a *app) statusRow(rows int) int {
-	if a.style().Setting("status.position") == "top" {
-		return 0
-	}
-	return rows - 1
-}
-
-// paneTop returns the first row of the panes: 1 under a status line at the
-// top, else 0.
-func (a *app) paneTop() int {
-	if !a.passing && a.style().Setting("status.position") == "top" {
-		return 1
-	}
-	return 0
-}
-
 // remoteHost is the name of this machine if the user works on it from
 // another one, or "". TREX_HOST gives it; else trex uses the host name when
 // it runs over ssh. Some ssh logins, such as one into WSL through Windows,
