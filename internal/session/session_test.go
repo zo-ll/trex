@@ -90,3 +90,32 @@ func TestNewBlockOptsOutOfAutoTmux(t *testing.T) {
 		t.Fatalf("env = %v", env)
 	}
 }
+
+// A session that the user did not name gets the lowest free number from 0.
+func TestFreeNumber(t *testing.T) {
+	for _, c := range []struct {
+		labels []string
+		want   string
+	}{
+		{nil, "0"},
+		{[]string{"default", "work"}, "0"},
+		{[]string{"0", "1"}, "2"},
+		{[]string{"1", "0", "3"}, "2"}, // a gap after a destroy is used again
+		{[]string{"00", "-1", " 0"}, "0"},
+	} {
+		if got := FreeNumber(c.labels); got != c.want {
+			t.Errorf("FreeNumber(%q) = %q, want %q", c.labels, got, c.want)
+		}
+	}
+}
+
+func TestNumberName(t *testing.T) {
+	f := &fakeServer{results: map[string]string{"session.list": `{"sessions": [{"label": "0"}, {"label": "main"}]}`}}
+	if got, err := NumberName(context.Background(), f); got != "1" || err != nil {
+		t.Errorf("NumberName = %q, %v; want 1", got, err)
+	}
+	f = &fakeServer{errs: map[string]error{"session.list": errDropped}}
+	if _, err := NumberName(context.Background(), f); err == nil {
+		t.Error("NumberName hides a failed list")
+	}
+}

@@ -50,6 +50,9 @@ With a label, trex attaches to that session, or creates it. Without one, it
 attaches to the first session. When a session ends, trex moves to the first
 other session; it exits if there is none.
 
+A session that trex creates without a name, also with `session.new` and an empty
+name, gets the lowest free number from 0, as in tmux: `0`, `1`, and so on.
+
 trex does not show the session of the pane that it runs in: it would show itself
 without end. `session.pick` switches to another session from inside trex, and
 `session.destroy` lists the sessions and destroys the one that you pick.

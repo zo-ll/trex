@@ -140,14 +140,17 @@ func (a *app) sendWindowOf(w *rexapi.Window) {
 func (a *app) newSession() {
 	a.prompt("New session", "", func(label string) {
 		a.later(func(ctx context.Context, c *rexapi.Control) func() {
-			req := map[string]any{"initial_windows": []any{map[string]any{"layout": session.NewShell("", a.theme)}}}
-			if label = strings.TrimSpace(label); label != "" {
-				req["label"] = label
+			var err error
+			if label = strings.TrimSpace(label); label == "" {
+				label, err = session.NumberName(ctx, c)
 			}
 			var created struct {
 				SessionID string `json:"session_id"`
 			}
-			err := c.Call(ctx, "session.create", req, &created)
+			if err == nil {
+				err = c.Call(ctx, "session.create", map[string]any{"label": label,
+					"initial_windows": []any{map[string]any{"layout": session.NewShell("", a.theme)}}}, &created)
+			}
 			return func() {
 				if err != nil {
 					a.status("new session: " + err.Error())
