@@ -108,6 +108,7 @@ Actions that `init.lua` can bind:
 | `client.mode.enter` | Enter Mode | `name`: the mode; `once`: leave it after one key, `false` if left out |
 | `client.mode.exit` | Exit Mode |  |
 | `client.mode.exit_all` | Exit All Modes |  |
+| `client.palette` | Command Palette… |  |
 | `client.pass_keys` | Pass Keys to the Pane |  |
 | `client.tab.next` | Next Window |  |
 | `client.tab.previous` | Previous Window |  |
@@ -260,6 +261,19 @@ and Escape closes the list. A Lua function runs only with its own key.
 rex.bind("alt+q>h", "client.keys")
 ```
 
+## Command palette
+
+`client.palette` lists all actions that trex can run, by name, with their keys:
+the actions of trex, the actions of your config file (`rex.action`), and those of the
+panes, such as Reset Terminal. An action without a key is in the list too. An action
+that needs arguments, such as `pane.focus`, is in the list once for each of its
+bindings, such as Focus Pane (left). Type to filter the list. Enter runs the selected
+action, and Escape closes the list.
+
+```lua
+rex.bind("alt+q>c>l", "client.palette")
+```
+
 ## Links
 
 trex passes the links that programs print (OSC 8) on to your terminal. In foot,
@@ -341,7 +355,7 @@ The files of `app`:
 | --- | --- |
 | Start and main loop | `run.go`, `app.go` |
 | Server events, sessions and connection | `view.go`, `sessions.go`, `streams.go`, `reconnect.go`, `perform.go`, `owner.go` |
-| Keys and mouse | `input.go`, `keymap.go`, `keys.go`, `modes.go`, `actions.go`, `mouse.go` |
+| Keys and mouse | `input.go`, `keymap.go`, `keys.go`, `palette.go`, `modes.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `search.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
 | Floating terminals | `floating.go` |
