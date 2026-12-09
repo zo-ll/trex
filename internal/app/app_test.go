@@ -24,7 +24,7 @@ type sent struct {
 
 // testApp returns an app with one window of the given layout, a pane for
 // every block that is already "open", and hooks that record sends.
-func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) {
+func testApp(t testing.TB, layout *rexapi.Node, focused string) (*app, *[]sent) {
 	t.Helper()
 	var log []sent
 	ctx, cancel := context.WithCancel(context.Background())

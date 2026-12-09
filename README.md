@@ -341,6 +341,9 @@ end }
   top right, bottom left and bottom right.
 - A name that does not exist, or a wrong value, keeps the built-in value, and the
   problem shows on the status line.
+- `["pane.inactive"] = { dim = true }` changes the panes without the focus, when
+  the window has more than one. What it does not set keeps the look of the cell,
+  so the programs keep their colors.
 
 `trex --print-style` prints every name with its built-in value, as a
 `trex_style` action that you can put in the config file. `trex --check-style`

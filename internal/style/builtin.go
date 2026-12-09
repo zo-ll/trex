@@ -8,6 +8,7 @@ var builtin = map[string]entry{
 	"pane.border":             {kind: Lines, part: part(fg(238), glyphs("━┃┏┓┗┛")), doc: "The borders between panes. Lines: horizontal, vertical, top left, top right, bottom left, bottom right."},
 	"pane.border.focused":     {kind: Lines, part: part(fg("green")), doc: "The border around the focused pane."},
 	"pane.connecting":         {kind: Plain, part: part(dim), doc: "The text of a pane that is not ready."},
+	"pane.inactive":           {kind: Plain, doc: "Goes over the cells of each pane without the focus, when the window has more than one. What it does not set keeps the look of the cell.", example: `{ dim = true }`},
 	"floating":                {kind: Plain, doc: "Every part of the floating panes.", example: `{ fg = 240 }`},
 	"floating.border":         {kind: Lines, part: part(fg(238), glyphs("━┃┏┓┗┛")), doc: "The frame of a floating pane."},
 	"floating.border.focused": {kind: Lines, part: part(fg("green")), doc: "The frame of the focused floating pane."},
