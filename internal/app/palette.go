@@ -2,10 +2,11 @@ package app
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/zo-ll/tide/screen"
+	"github.com/zo-ll/tide/text"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
@@ -78,33 +79,67 @@ func (a *app) paletteEntries() []paletteEntry {
 	return entries
 }
 
+// paletteList is the list of the palette. It lays out its lines for the
+// width of the frame on each draw, so that a resize keeps the keys in view.
+type paletteList struct {
+	keyList
+	entries []paletteEntry
+	width   int // of the longest title
+	cols    int // the frame width of the current lines
+	picked  map[string]paletteEntry
+}
+
+// layout makes the lines for a frame cols wide: the title, padded so that the
+// keys line up, then the keys. The picker is at most 92 columns wide, inside
+// a margin of 4, with a marker of 2 before each line. When a line does not
+// fit, the padding goes first. A line that still does not fit puts its keys
+// first, so the picker cuts the end of the title, never the keys, and the
+// filter still sees the whole title.
+func (l *paletteList) layout(cols int) {
+	if cols == l.cols && l.picked != nil {
+		return
+	}
+	l.cols = cols
+	room := min(92, cols-4) - 2
+	l.Items, l.picked = nil, map[string]paletteEntry{}
+	for _, e := range l.entries {
+		keys := strings.Join(e.keys, ", ")
+		item := e.title
+		if keys != "" {
+			left := room - 2 - text.DisplayWidth(keys) // for the title and its padding
+			if tw := text.DisplayWidth(e.title); tw <= left {
+				item = e.title + strings.Repeat(" ", min(l.width, left)-tw) + "  " + keys
+			} else {
+				item = keys + "  " + e.title
+			}
+		}
+		l.Items = append(l.Items, item)
+		l.picked[item] = e
+	}
+}
+
+func (l *paletteList) Draw(f *screen.Frame) {
+	l.layout(f.Cols)
+	l.Picker.Draw(f)
+}
+
 // showPalette lists every action that trex can run, by title, with its keys,
 // and runs the one that the user picks.
 func (a *app) showPalette() {
-	entries := a.paletteEntries()
-	width := 0
-	for _, e := range entries {
-		width = max(width, len([]rune(e.title)))
-	}
 	keymap := a.keymaps
-	p := &keyList{Picker: widget.Picker{Title: "Commands"}, old: func() bool { return keymap != a.keymaps }}
-	picked := map[string]paletteEntry{}
-	// The picker is at most 92 columns wide, inside a margin of 4, with a
-	// marker of 2 before each line. In a narrow terminal the keys come right
-	// after the title, so the picker does not cut them for padding.
-	room := min(92, a.hostSize().Cols-4) - 2
-	for _, e := range entries {
-		keys := strings.Join(e.keys, ", ")
-		pad := min(width, room-2-len([]rune(keys)))
-		item := strings.TrimRight(fmt.Sprintf("%-*s  %s", pad, e.title, keys), " ")
-		p.Items = append(p.Items, item)
-		picked[item] = e
+	p := &paletteList{
+		keyList: keyList{Picker: widget.Picker{Title: "Commands"}, old: func() bool { return keymap != a.keymaps }},
+		entries: a.paletteEntries(),
 	}
+	for _, e := range p.entries {
+		p.width = max(p.width, text.DisplayWidth(e.title))
+	}
+	p.layout(a.hostSize().Cols) // Enter can come before the first draw
 	a.open(p, func(ok bool) {
 		if !ok {
 			return
 		}
-		e := picked[p.Choice()]
+		e := p.picked[p.Choice()]
 		switch {
 		case p.old(): // the list is old, so the user picks again
 			a.showPalette()

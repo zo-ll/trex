@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
@@ -40,7 +41,7 @@ func TestPalette(t *testing.T) {
 		},
 	})
 	actions["client.palette"].run(a, nil)
-	items := a.modal.w.(*keyList).Items
+	items := a.modal.w.(*paletteList).Items
 	titles := make([]string, len(items))
 	for i, item := range items {
 		titles[i] = strings.ToLower(strings.TrimSpace(item))
@@ -116,17 +117,47 @@ func TestPalette(t *testing.T) {
 	}
 }
 
-// In a narrow terminal the keys come right after the title, so the picker
-// does not cut them for padding.
-func TestPaletteKeysFitANarrowTerminal(t *testing.T) {
-	a, _ := testApp(t, twoPanes(), "left")
-	a.sizeHook = func() term.Size { return term.Size{Cols: 40, Rows: 20} }
-	a.applyKeymap(&rexapi.Keymap{Bindings: []rexapi.Binding{bind("alt+q p c c c", "pane.close")}})
+// The keys of a line are always whole: in a narrow terminal the padding goes
+// first, then the keys move before the title. A resize while the list is open lays out
+// the lines again, and Enter still runs the selected one.
+func TestPaletteKeysStayWhole(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	cols := 110
+	a.sizeHook = func() term.Size { return term.Size{Cols: cols, Rows: 20} }
+	lua := bind("alt+q t", forward)
+	lua.Source = "init.lua:6"
+	a.applyKeymap(&rexapi.Keymap{Bindings: []rexapi.Binding{bind("alt+q p c c c", "pane.close"), lua}})
 	actions["client.palette"].run(a, nil)
-	room := 40 - 4 - 2 // the margin of the picker, and the marker
-	for _, item := range a.modal.w.(*keyList).Items {
-		if strings.HasPrefix(item, "Close Pane") && (!strings.HasSuffix(item, "alt+q p c c c") || len([]rune(item)) > room) {
-			t.Errorf("%q does not fit in %d columns with its keys", item, room)
+	p := a.modal.w.(*paletteList)
+	check := func(cols int) {
+		t.Helper()
+		room := min(92, cols-4) - 2 // the margin of the picker, and the marker
+		for _, c := range []struct{ title, keys string }{
+			{"Close Pane", "alt+q p c c c"},
+			{"Lua function at init.lua:6", "alt+q t"},
+		} {
+			i := slices.IndexFunc(p.Items, func(s string) bool { return strings.Contains(s, c.title) })
+			if i < 0 {
+				t.Fatalf("%d columns: no line has the whole title %q: %q", cols, c.title, p.Items)
+			}
+			item := p.Items[i]
+			shown := string([]rune(item)[:min(room, len([]rune(item)))]) // what the picker shows
+			if !strings.Contains(shown, c.keys) {
+				t.Errorf("%d columns: %q shows %q, without the whole keys %q", cols, item, shown, c.keys)
+			}
 		}
+	}
+	check(110)
+	if wide := p.Items[slices.IndexFunc(p.Items, func(s string) bool { return strings.HasPrefix(s, "Close Pane") })]; !strings.HasPrefix(wide, "Close Pane    ") {
+		t.Errorf("no padding in a wide terminal: %q", wide)
+	}
+	for _, cols = range []int{40, 30} {
+		p.Draw(screen.NewFrame(cols, 20)) // a resize while the list is open
+		check(cols)
+	}
+	typeKeys(a, "close pane")
+	a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Name: input.KeyEnter}})
+	if got := methods(*log); got != "block.close" {
+		t.Errorf("Enter after a resize sent %q", got)
 	}
 }
