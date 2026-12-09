@@ -72,7 +72,7 @@ func (a *app) applyStyle(result any, err error) {
 		}
 	}
 	moved := false // a setting that changes where the panes are
-	for _, name := range []string{"status.position", "pane.boxes"} {
+	for _, name := range []string{"status.position", "pane.boxes", "pane.gaps"} {
 		moved = moved || s.Setting(name) != a.style().Setting(name)
 	}
 	a.st = s

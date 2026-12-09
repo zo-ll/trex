@@ -10,6 +10,7 @@ var builtin = map[string]entry{
 	"pane.connecting":         {kind: Plain, part: part(dim), doc: "The text of a pane that is not ready."},
 	"pane.inactive":           {kind: Plain, alone: true, doc: "Goes over the cells of each pane without the focus, when the window has more than one. What it does not set keeps the look of the cell. It takes nothing from pane.", example: `{ dim = true }`},
 	"pane.boxes":              {kind: Setting, values: []string{"false", "true"}, boolean: true, doc: "true: each pane has its own full frame, in the glyphs of pane.border. A pane too small for a frame has none."},
+	"pane.gaps":               {kind: Setting, values: []string{"false", "true"}, boolean: true, doc: "true: with pane.boxes, a blank column or row between the frames of two panes."},
 	"pane.title":              {kind: Setting, values: []string{"none", "program", "folder"}, doc: "The title in the top line of the frame of each pane, with pane.boxes: the program in the foreground, or the name of its folder."},
 	"pane.title.text":         {kind: Plain, part: part(fg(245)), doc: "The title of a pane."},
 	"pane.title.text.focused": {kind: Plain, part: part(fg("green"), bold), doc: "The title of the focused pane."},

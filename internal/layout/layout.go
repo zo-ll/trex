@@ -23,6 +23,11 @@ type Placed struct {
 	Framed  bool // the pane has its own frame on all four sides of R
 }
 
+// Options say how panes look in the tiled layer. Framed gives each pane its
+// own frame, if it has room for one. Gaps leaves a blank column and row
+// between two framed panes.
+type Options struct{ Framed, Gaps bool }
+
 // Box is the frame of a floating layer on the screen.
 type Box struct {
 	Layer int
@@ -35,13 +40,14 @@ type Box struct {
 // bounds, with its panes inside. A zoom in a floating layer shows only
 // that block, over the whole area, and so does a focused floating pane
 // that cannot be seen. Each pane gets a right and a bottom
-// border column or row, except at the edge of its area. With framed, each
+// border column or row, except at the edge of its area. With opt.Framed, each
 // pane of the tiled layer, and a pane that shows over the window, gets its
-// own frame instead, if it has room for one.
-func Place(w *rexapi.Window, W, H int, framed bool) ([]Placed, []Box) {
+// own frame instead, if it has room for one, and with opt.Gaps a blank
+// column and row before its neighbor.
+func Place(w *rexapi.Window, W, H int, opt Options) ([]Placed, []Box) {
 	whole, all := Rect{0, 0, W, H}, [4]float64{0, 0, 1, 1}
 	if z := w.ZoomedBlockID; z != "" && z != w.TiledZoomedBlockID {
-		return placeTiled([]rexapi.Leaf{{BlockID: z, Rect: all}}, whole, framed), nil
+		return placeTiled([]rexapi.Leaf{{BlockID: z, Rect: all}}, whole, opt), nil
 	}
 	var out []Placed
 	var boxes []Box
@@ -52,7 +58,7 @@ func Place(w *rexapi.Window, W, H int, framed bool) ([]Placed, []Box) {
 			if w.TiledZoomedBlockID != "" {
 				leaves = []rexapi.Leaf{{BlockID: w.TiledZoomedBlockID, Rect: all}}
 			}
-			out = append(out, placeTiled(leaves, whole, framed)...)
+			out = append(out, placeTiled(leaves, whole, opt)...)
 		case l.State == "minimized": // hidden
 		default: // floating, or a kind that this trex does not know
 			o := cells(l.Bounds, whole, all)
@@ -68,7 +74,7 @@ func Place(w *rexapi.Window, W, H int, framed bool) ([]Placed, []Box) {
 	// room at this size or layers in front cover it, shows over the
 	// window, as a zoom does.
 	if f := w.FocusedBlockID; f != "" && floats(w, f) && !InSight(out, boxes, f) {
-		return placeTiled([]rexapi.Leaf{{BlockID: f, Rect: all}}, whole, framed), nil
+		return placeTiled([]rexapi.Leaf{{BlockID: f, Rect: all}}, whole, opt), nil
 	}
 	return out, boxes
 }
@@ -125,15 +131,24 @@ func cells(f [4]float64, area Rect, frame [4]float64) Rect {
 
 // placeTiled places the leaves of the tiled layer in area, which is the
 // whole window, as trex always has: a pane keeps at least one cell, even
-// where its share rounds to none. With framed, a pane with room for a frame
-// and a cell inside it gets its own frame.
-func placeTiled(leaves []rexapi.Leaf, area Rect, framed bool) []Placed {
+// where its share rounds to none. With opt.Framed, a pane with room for a
+// frame and a cell inside it, after the gap of opt.Gaps, gets its own frame.
+func placeTiled(leaves []rexapi.Leaf, area Rect, opt Options) []Placed {
 	var out []Placed
 	for _, lf := range leaves {
 		outer := cells(lf.Rect, area, [4]float64{0, 0, 1, 1})
-		if framed && outer.W >= 3 && outer.H >= 3 {
-			r := Rect{outer.X + 1, outer.Y + 1, outer.W - 2, outer.H - 2}
-			out = append(out, Placed{BlockID: lf.BlockID, R: r, Outer: outer, Framed: true})
+		frame := outer
+		if opt.Gaps { // a blank column and row before the next pane
+			if frame.X+frame.W < area.X+area.W {
+				frame.W--
+			}
+			if frame.Y+frame.H < area.Y+area.H {
+				frame.H--
+			}
+		}
+		if opt.Framed && frame.W >= 3 && frame.H >= 3 {
+			r := Rect{frame.X + 1, frame.Y + 1, frame.W - 2, frame.H - 2}
+			out = append(out, Placed{BlockID: lf.BlockID, R: r, Outer: frame, Framed: true})
 			continue
 		}
 		cw, ch := outer.W, outer.H

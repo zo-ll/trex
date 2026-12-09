@@ -110,3 +110,36 @@ func TestZeroSizePaneKeepsTheFrameOfItsNeighbor(t *testing.T) {
 		t.Errorf("the top row of the neighbor is %q", top.String())
 	}
 }
+
+// With pane.gaps the cells between two frames are blank, each program gets
+// the size inside its frame, and a reload without it closes the gap.
+func TestPaneGaps(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	withRenderer(t, a)
+	a.relayout()
+	*log = nil
+	a.applyStyle(map[string]any{"pane.boxes": true, "pane.gaps": true}, nil)
+	left, _ := a.placedBlock("left")
+	right, _ := a.placedBlock("right")
+	gap := left.Outer.X + left.Outer.W
+	if right.Outer.X != gap+1 {
+		t.Fatalf("left %+v, right %+v: no gap of one column", left, right)
+	}
+	f := a.frame()
+	for y := 0; y < f.Rows-1; y++ {
+		if c := f.At(gap, y); c.Ch != "" {
+			t.Fatalf("gap cell %d,%d is %q", gap, y, c.Ch)
+		}
+	}
+	for _, s := range *log {
+		if s.method == "com.superlogical.terminal.resize" && s.payload["block_id"] == "left" {
+			if args := s.payload["args"].(map[string]any); args["columns"] != left.R.W {
+				t.Errorf("left got %v columns, want %d", args["columns"], left.R.W)
+			}
+		}
+	}
+	a.applyStyle(map[string]any{"pane.boxes": true}, nil)
+	if l, _ := a.placedBlock("left"); l.Outer.W != left.Outer.W+1 {
+		t.Errorf("after a reload without gaps the left frame is %d wide", l.Outer.W)
+	}
+}

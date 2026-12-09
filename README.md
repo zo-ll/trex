@@ -348,6 +348,8 @@ end }
 - `["pane.boxes"] = true` gives each pane its own full frame, also a zoomed pane
   and a pane alone in its window. `["pane.title"]` puts `program` or `folder`
   in the top line of each frame.
+- `["pane.gaps"] = true` leaves a blank column or row between two frames, so each
+  pane is a separate card.
 
 `trex --print-style` prints every name with its built-in value, as a
 `trex_style` action that you can put in the config file. `trex --check-style`
