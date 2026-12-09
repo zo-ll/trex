@@ -14,7 +14,8 @@ import (
 
 // trex passes desktop notifications on to the host terminal: those that a
 // program asks for, and one when a program such as an agent needs an answer, has
-// an error or is done. Only for a pane that is not in sight.
+// an error or is done. Only for a pane that is not in sight, and only from the
+// client that the user used last.
 
 // notices holds the notifications of the last noticeWindow, at most noticeLimit.
 type notices []notice
@@ -64,6 +65,15 @@ func (a *app) looksAt(id string) bool {
 	return layout.InSight(a.layout, a.boxes, id)
 }
 
+// usedElsewhere reports whether the user used another client last. All clients of
+// a session get its events, so each would notify. A client takes the panes that
+// it shows when the user works there (takeBack), so the owner of the focused
+// pane is the client that the user used last.
+func (a *app) usedElsewhere() bool {
+	b := a.focusedBlock()
+	return b != "" && a.otherOwner(b)
+}
+
 // notifyStatus tells the user about a new status of a program. old is the state
 // before, or "".
 func (a *app) notifyStatus(id, old string, r rexapi.StatusRecord) {
@@ -92,7 +102,7 @@ func (a *app) notifyProgram(id string, n rexapi.Notification) {
 func (a *app) notify(id string, asked bool, title, body string) {
 	w := a.windowOf(id)
 	body = plain(body, 300)
-	if w == nil || a.looksAt(id) || !a.notices.allow(id, asked, body, time.Now()) {
+	if w == nil || a.looksAt(id) || a.usedElsewhere() || !a.notices.allow(id, asked, body, time.Now()) {
 		return
 	}
 	n := slices.IndexFunc(a.view.Windows, func(o rexapi.Window) bool { return o.WindowID == w.WindowID }) + 1

@@ -150,3 +150,24 @@ func TestHostFocus(t *testing.T) {
 	focus(a, true)
 	check("left focus in")
 }
+
+// Each client of a session gets its events. Only the client that the user used
+// last, which owns the focused pane, sends a notification.
+func TestOnlyLastUsedClientNotifies(t *testing.T) {
+	for _, c := range []struct {
+		owner string
+		want  bool
+	}{
+		{"me", true},
+		{"", true}, // no client took the panes yet
+		{"other", false},
+	} {
+		a, _, out := notifyApp(t)
+		a.c = &rexapi.Control{ClientID: "me"}
+		a.view = ownedBy(a, c.owner)
+		report(a, "other", "desktop_notification", `{"title":"Build","body":"ok"}`)
+		if got := out.String() != ""; got != c.want {
+			t.Errorf("focused pane owned by %q: notified %v, want %v", c.owner, got, c.want)
+		}
+	}
+}
