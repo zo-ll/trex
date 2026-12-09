@@ -82,15 +82,6 @@ func TestRecoverSession(t *testing.T) {
 	}
 }
 
-// New shells must carry DOTFILES_NO_AUTO_TMUX=1: the user's bashrc then
-// skips attaching tmux inside a Rex pane (see their Dotfiles).
-func TestNewBlockOptsOutOfAutoTmux(t *testing.T) {
-	opts := NewShell("", nil)["block"].(map[string]any)["options"].(map[string]any)
-	if env := opts["env"].(map[string]any); env["DOTFILES_NO_AUTO_TMUX"] != "1" {
-		t.Fatalf("env = %v", env)
-	}
-}
-
 // A session that the user did not name gets the lowest free number from 0.
 func TestFreeNumber(t *testing.T) {
 	for _, c := range []struct {

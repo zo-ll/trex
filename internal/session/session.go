@@ -24,10 +24,9 @@ const ShellFlavor = "com.superlogical.terminal.shell"
 
 // NewShell is the layout node for a new shell, which starts in the folder cwd
 // and with the colors theme, as set_theme takes them. Empty ones are left to
-// the server. DOTFILES_NO_AUTO_TMUX stops the user's bashrc from attaching the
-// new shell to tmux.
+// the server.
 func NewShell(cwd string, theme map[string]any) map[string]any {
-	opts := map[string]any{"env": map[string]any{"DOTFILES_NO_AUTO_TMUX": "1"}}
+	opts := map[string]any{}
 	if cwd != "" {
 		opts["cwd"] = cwd
 	}

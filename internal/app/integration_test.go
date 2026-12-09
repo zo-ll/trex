@@ -293,8 +293,8 @@ rex.bind("alt+q>t", function(ctx) return true end)
 	}
 }
 
-// TestUserConfigBindsTrexActions checks the user's Rex config file, such
-// as the one in the Dotfiles repo, if there is one: a server reads it with
+// TestUserConfigBindsTrexActions checks the user's Rex config file, if
+// there is one: a server reads it with
 // no problems, and trex can perform each of its bindings: an action of trex, or
 // one that the file defines.
 func TestUserConfigBindsTrexActions(t *testing.T) {

@@ -64,9 +64,8 @@ and Zig: `zig cc` cross-compiles them.
 
 trex has no key bindings of its own. The keys come from the Rex config
 file, `~/.config/rex/init.lua`, which binds them to the trex actions
-below. With no config file, every key goes to the pane. An example is
-[the author's init.lua](https://github.com/zo-ll/Dotfiles/blob/master/rex/.config/rex/init.lua),
-which translates a tmux setup with `alt+q` as the prefix:
+below. With no config file, every key goes to the pane. This example
+translates a tmux setup with `alt+q` as the prefix:
 
 ```lua
 rex.bind("alt+h", "pane.focus", { direction = "left" })
