@@ -14,7 +14,7 @@ import (
 
 // trex passes desktop notifications on to the host terminal: those that a
 // program asks for, and one when a program such as an agent needs an answer, has
-// an error or is done. Only for a pane that the user does not look at.
+// an error or is done. Only for a pane that is not in sight.
 
 // notices holds the notifications of the last noticeWindow, at most noticeLimit.
 type notices []notice
@@ -56,9 +56,12 @@ func (a *app) tellFocus() {
 		"event": map[string]any{"type": "focus", "payload": map[string]any{"action": action}}})
 }
 
-// looksAt reports whether the user sees the block.
+// looksAt reports whether the user can see the block: its pane is in sight.
+// The host terminal can be on the screen also when it does not have the
+// focus, and it cannot tell whether other windows cover it (#48). Other
+// clients show the same window, which is part of the session.
 func (a *app) looksAt(id string) bool {
-	return !a.unfocused && layout.InSight(a.layout, a.boxes, id)
+	return layout.InSight(a.layout, a.boxes, id)
 }
 
 // notifyStatus tells the user about a new status of a program. old is the state

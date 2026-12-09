@@ -44,10 +44,14 @@ func TestNotifications(t *testing.T) {
 		{"asked for", func(a *app) { report(a, "other", "desktop_notification", `{"title":"Build","body":"ok"}`) }, "work 2:agent: Build;ok"},
 		{"without a title", func(a *app) { report(a, "other", "desktop_notification", `{"title":"","body":"ok"}`) }, "work 2:agent;ok"},
 		{"the user looks at it", func(a *app) { report(a, "right", "desktop_notification", `{"title":"Build","body":"ok"}`) }, ""},
-		{"the user left the terminal", func(a *app) {
+		{"the terminal lost the focus, but is on the screen", func(a *app) {
 			focus(a, false)
 			report(a, "right", "desktop_notification", `{"title":"Build","body":"ok"}`)
-		}, "work 1:one: Build;ok"},
+		}, ""},
+		{"the terminal lost the focus, and the pane is not in sight", func(a *app) {
+			focus(a, false)
+			report(a, "other", "desktop_notification", `{"title":"Build","body":"ok"}`)
+		}, "work 2:agent: Build;ok"},
 		{"the user came back", func(a *app) { focus(a, false); focus(a, true); setState(a, "left", "", "done", "") }, ""},
 		{"needs an answer", func(a *app) { setState(a, "other", "", "working", ""); setState(a, "other", "", "blocked", "May I?") }, "work 2:agent needs an answer;May I?"},
 		{"two different things", func(a *app) {
