@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
@@ -112,5 +113,20 @@ func TestPalette(t *testing.T) {
 	a.handleInput(enter)
 	if a.modal == nil || len(*log) != 0 {
 		t.Errorf("Enter in an old list sent %q", methods(*log))
+	}
+}
+
+// In a narrow terminal the keys come right after the title, so the picker
+// does not cut them for padding.
+func TestPaletteKeysFitANarrowTerminal(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.sizeHook = func() term.Size { return term.Size{Cols: 40, Rows: 20} }
+	a.applyKeymap(&rexapi.Keymap{Bindings: []rexapi.Binding{bind("alt+q p c c c", "pane.close")}})
+	actions["client.palette"].run(a, nil)
+	room := 40 - 4 - 2 // the margin of the picker, and the marker
+	for _, item := range a.modal.w.(*keyList).Items {
+		if strings.HasPrefix(item, "Close Pane") && (!strings.HasSuffix(item, "alt+q p c c c") || len([]rune(item)) > room) {
+			t.Errorf("%q does not fit in %d columns with its keys", item, room)
+		}
 	}
 }

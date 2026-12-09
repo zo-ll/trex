@@ -89,8 +89,14 @@ func (a *app) showPalette() {
 	keymap := a.keymaps
 	p := &keyList{Picker: widget.Picker{Title: "Commands"}, old: func() bool { return keymap != a.keymaps }}
 	picked := map[string]paletteEntry{}
+	// The picker is at most 92 columns wide, inside a margin of 4, with a
+	// marker of 2 before each line. In a narrow terminal the keys come right
+	// after the title, so the picker does not cut them for padding.
+	room := min(92, a.hostSize().Cols-4) - 2
 	for _, e := range entries {
-		item := strings.TrimRight(fmt.Sprintf("%-*s  %s", width, e.title, strings.Join(e.keys, ", ")), " ")
+		keys := strings.Join(e.keys, ", ")
+		pad := min(width, room-2-len([]rune(keys)))
+		item := strings.TrimRight(fmt.Sprintf("%-*s  %s", pad, e.title, keys), " ")
 		p.Items = append(p.Items, item)
 		picked[item] = e
 	}
