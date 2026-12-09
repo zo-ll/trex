@@ -343,7 +343,8 @@ end }
   problem shows on the status line.
 - `["pane.inactive"] = { dim = true }` changes the panes without the focus, when
   the window has more than one. What it does not set keeps the look of the cell,
-  so the programs keep their colors.
+  so the programs keep their colors, and it takes nothing from `pane`.
+  `fg = "default"` gives their text the default color of the terminal.
 
 `trex --print-style` prints every name with its built-in value, as a
 `trex_style` action that you can put in the config file. `trex --check-style`

@@ -41,6 +41,21 @@ func TestInactivePanes(t *testing.T) {
 		t.Errorf("the focused pane changed: %q", red)
 	}
 
+	// default resets the color of the program, and pane.inactive takes
+	// nothing from pane.
+	a.applyStyle(map[string]any{
+		"pane":          map[string]any{"fg": float64(240)},
+		"pane.inactive": map[string]any{"fg": "default"},
+	}, nil)
+	if red, plain := cell("right"); red != builtinRed+"\x1b[39m" || plain != builtinPlain+"\x1b[39m" {
+		t.Errorf("fg default, under pane fg 240: %q %q", red, plain)
+	}
+	a.applyStyle(map[string]any{"pane": map[string]any{"fg": float64(240)}}, nil)
+	if red, _ := cell("right"); red != builtinRed {
+		t.Errorf("pane fg 240 alone changed the pane without the focus: %q", red)
+	}
+	a.applyStyle(map[string]any{"pane.inactive": map[string]any{"dim": true}}, nil)
+
 	// A change of the focus moves the look.
 	a.view.Windows[0].FocusedBlockID = "right"
 	if red, _ := cell("left"); red != builtinRed+"\x1b[2m" {
