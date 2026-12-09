@@ -87,7 +87,7 @@ func (a *app) perform(b rexapi.Binding, keys []input.Key) {
 		a.mayChangeAll()
 		a.sendKey(keys[len(keys)-1], b.Keys[:len(b.Keys)-1])
 	default:
-		a.serverAction(b.Action, b.Args)
+		a.serverAction(b.Action, b.Args, "key")
 	}
 }
 
@@ -100,11 +100,11 @@ func (a *app) mayChangeAll() {
 }
 
 // serverAction runs an action of the config file or a block on the
-// focused block. A config file action may ask trex to perform its own
-// actions afterwards.
-func (a *app) serverAction(name string, args map[string]any) {
+// focused block. origin tells the action what ran it: key or palette. A
+// config file action may ask trex to perform its own actions afterwards.
+func (a *app) serverAction(name string, args map[string]any, origin string) {
 	a.mayChangeAll()
-	req := map[string]any{"action": name, "origin": "key", "session_id": a.sid}
+	req := map[string]any{"action": name, "origin": origin, "session_id": a.sid}
 	if args != nil {
 		req["args"] = args
 	}
