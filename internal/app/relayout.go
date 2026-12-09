@@ -9,7 +9,7 @@ func (a *app) relayout() {
 		return
 	}
 	size := a.hostSize()
-	W, H := size.Cols, size.Rows-1 // last row is the status line
+	W, H := size.Cols, a.paneRows(size.Rows)
 	if W < 2 || H < 2 {
 		return
 	}

@@ -106,6 +106,7 @@ Actions that `init.lua` can bind:
 | `client.mode.enter` | Enter Mode | `name`: the mode; `once`: leave it after one key, `false` if left out |
 | `client.mode.exit` | Exit Mode |  |
 | `client.mode.exit_all` | Exit All Modes |  |
+| `client.pass_keys` | Pass Keys to the Pane |  |
 | `client.tab.next` | Next Window |  |
 | `client.tab.previous` | Previous Window |  |
 | `copy.enter` | Copy Mode |  |
@@ -264,6 +265,29 @@ for example, `ctrl+shift+o` shows them and opens one.
 
 A session can be open in several clients. The panes have the size of the one
 that you used last: after a key or a click, trex takes them over.
+
+## trex on another machine
+
+You can run trex on another machine in a pane of your local trex, for example
+over ssh. Then two status lines show, and the local trex takes its keys. Bind a
+key to `client.pass_keys`:
+
+```lua
+rex.bind("f12", "client.pass_keys")
+```
+
+Press F12: the local status line hides, and every other key goes to the pane.
+Only the remote status line shows, with the remote marks. Press F12 again, and
+the local status line and keys come back. Only a single key works to end it,
+not a sequence such as `alt+q>p`.
+
+The remote trex shows its host before the session, such as `work:main`, in
+another color. Over ssh, it takes the host name. Some logins, such as one into
+WSL through Windows, do not pass `SSH_CONNECTION` on. Then set `TREX_HOST`:
+
+```sh
+ssh -t work 'wsl.exe -- bash -lc "TREX_HOST=work exec trex main"'
+```
 
 ## Colors
 

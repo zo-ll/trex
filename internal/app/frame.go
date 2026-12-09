@@ -122,7 +122,9 @@ func (a *app) frame() *screen.Frame {
 	if cursorLayer >= 0 && a.covered(cursorLayer, f.Cursor.X, f.Cursor.Y) {
 		f.Cursor.Visible = false
 	}
-	a.drawStatus(f)
+	if !a.passing {
+		a.drawStatus(f)
+	}
 	if len(a.pending) > 0 || a.modal != nil {
 		f.Cursor.Visible = false
 	}

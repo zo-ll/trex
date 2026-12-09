@@ -81,6 +81,7 @@ func Run(sock, label string) error {
 		laterCh:  make(chan func()),
 		quitting: make(chan struct{}),
 	}
+	a.host = remoteHost()
 	a.visitsFile = statePath("visits.json")
 	a.savedFile = statePath("sessions.json")
 	a.visited = loadVisits(a.visitsFile)

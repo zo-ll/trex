@@ -45,6 +45,7 @@ var actions = map[string]action{
 	"client.mode.exit":     {"Exit Mode", func(a *app, _ map[string]any) { a.exitMode() }},
 	"client.mode.exit_all": {"Exit All Modes", func(a *app, _ map[string]any) { a.exitAllModes() }},
 	"client.detach":        {"Detach", func(a *app, _ map[string]any) { a.quit = "detached" }},
+	"client.pass_keys":     {"Pass Keys to the Pane", func(a *app, _ map[string]any) { a.passKeys(!a.passing) }},
 }
 
 // actionArgs describes the arguments of the actions that take some, for
