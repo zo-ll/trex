@@ -62,8 +62,9 @@ func (a *app) setProcess(b *blockInfo, p *rexapi.Process) {
 	if p == nil {
 		return
 	}
-	if p.Cwd != "" {
+	if p.Cwd != "" && p.Cwd != b.cwd {
 		b.cwd = p.Cwd
+		a.dirty = true // a title can show it
 	}
 	if name := programName(p); name != "" && name != b.program {
 		b.program = name
