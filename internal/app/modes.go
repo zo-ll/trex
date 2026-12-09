@@ -210,7 +210,7 @@ func (a *app) resizePane(args map[string]any) {
 	}
 	size := a.hostSize()
 	for _, l := range w.Layers {
-		r, split := layout.MoveDivider(l.Layout, w.FocusedBlockID, dir, amount, size.Cols, size.Rows-1)
+		r, split := layout.MoveDivider(l.Layout, w.FocusedBlockID, dir, amount, size.Cols, a.paneRows(size.Rows))
 		if split == nil {
 			continue
 		}

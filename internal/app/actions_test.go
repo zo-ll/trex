@@ -68,6 +68,7 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"session.delete_saved", nil, ""},
 		{"copy.enter", nil, "copy mode"},
 		{"client.detach", nil, "quit detached"},
+		{"client.pass_keys", nil, ""}, // see TestPassKeys
 	}
 	tested := map[string]bool{}
 	for _, c := range cases {

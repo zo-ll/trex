@@ -18,6 +18,9 @@ func (a *app) drawStatus(f *screen.Frame) {
 	// the label is as readable as green text in any theme. The name of a
 	// mode takes the place of the session's, in another color.
 	label, labelSGR := " "+a.view.Label+" ", "\x1b[7;32m"
+	if a.host != "" { // a trex in a pane of another trex shows its own status line
+		label, labelSGR = " "+a.host+":"+a.view.Label+" ", "\x1b[7;35m"
+	}
 	mode := a.modeName()
 	if a.copy != nil {
 		mode = "copy" // it takes the keys before a key mode does

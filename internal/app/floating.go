@@ -107,7 +107,7 @@ func (a *app) floatingStep(dir string, amount float64) (i int, by, least float64
 	size := a.hostSize()
 	cells, smallest := size.Cols, minFloatingCols
 	if dir == "up" || dir == "down" {
-		i, cells, smallest = 1, size.Rows-1, minFloatingRows
+		i, cells, smallest = 1, a.paneRows(size.Rows), minFloatingRows
 	}
 	cell := 1 / float64(max(cells, 1))
 	by = max(amount/100, cell)
