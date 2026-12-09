@@ -94,23 +94,8 @@ func (a *app) frame() *screen.Frame {
 				drawBox(f, b.Outer, floating.Box(), floating.SGR)
 			}
 		}
-		for _, pl := range a.layout {
-			if pl.Layer == layer {
-				drawBorder(pl)
-			}
-		}
-		if pl, ok := a.placedBlock(focused); ok && pl.Layer == layer && (len(a.layout) > 1 || pl.Framed) {
-			if boxed {
-				highlightRing(f, pl.R, floating.Box(), a.look("floating.border.focused"))
-			} else {
-				highlightRing(f, pl.R, tiled.Box(), a.look("pane.border.focused"))
-			}
-		}
-		for _, pl := range a.layout {
-			if pl.Layer == layer && pl.Framed {
-				a.drawTitle(f, pl, pl.BlockID == focused)
-			}
-		}
+		// The panes first: a pane whose share rounds to no cell gets one of
+		// its neighbor, and the borders and titles after it keep theirs.
 		for _, pl := range a.layout {
 			if pl.Layer != layer {
 				continue
@@ -126,6 +111,23 @@ func (a *app) frame() *screen.Frame {
 			}
 			if a.copy != nil && !a.copy.mouse && a.copy.blockID == pl.BlockID && a.search.s != nil {
 				markMatches(f, pl.R, a.search.text, a.look("copy.match").SGR, wraps(p))
+			}
+		}
+		for _, pl := range a.layout {
+			if pl.Layer == layer {
+				drawBorder(pl)
+			}
+		}
+		if pl, ok := a.placedBlock(focused); ok && pl.Layer == layer && (len(a.layout) > 1 || pl.Framed) {
+			if boxed {
+				highlightRing(f, pl.R, floating.Box(), a.look("floating.border.focused"))
+			} else {
+				highlightRing(f, pl.R, tiled.Box(), a.look("pane.border.focused"))
+			}
+		}
+		for _, pl := range a.layout {
+			if pl.Layer == layer && pl.Framed {
+				a.drawTitle(f, pl, pl.BlockID == focused)
 			}
 		}
 	}

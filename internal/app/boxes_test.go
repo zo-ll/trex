@@ -3,6 +3,8 @@ package app
 import (
 	"strings"
 	"testing"
+
+	"github.com/zo-ll/trex/internal/rexapi"
 )
 
 // With pane.boxes each pane has its own frame, in the glyphs of pane.border,
@@ -76,5 +78,35 @@ func TestPaneBoxesAndTitles(t *testing.T) {
 	a.applyStyle(nil, nil)
 	if pl, _ := a.placedBlock("left"); pl.Framed || pl.R.X != 0 {
 		t.Errorf("after a reload without pane.boxes: %+v", pl)
+	}
+}
+
+// A pane whose share rounds to no row gets a cell of its neighbor, but the
+// neighbor keeps its frame and its title.
+func TestZeroSizePaneKeepsTheFrameOfItsNeighbor(t *testing.T) {
+	tiny := &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, Split: &rexapi.Split{
+		Direction: "vertical", Ratio: 0.001,
+		Before: &rexapi.Node{Rect: [4]float64{0, 0, 1, 0.001}, BlockID: "tiny"},
+		After:  &rexapi.Node{Rect: [4]float64{0, 0.001, 1, 0.999}, BlockID: "big"},
+	}}
+	a, _ := testApp(t, tiny, "big")
+	withRenderer(t, a)
+	p := testPane(t, "xxxxxxxxxxxxxxxxxxxx")
+	p.BlockID = "tiny"
+	a.panes["tiny"] = p
+	a.blocks["big"] = &blockInfo{program: "vim"}
+	a.relayout()
+	a.applyStyle(map[string]any{"pane.boxes": true, "pane.title": "program"}, nil)
+	big, _ := a.placedBlock("big")
+	if !big.Framed || big.Outer.Y != 0 {
+		t.Fatalf("big %+v", big)
+	}
+	f := a.frame()
+	var top strings.Builder
+	for x := 0; x < 12; x++ {
+		top.WriteString(f.At(x, 0).Ch)
+	}
+	if !strings.HasPrefix(top.String(), "┏━ vim ━") {
+		t.Errorf("the top row of the neighbor is %q", top.String())
 	}
 }
