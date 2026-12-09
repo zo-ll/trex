@@ -71,10 +71,7 @@ func (a *app) applyStyle(result any, err error) {
 			msg += fmt.Sprintf(" (+%d more)", n)
 		}
 	}
-	moved := false // a setting that changes where the panes are
-	for _, name := range []string{"status.position", "pane.boxes"} {
-		moved = moved || s.Setting(name) != a.style().Setting(name)
-	}
+	moved := s.Setting("status.position") != a.style().Setting("status.position")
 	a.st = s
 	a.lookRenderer()
 	for _, p := range a.panes {

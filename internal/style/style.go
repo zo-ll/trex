@@ -101,7 +101,6 @@ type entry struct {
 	part    Part
 	values  []string // of a setting; the first is the built-in one
 	alone   bool     // the part takes nothing from its parent
-	boolean bool     // the setting is true or false
 	doc     string
 	example string // an example value, for a part with no built-in value
 }
@@ -165,11 +164,6 @@ func (s *Style) set(name string, v any) error {
 	}
 	if e.kind == Setting {
 		str, _ := v.(string)
-		if b, ok := v.(bool); ok && e.boolean {
-			str = strconv.FormatBool(b)
-		} else if e.boolean {
-			return fmt.Errorf("%v is not true or false", v)
-		}
 		if !slices.Contains(e.values, str) {
 			return fmt.Errorf("%v is not one of %s", v, strings.Join(e.values, ", "))
 		}
@@ -354,9 +348,7 @@ func Lua() string {
 		e := builtin[name]
 		b.WriteString("    -- " + e.doc + "\n")
 		val := ""
-		if e.kind == Setting && e.boolean {
-			val = e.values[0]
-		} else if e.kind == Setting {
+		if e.kind == Setting {
 			val = lua(e.values[0])
 			b.WriteString("    -- One of: " + strings.Join(e.values, ", ") + ".\n")
 		} else {

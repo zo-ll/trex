@@ -26,7 +26,7 @@ func split(dir string, a, b string) *rexapi.Node {
 }
 
 func TestPlaceWindowSideBySide(t *testing.T) {
-	got, _ := Place(window(split("horizontal", "a", "b")), 80, 24, false)
+	got, _ := Place(window(split("horizontal", "a", "b")), 80, 24)
 	want := []Placed{
 		// a has a right border column at x 39; b reaches the edge.
 		{BlockID: "a", R: Rect{0, 0, 39, 24}, Outer: Rect{0, 0, 40, 24}},
@@ -38,7 +38,7 @@ func TestPlaceWindowSideBySide(t *testing.T) {
 }
 
 func TestPlaceWindowStacked(t *testing.T) {
-	got, _ := Place(window(split("vertical", "top", "bottom")), 80, 24, false)
+	got, _ := Place(window(split("vertical", "top", "bottom")), 80, 24)
 	want := []Placed{
 		{BlockID: "top", R: Rect{0, 0, 80, 11}, Outer: Rect{0, 0, 80, 12}},
 		{BlockID: "bottom", R: Rect{0, 12, 80, 12}, Outer: Rect{0, 12, 80, 12}},
@@ -52,7 +52,7 @@ func TestPlaceWindowStacked(t *testing.T) {
 func TestPlaceWindowZoomed(t *testing.T) {
 	w := window(split("horizontal", "a", "b"))
 	w.TiledZoomedBlockID = "b"
-	got, _ := Place(w, 80, 24, false)
+	got, _ := Place(w, 80, 24)
 	want := []Placed{{BlockID: "b", R: Rect{0, 0, 80, 24}, Outer: Rect{0, 0, 80, 24}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
@@ -76,7 +76,7 @@ func floatingWindow() *rexapi.Window {
 // Floating layers sit in a frame at their bounds, in front of the tiled
 // layer and in layer order. A minimized layer is not placed.
 func TestPlaceWindowFloating(t *testing.T) {
-	got, boxes := Place(floatingWindow(), 80, 24, false)
+	got, boxes := Place(floatingWindow(), 80, 24)
 	want := []Placed{
 		{BlockID: "t", R: Rect{0, 0, 80, 24}, Outer: Rect{0, 0, 80, 24}},
 		{BlockID: "a", R: Rect{9, 6, 18, 7}, Outer: Rect{9, 6, 19, 7}, Layer: 1},
@@ -91,7 +91,7 @@ func TestPlaceWindowFloating(t *testing.T) {
 	}
 	w := floatingWindow()
 	w.Layers[1].State = "minimized"
-	got, boxes = Place(w, 80, 24, false)
+	got, boxes = Place(w, 80, 24)
 	if len(got) != 2 || got[1].BlockID != "c" || len(boxes) != 1 {
 		t.Fatalf("with the first layer minimized: %+v %+v", got, boxes)
 	}
@@ -102,14 +102,14 @@ func TestPlaceWindowFloating(t *testing.T) {
 func TestPlaceWindowFloatingZoom(t *testing.T) {
 	w := floatingWindow()
 	w.ZoomedBlockID = "b"
-	got, boxes := Place(w, 80, 24, false)
+	got, boxes := Place(w, 80, 24)
 	if want := []Placed{{BlockID: "b", R: Rect{0, 0, 80, 24}, Outer: Rect{0, 0, 80, 24}}}; !reflect.DeepEqual(got, want) || boxes != nil {
 		t.Fatalf("floating zoom: %+v %+v", got, boxes)
 	}
 	w = floatingWindow()
 	w.Layers[0].Layout = split("horizontal", "t", "u")
 	w.TiledZoomedBlockID, w.ZoomedBlockID = "u", "u"
-	got, _ = Place(w, 80, 24, false)
+	got, _ = Place(w, 80, 24)
 	if len(got) != 4 || got[0].BlockID != "u" || got[0].R != (Rect{0, 0, 80, 24}) || got[3].BlockID != "c" {
 		t.Fatalf("tiled zoom behind the floating layers: %+v", got)
 	}
@@ -134,7 +134,7 @@ func smallSplitWindow() *rexapi.Window {
 func TestFloatingPanesStayInsideTheirFrame(t *testing.T) {
 	for W := 10; W <= 100; W++ {
 		for H := 4; H <= 40; H++ {
-			got, boxes := Place(smallSplitWindow(), W, H, false)
+			got, boxes := Place(smallSplitWindow(), W, H)
 			for _, pl := range got {
 				if pl.Layer == 0 {
 					continue
@@ -153,12 +153,12 @@ func TestFloatingPanesStayInsideTheirFrame(t *testing.T) {
 // for its floating layer's frame, it shows over the window, as a zoom.
 func TestFocusedPaneShowsWhenItsLayerHasNoRoom(t *testing.T) {
 	w := floatingWindow() // focus on "c"
-	got, boxes := Place(w, 80, 5, false)
+	got, boxes := Place(w, 80, 5)
 	if want := []Placed{{BlockID: "c", R: Rect{0, 0, 80, 5}, Outer: Rect{0, 0, 80, 5}}}; !reflect.DeepEqual(got, want) || boxes != nil {
 		t.Fatalf("focused pane in a layer with no room: %+v %+v", got, boxes)
 	}
 	w.FocusedBlockID = "t"
-	if got, _ = Place(w, 80, 5, false); len(got) != 1 || got[0].BlockID != "t" {
+	if got, _ = Place(w, 80, 5); len(got) != 1 || got[0].BlockID != "t" {
 		t.Fatalf("a placed focused pane needs no fallback: %+v", got)
 	}
 }
@@ -171,7 +171,7 @@ func TestThinTiledPaneKeepsItsRow(t *testing.T) {
 		Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, Split: &rexapi.Split{Direction: "vertical",
 			Before: &rexapi.Node{Rect: [4]float64{0, 0, 1, 0.06}, BlockID: "thin"},
 			After:  &rexapi.Node{Rect: [4]float64{0, 0.06, 1, 0.94}, BlockID: "main"}}}}}}
-	got, _ := Place(w, 80, 19, false) // an 80x20 host
+	got, _ := Place(w, 80, 19) // an 80x20 host
 	want := []Placed{
 		{BlockID: "thin", R: Rect{0, 0, 80, 1}, Outer: Rect{0, 0, 80, 1}},
 		{BlockID: "main", R: Rect{0, 1, 80, 18}, Outer: Rect{0, 1, 80, 18}},
@@ -189,7 +189,7 @@ func TestTiledSplitRoundingToZeroAsBefore(t *testing.T) {
 		Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, Split: &rexapi.Split{Direction: "vertical",
 			Before: &rexapi.Node{Rect: [4]float64{0, 0, 1, 0.02}, BlockID: "tiny"},
 			After:  &rexapi.Node{Rect: [4]float64{0, 0.02, 1, 0.98}, BlockID: "main"}}}}}}
-	got, _ := Place(w, 80, 19, false)
+	got, _ := Place(w, 80, 19)
 	want := []Placed{
 		{BlockID: "tiny", R: Rect{0, 0, 80, 1}, Outer: Rect{0, 0, 80, 0}},
 		{BlockID: "main", R: Rect{0, 0, 80, 19}, Outer: Rect{0, 0, 80, 19}},
@@ -207,46 +207,13 @@ func TestCoveredFocusedFloatShowsOverTheWindow(t *testing.T) {
 	w.Layers[2].Bounds = [4]float64{0, 0, 1, 1} // "c" covers the whole window
 	w.Layers[2].Layout.Rect = w.Layers[2].Bounds
 	w.FocusedBlockID = "a"
-	got, boxes := Place(w, 80, 24, false)
+	got, boxes := Place(w, 80, 24)
 	if want := []Placed{{BlockID: "a", R: Rect{0, 0, 80, 24}, Outer: Rect{0, 0, 80, 24}}}; !reflect.DeepEqual(got, want) || boxes != nil {
 		t.Fatalf("covered focused float: %+v %+v", got, boxes)
 	}
 	w = floatingWindow() // "c" covers part of "b" only
 	w.FocusedBlockID = "b"
-	if got, _ = Place(w, 80, 24, false); len(got) != 4 {
+	if got, _ = Place(w, 80, 24); len(got) != 4 {
 		t.Fatalf("a partly covered focused float needs no fallback: %+v", got)
-	}
-}
-
-// With framed, each tiled pane has its own frame on all four sides, also a
-// zoomed pane, and a pane with no room for one keeps the shared border.
-func TestPlaceFramed(t *testing.T) {
-	got, _ := Place(window(split("horizontal", "a", "b")), 80, 24, true)
-	want := []Placed{
-		{BlockID: "a", R: Rect{1, 1, 38, 22}, Outer: Rect{0, 0, 40, 24}, Framed: true},
-		{BlockID: "b", R: Rect{41, 1, 38, 22}, Outer: Rect{40, 0, 40, 24}, Framed: true},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v\nwant %+v", got, want)
-	}
-	w := window(split("horizontal", "a", "b"))
-	w.TiledZoomedBlockID = "b"
-	got, _ = Place(w, 80, 24, true)
-	if want := []Placed{{BlockID: "b", R: Rect{1, 1, 78, 22}, Outer: Rect{0, 0, 80, 24}, Framed: true}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("zoomed: got %+v\nwant %+v", got, want)
-	}
-	// 4 columns: each pane gets 2, too few for a frame and a cell.
-	got, _ = Place(window(split("horizontal", "a", "b")), 4, 24, true)
-	for _, pl := range got {
-		if pl.Framed {
-			t.Errorf("a pane %d columns wide has a frame", pl.Outer.W)
-		}
-	}
-	// A floating layer keeps its one frame.
-	got, _ = Place(floatingWindow(), 80, 24, true)
-	for _, pl := range got {
-		if pl.Layer > 0 && pl.Framed {
-			t.Errorf("floating pane %s has a second frame", pl.BlockID)
-		}
 	}
 }

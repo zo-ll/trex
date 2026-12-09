@@ -19,7 +19,7 @@ func (a *app) relayout() {
 		return
 	}
 	before := a.layout
-	a.layout, a.boxes = layout.Place(w, W, H, a.style().Setting("pane.boxes") == "true")
+	a.layout, a.boxes = layout.Place(w, W, H)
 	if top := a.paneTop(); top > 0 { // under the status line
 		for i := range a.layout {
 			a.layout[i].R.Y += top
