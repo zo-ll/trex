@@ -66,8 +66,8 @@ func TestParseAndInherit(t *testing.T) {
 	for name, want := range map[string]string{
 		"pane.border":         "\x1b[38;2;59;59;59m",
 		"pane.border.focused": "\x1b[3;38;5;2;100m",
-		"status.session":      "\x1b[39m", // default is a color: it resets one under it
-		"pane.connecting":     "\x1b[2m",  // pane is wrong, so nothing comes from it
+		"status.session":      "",
+		"pane.connecting":     "\x1b[2m", // pane is wrong, so nothing comes from it
 	} {
 		if got := s.Look(name).SGR; got != want {
 			t.Errorf("%s: SGR %q, want %q", name, got, want)

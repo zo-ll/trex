@@ -100,7 +100,6 @@ type entry struct {
 	kind    Kind
 	part    Part
 	values  []string // of a setting; the first is the built-in one
-	alone   bool     // the part takes nothing from its parent
 	doc     string
 	example string // an example value, for a part with no built-in value
 }
@@ -267,9 +266,6 @@ func (s *Style) Look(name string) Look {
 	var p Part
 	for n := name; n != ""; n = parent(n) {
 		p = p.under(s.parts[n])
-		if builtin[n].alone {
-			break
-		}
 	}
 	l := Look{SGR: p.sgr(), Reverse: p.Reverse != nil && *p.Reverse}
 	noReverse := p
@@ -322,10 +318,10 @@ func (p Part) sgr() string {
 			ps = append(ps, f.param)
 		}
 	}
-	if p.FG != nil { // default too: it can reset a color under it, as in pane.inactive
+	if p.FG != nil && p.FG.params != "39" {
 		ps = append(ps, p.FG.params)
 	}
-	if p.BG != nil {
+	if p.BG != nil && p.BG.params != "39" {
 		ps = append(ps, p.BG.bg())
 	}
 	if ps == nil {

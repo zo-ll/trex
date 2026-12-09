@@ -87,8 +87,6 @@ type app struct {
 	st            *style.Style           // the look; style() gives it
 	styleLoads    int                    // how many times trex asked for the style
 	styleMsg      string                 // the style's last notice on the status line
-	inactiveOver  string                 // the SGR of pane.inactive that inactiveSGR is for
-	inactiveSGR   map[string]string      // a cell's SGR with pane.inactive over it
 	msg           string
 	quit          string
 

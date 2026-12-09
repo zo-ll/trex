@@ -111,9 +111,6 @@ func (a *app) frame() *screen.Frame {
 				continue
 			}
 			a.renderer.Draw(f, p, pl.R, pl.BlockID == focused, &f.Cursor)
-			if pl.BlockID != focused && len(a.layout) > 1 {
-				a.overInactive(f, pl.R)
-			}
 			if a.copy != nil && !a.copy.mouse && a.copy.blockID == pl.BlockID && a.search.s != nil {
 				markMatches(f, pl.R, a.search.text, a.look("copy.match").SGR, wraps(p))
 			}
@@ -178,30 +175,4 @@ func highlightRing(f *screen.Frame, r layout.Rect, g screen.BoxGlyphs, focused s
 // boxGlyphs returns the glyphs of a line set in a fixed order.
 func boxGlyphs(g screen.BoxGlyphs) []string {
 	return []string{g.Horizontal, g.Vertical, g.TopLeft, g.TopRight, g.BottomLeft, g.BottomRight, g.LeftJoin, g.RightJoin}
-}
-
-// overInactive gives the cells at r the look of pane.inactive, over their
-// own: what the part does not set keeps the look of the cell.
-func (a *app) overInactive(f *screen.Frame, r layout.Rect) {
-	over := a.look("pane.inactive").SGR
-	if over == "" {
-		return
-	}
-	if a.inactiveOver != over || len(a.inactiveSGR) > 4096 {
-		a.inactiveOver, a.inactiveSGR = over, map[string]string{}
-	}
-	for y := r.Y; y < r.Y+r.H; y++ {
-		for x := r.X; x < r.X+r.W; x++ {
-			c := f.At(x, y)
-			if c == nil || c.Cont {
-				continue
-			}
-			sgr, ok := a.inactiveSGR[c.SGR]
-			if !ok {
-				sgr = c.SGR + over
-				a.inactiveSGR[c.SGR] = sgr
-			}
-			c.SGR = sgr
-		}
-	}
 }
