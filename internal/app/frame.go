@@ -2,6 +2,7 @@ package app
 
 import (
 	"io"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -62,6 +63,10 @@ func (a *app) frame() *screen.Frame {
 	tiled, floating := a.look("pane.border"), a.look("floating.border")
 	drawBorder := func(pl layout.Placed) {
 		o, g, sgr := pl.Outer, tiled.Box(), tiled.SGR
+		if pl.Framed {
+			f.Box(o.X, o.Y, o.W, o.H, g, sgr)
+			return
+		}
 		if pl.R.W < o.W { // right border
 			for y := o.Y; y < o.Y+o.H; y++ {
 				f.Set(o.X+o.W-1, y, screen.Cell{Ch: g.Vertical, SGR: sgr})
@@ -89,18 +94,8 @@ func (a *app) frame() *screen.Frame {
 				drawBox(f, b.Outer, floating.Box(), floating.SGR)
 			}
 		}
-		for _, pl := range a.layout {
-			if pl.Layer == layer {
-				drawBorder(pl)
-			}
-		}
-		if pl, ok := a.placedBlock(focused); ok && pl.Layer == layer && len(a.layout) > 1 {
-			if boxed {
-				highlightRing(f, pl.R, floating.Box(), a.look("floating.border.focused"))
-			} else {
-				highlightRing(f, pl.R, tiled.Box(), a.look("pane.border.focused"))
-			}
-		}
+		// The panes first: a pane whose share rounds to no cell gets one of
+		// its neighbor, and the borders and titles after it keep theirs.
 		for _, pl := range a.layout {
 			if pl.Layer != layer {
 				continue
@@ -116,6 +111,23 @@ func (a *app) frame() *screen.Frame {
 			}
 			if a.copy != nil && !a.copy.mouse && a.copy.blockID == pl.BlockID && a.search.s != nil {
 				markMatches(f, pl.R, a.search.text, a.look("copy.match").SGR, wraps(p))
+			}
+		}
+		for _, pl := range a.layout {
+			if pl.Layer == layer {
+				drawBorder(pl)
+			}
+		}
+		if pl, ok := a.placedBlock(focused); ok && pl.Layer == layer && (len(a.layout) > 1 || pl.Framed) {
+			if boxed {
+				highlightRing(f, pl.R, floating.Box(), a.look("floating.border.focused"))
+			} else {
+				highlightRing(f, pl.R, tiled.Box(), a.look("pane.border.focused"))
+			}
+		}
+		for _, pl := range a.layout {
+			if pl.Layer == layer && pl.Framed {
+				a.drawTitle(f, pl, pl.BlockID == focused)
 			}
 		}
 	}
@@ -204,4 +216,32 @@ func (a *app) overInactive(f *screen.Frame, r layout.Rect) {
 			c.SGR = sgr
 		}
 	}
+}
+
+// drawTitle writes the title of a pane with its own frame in the top line of
+// the frame, as pane.title says: none, the program in the foreground, or the
+// name of its folder.
+func (a *app) drawTitle(f *screen.Frame, pl layout.Placed, focused bool) {
+	b := a.blocks[pl.BlockID]
+	if b == nil {
+		return
+	}
+	title := ""
+	switch a.style().Setting("pane.title") {
+	case "program":
+		title = b.program
+	case "folder":
+		if title = path.Base(b.cwd); b.cwd == "" {
+			title = ""
+		}
+	}
+	if title == "" {
+		return
+	}
+	look := a.look("pane.title.text")
+	if focused {
+		look = a.look("pane.title.text.focused")
+	}
+	o := pl.Outer
+	textUpTo(f, o.X+2, o.Y, o.X+o.W-2, " "+title+" ", look.SGR)
 }

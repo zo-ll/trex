@@ -67,7 +67,7 @@ func TestMoveDividerLeavesRoom(t *testing.T) {
 				setRects(n, [4]float64{0, 0, 1, 1})
 			}
 		}
-		placed, _ := Place(w, 80, 23)
+		placed, _ := Place(w, 80, 23, false)
 		used := map[int]string{}
 		for _, pl := range placed {
 			for y := pl.R.Y; y < pl.R.Y+pl.R.H; y++ {
