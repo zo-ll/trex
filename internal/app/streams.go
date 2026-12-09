@@ -28,7 +28,8 @@ type paneMsg struct {
 	err     error
 }
 
-// openPane starts a stream worker for a block. Tests see it as a send.
+// openPane starts a stream worker for a block of the session that trex
+// shows now. Tests see it as a send.
 func (a *app) openPane(blockID string) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.workers++
@@ -37,13 +38,14 @@ func (a *app) openPane(blockID string) {
 		a.sendHook("data.connect", map[string]any{"block_id": blockID})
 		return
 	}
-	go a.streamPane(ctx, cancel, blockID, a.workers)
+	go a.streamPane(ctx, cancel, a.sid, blockID, a.workers)
 }
 
 // streamPane opens a block's data stream and copies it to the main loop.
 // When the stream drops, it opens a new one, which starts with a fresh
 // snapshot; it stops when the stream ends for good or the pane goes away.
-func (a *app) streamPane(ctx context.Context, cancel func(), blockID string, worker int) {
+// sid is the session of the block: a.sid belongs to the main loop.
+func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string, worker int) {
 	var mu sync.Mutex
 	var cur *rexapi.Stream
 	stop := func() {
@@ -62,7 +64,7 @@ func (a *app) streamPane(ctx context.Context, cancel func(), blockID string, wor
 		}
 		c := a.control()
 		if err := c.Call(cctx, "data.connect", map[string]any{
-			"session_id": a.sid, "block_id": blockID,
+			"session_id": sid, "block_id": blockID,
 			"data_ref_id": "terminal", "subprotocol": "rex.data.terminal.v1",
 		}, &tk); err != nil {
 			return nil, err
@@ -137,6 +139,14 @@ func (a *app) handlePane(m paneMsg) {
 		return
 	}
 	if m.err != nil {
+		if current {
+			// The stream ended for good. If the block is still there, the
+			// next view opens its pane again.
+			p.Close()
+			delete(a.panes, m.blockID)
+			delete(a.owned, m.blockID)
+			a.dirty = true
+		}
 		if pendingHere {
 			delete(a.opening, m.blockID)
 			if a.ctx.Err() == nil {

@@ -114,6 +114,12 @@ func (a *app) applyView(v *rexapi.View) {
 	old := a.view
 	a.view, a.taking = v, nil
 	if len(v.Windows) == 0 {
+		// trex leaves this session, and the server then ends the streams of
+		// its panes. The next session can show the same blocks again (#46).
+		if a.copy != nil {
+			a.exitCopy()
+		}
+		a.closePanes(nil)
 		a.sessionEnded("session has no windows")
 		return
 	}

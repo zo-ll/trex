@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -136,6 +137,29 @@ func TestPendingOpenCancelledWhenBlockLeaves(t *testing.T) {
 	}
 	if _, ok := a.panes["right"]; ok {
 		t.Error("removed block got a pane")
+	}
+}
+
+// When the stream of a pane ends for good, the pane goes, and the next view
+// opens it again if its block is still there (#46). The end of a worker that
+// a newer one replaced changes nothing.
+func TestEndedStreamOpensAgain(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	p := a.panes["right"]
+	p.Worker = 3
+	a.handlePane(paneMsg{blockID: "right", worker: 2, err: errors.New("old worker")})
+	if a.panes["right"] != p {
+		t.Fatal("the end of an old worker closed the pane")
+	}
+	a.handlePane(paneMsg{blockID: "right", worker: 3, err: errors.New("block not found")})
+	if _, ok := a.panes["right"]; ok {
+		t.Fatal("trex keeps a pane whose stream ended")
+	}
+	*log = nil
+	v := *a.view
+	a.applyView(&v)
+	if n := count(*log, "data.connect"); n != 1 {
+		t.Errorf("the next view opened %d streams, want 1", n)
 	}
 }
 
