@@ -104,7 +104,7 @@ func (a *app) searchText(width int) string {
 		}
 		from -= n
 	}
-	return sign + string(t[from:]) + "▏"
+	return sign + string(t[from:]) + a.look("copy.search.cursor").Glyphs
 }
 
 // find moves the copy cursor to the next match, or with other in the other
@@ -184,14 +184,10 @@ func (a *app) closeSearch() {
 	a.search.s, a.search.term, a.search.typing = nil, nil, false
 }
 
-// matchSGR marks the matches: the text in the color of the background, so it is
-// readable in any theme.
-const matchSGR = "\x1b[0;7;33m"
-
 // markMatches marks the matches in the cells at r. It finds them in what the
 // user sees, so a match over two rows has no mark. wraps reports whether the line
 // in a row goes on in the next one.
-func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int) bool) {
+func markMatches(f *screen.Frame, r layout.Rect, find, sgr string, wraps func(row int) bool) {
 	find = lowerASCII(find)
 	if find == "" {
 		return
@@ -234,7 +230,7 @@ func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int
 			}
 			from += i
 			for x := cells[from]; x <= cells[from+len(find)-1]; x++ {
-				f.At(x, y).SGR = matchSGR
+				f.At(x, y).SGR = sgr
 			}
 			from += len(find)
 		}

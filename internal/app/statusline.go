@@ -9,24 +9,24 @@ import (
 )
 
 func (a *app) drawStatus(f *screen.Frame) {
-	y := f.Rows - 1
-	base := "\x1b[38;5;245m"
+	y := a.statusRow(f.Rows)
+	base := a.look("status").SGR
 	for x := 0; x < f.Cols; x++ {
 		f.Set(x, y, screen.Cell{SGR: base})
 	}
 	// Reverse video takes the text color from the host's background, so
 	// the label is as readable as green text in any theme. The name of a
 	// mode takes the place of the session's, in another color.
-	label, labelSGR := " "+a.view.Label+" ", "\x1b[7;32m"
+	label, labelSGR := " "+a.view.Label+" ", a.look("status.session").SGR
 	if a.host != "" { // a trex in a pane of another trex shows its own status line
-		label, labelSGR = " "+a.host+":"+a.view.Label+" ", "\x1b[7;35m"
+		label, labelSGR = " "+a.host+":"+a.view.Label+" ", a.look("status.session.remote").SGR
 	}
 	mode := a.modeName()
 	if a.copy != nil {
 		mode = "copy" // it takes the keys before a key mode does
 	}
 	if mode != "" {
-		label, labelSGR = " "+mode+" ", "\x1b[7;33m"
+		label, labelSGR = " "+mode+" ", a.look("status.mode").SGR
 	}
 	// The right side gets its space first, so a long window list cannot
 	// push it off a narrow screen. The indicators (mode, reconnect state,
@@ -62,17 +62,19 @@ func (a *app) drawStatus(f *screen.Frame) {
 	limit := f.Cols
 	if right != "" {
 		start := max(0, f.Cols-text.DisplayWidth(right)-1)
-		f.Text(start, y, right, "\x1b[33m")
+		f.Text(start, y, right, a.look("status.notice").SGR)
 		limit = start - 1
 	}
 	x := textUpTo(f, 0, y, limit, label, labelSGR)
-	x = textUpTo(f, x, y, limit, "│ ", base)
+	sep := a.look("status.separator")
+	x = textUpTo(f, x, y, limit, sep.Glyphs, sep.SGR)
 	for i, w := range a.view.Windows {
 		name := a.windowName(&w)
-		sgr, num := base, fmt.Sprintf(" %d:", i+1)
+		win := a.look("status.window")
 		if w.WindowID == a.view.ActiveWindowID {
-			sgr, num = "\x1b[1;37m", " •"+num
+			win = a.look("status.window.focused")
 		}
+		sgr, num := win.SGR, win.Glyphs+fmt.Sprintf(" %d:", i+1)
 		// A label and its marks fit as one: the label is cut first, so a
 		// whole label never shows without its marks. Marks need their
 		// window number: where the number does not fit with them, the

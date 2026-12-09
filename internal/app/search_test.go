@@ -8,7 +8,11 @@ import (
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/pane"
+	"github.com/zo-ll/trex/internal/style"
 )
+
+// matchSGR is the look of a match in the built-in style.
+var matchSGR = style.Builtin().Look("copy.match").SGR
 
 // lineAt returns the text of the line at the copy cursor, from the cursor on.
 func lineAt(t *testing.T, a *app) string {
@@ -134,7 +138,7 @@ func TestMarkMatches(t *testing.T) {
 	f := screen.NewFrame(20, 2)
 	f.Text(0, 0, "x Foo漢foo é FOO", "")
 	f.Text(0, 1, "foo", "")
-	markMatches(f, layout.Rect{X: 2, Y: 0, W: 18, H: 1}, "foO", noWrap)
+	markMatches(f, layout.Rect{X: 2, Y: 0, W: 18, H: 1}, "foO", matchSGR, noWrap)
 	got := ""
 	for x := range 20 {
 		if f.At(x, 0).SGR == matchSGR {
@@ -144,12 +148,12 @@ func TestMarkMatches(t *testing.T) {
 	if got != "FoofooFOO" || f.At(0, 1).SGR != "" {
 		t.Errorf("marked %q", got)
 	}
-	markMatches(f, layout.Rect{W: 20, H: 2}, "漢", noWrap)
+	markMatches(f, layout.Rect{W: 20, H: 2}, "漢", matchSGR, noWrap)
 	if f.At(5, 0).SGR != matchSGR {
 		t.Error("a wide character has no mark")
 	}
 	for _, text := range []string{"", strings.Repeat("y", 50)} {
-		markMatches(f, layout.Rect{W: 20, H: 2}, text, noWrap)
+		markMatches(f, layout.Rect{W: 20, H: 2}, text, matchSGR, noWrap)
 	}
 }
 
@@ -190,12 +194,12 @@ func TestResizeWhileTyping(t *testing.T) {
 func TestNoMarkAfterTheLine(t *testing.T) {
 	f := screen.NewFrame(10, 1)
 	f.Text(0, 0, "end", "")
-	markMatches(f, layout.Rect{W: 10, H: 1}, "end ", noWrap)
+	markMatches(f, layout.Rect{W: 10, H: 1}, "end ", matchSGR, noWrap)
 	if f.At(0, 0).SGR != "" {
 		t.Error("marked text that the search does not find")
 	}
 	f.Text(5, 0, "x", "")
-	markMatches(f, layout.Rect{W: 10, H: 1}, "end  x", noWrap)
+	markMatches(f, layout.Rect{W: 10, H: 1}, "end  x", matchSGR, noWrap)
 	if f.At(0, 0).SGR != matchSGR {
 		t.Error("no mark over a gap in the line")
 	}
@@ -245,7 +249,7 @@ func TestMarksAgreeWithSearch(t *testing.T) {
 		marked := false
 		a.renderer = r
 		f := a.frame()
-		for y := range f.Rows {
+		for y := range f.Rows - 1 { // the status line can have the same look
 			for x := range f.Cols {
 				marked = marked || f.At(x, y).SGR == matchSGR
 			}

@@ -184,3 +184,48 @@ func TestDrawLinks(t *testing.T) {
 		t.Errorf("links %q, want %q", got, want)
 	}
 }
+
+// A new look of the selection shows after Reread, also in rows that did not
+// change since the last draw.
+func TestSelectionTakesANewLookAfterReread(t *testing.T) {
+	d, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	term, err := libghostty.NewTerminal(libghostty.WithSize(20, 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.VTWrite([]byte("selected text"))
+	p := &Pane{Term: term}
+	if p.rs, err = libghostty.NewRenderState(); err != nil {
+		t.Fatal(err)
+	}
+	defer p.rs.Close()
+	a, _ := term.GridRef(libghostty.Point{Tag: libghostty.PointTagScreen, X: 0, Y: 0})
+	b, _ := term.GridRef(libghostty.Point{Tag: libghostty.PointTagScreen, X: 7, Y: 0})
+	if err := term.SetSelection(&libghostty.Selection{Start: *a, End: *b}); err != nil {
+		t.Fatal(err)
+	}
+	r := layout.Rect{W: 20, H: 3}
+	draw := func() string {
+		f := screen.NewFrame(20, 3)
+		var cur screen.Cursor
+		d.Draw(f, p, r, true, &cur)
+		return f.At(0, 0).SGR
+	}
+	d.SetLooks("", "\x1b[31m", true)
+	if got := draw(); got != "\x1b[31m\x1b[7m" {
+		t.Fatalf("first look %q", got)
+	}
+	d.SetLooks("", "\x1b[34m", false)
+	if got := draw(); got != "\x1b[31m\x1b[7m" {
+		t.Fatalf("before Reread the row is the same: %q", got)
+	}
+	p.Reread()
+	if got := draw(); got != "\x1b[34m" {
+		t.Errorf("after Reread: %q, want the new look without the flip", got)
+	}
+}

@@ -89,6 +89,7 @@ func Run(sock, label string) error {
 		return err
 	}
 	defer a.renderer.Close()
+	a.lookRenderer()
 	defer func() {
 		// Close the pane streams together: each close may wait up to a
 		// second for the server. The terminal is restored by now.
