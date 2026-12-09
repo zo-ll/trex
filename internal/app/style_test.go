@@ -20,7 +20,7 @@ import (
 // which is how it works and not a look.
 func TestNoStyleInTheDrawCode(t *testing.T) {
 	sgr := regexp.MustCompile(`\x1b\[[0-9;:]*m`)
-	glyph := regexp.MustCompile(`[\x{2500}-\x{257F}\x{2800}-\x{28FF}•✗✓]`)
+	glyph := regexp.MustCompile(`[\x{2500}-\x{259F}\x{2800}-\x{28FF}•✗✓]`)
 	allowed := map[string]bool{"\x1b[0m": true, "\x1b[7m": true, "\x1b[27m": true}
 	var files []string
 	for _, dir := range []string{".", "../pane"} {

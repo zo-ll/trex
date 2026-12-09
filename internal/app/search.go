@@ -104,7 +104,7 @@ func (a *app) searchText(width int) string {
 		}
 		from -= n
 	}
-	return sign + string(t[from:]) + "▏"
+	return sign + string(t[from:]) + a.look("copy.search.cursor").Glyphs
 }
 
 // find moves the copy cursor to the next match, or with other in the other

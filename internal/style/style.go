@@ -180,10 +180,10 @@ func (s *Style) set(name string, v any) error {
 			errs = append(errs, key+": "+err.Error())
 		}
 	}
-	s.parts[name] = p
-	if errs != nil {
+	if errs != nil { // the whole entry keeps its built-in value
 		return fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
+	s.parts[name] = p
 	return nil
 }
 

@@ -74,6 +74,9 @@ func (a *app) applyStyle(result any, err error) {
 	moved := s.Setting("status.position") != a.style().Setting("status.position")
 	a.st = s
 	a.lookRenderer()
+	for _, p := range a.panes {
+		p.Reread() // the rows hold the look of the selection
+	}
 	a.prev = nil // every cell may change
 	a.dirty = true
 	if moved {

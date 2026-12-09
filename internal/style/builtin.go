@@ -29,9 +29,10 @@ var builtin = map[string]entry{
 	"status.mark.bell":      {kind: Glyphs, part: part(fg("yellow"), bold, glyphs("!")), doc: "A bell rang."},
 	"status.mark.activity":  {kind: Glyphs, part: part(fg("yellow"), glyphs("#")), doc: "New output."},
 
-	"copy":           {kind: Plain, doc: "Every part of copy mode.", example: `{ bold = true }`},
-	"copy.match":     {kind: Plain, part: part(fg("yellow"), reverse), doc: "A search match."},
-	"copy.selection": {kind: Plain, part: part(reverse), doc: "The selection. reverse flips the reverse video of each cell, so it also shows on reverse text."},
+	"copy":               {kind: Plain, doc: "Every part of copy mode.", example: `{ bold = true }`},
+	"copy.match":         {kind: Plain, part: part(fg("yellow"), reverse), doc: "A search match."},
+	"copy.selection":     {kind: Plain, part: part(reverse), doc: "The selection. reverse flips the reverse video of each cell, so it also shows on reverse text."},
+	"copy.search.cursor": {kind: Glyphs, part: part(glyphs("▏")), doc: "The cursor after the search that you type, on the status line: only its glyphs count, in the look of status.notice."},
 
 	"modal":                 {kind: Plain, doc: "Every part of the lists, prompts and questions.", example: `{ bg = 235 }`},
 	"modal.border":          {kind: Lines, part: part(glyphs("─│┌┐└┘")), doc: "The box. Lines: horizontal, vertical, top left, top right, bottom left, bottom right."},

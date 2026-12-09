@@ -104,14 +104,16 @@ func TestParseErrors(t *testing.T) {
 		"copy.match":          {map[string]any{"colour": "red"}, "copy.match: colour: no such property"},
 		"modal.text":          {map[string]any{"fg": float64(256)}, "modal.text: fg: 256 is not a color number"},
 		"status.position":     {"left", "status.position: left is not one of bottom, top"},
+		"status.session":      {map[string]any{"fg": "rose", "bold": true}, `status.session: fg: "rose" is not a color`},
 	}
 	for name, c := range cases {
 		s, errs := Parse(map[string]any{name: c.v})
 		if len(errs) != 1 || !strings.HasPrefix(errs[0].Error(), c.want) {
 			t.Errorf("%s: errors %v, want %q", name, errs, c.want)
 		}
-		if name == "pane.border" && s.Look(name).SGR != Builtin().Look(name).SGR {
-			t.Errorf("a bad color changed %s", name)
+		// The whole entry keeps its built-in value, also its good properties.
+		if e, ok := builtin[name]; ok && e.kind != Setting && s.Look(name) != Builtin().Look(name) {
+			t.Errorf("a bad entry changed %s: %+v", name, s.Look(name))
 		}
 	}
 }

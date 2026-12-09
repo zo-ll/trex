@@ -101,7 +101,7 @@ type Renderer struct {
 
 // SetLooks sets the look of the text of a pane that is not ready, and of the
 // selection: its SGR, and whether it flips the reverse video of each cell.
-// A selection shows the new look in a row when the row changes.
+// A pane shows the new look of its selection after Pane.Reread.
 func (d *Renderer) SetLooks(connecting, selection string, flip bool) {
 	if d != nil {
 		d.connecting, d.selection, d.flip = connecting, selection, flip
@@ -144,6 +144,12 @@ func (d *Renderer) Close() {
 func (d *Renderer) update(p *Pane) error {
 	if err := p.rs.Update(p.Term); err != nil {
 		return err
+	}
+	if p.reread {
+		if err := p.rs.SetDirty(libghostty.RenderStateDirtyFull); err != nil {
+			return err
+		}
+		p.reread = false
 	}
 	if err := p.rs.RowIterator(d.ri); err != nil {
 		return err
