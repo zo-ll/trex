@@ -7,7 +7,7 @@ import (
 	"go.mitchellh.com/libghostty"
 )
 
-func testPane(t testing.TB, setup string) *pane.Pane {
+func testPane(t *testing.T, setup string) *pane.Pane {
 	t.Helper()
 	term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24))
 	if err != nil {
