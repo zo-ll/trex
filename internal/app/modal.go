@@ -27,6 +27,7 @@ type modal struct {
 // A mouse selection ends, and the press that trex kept is forgotten, so
 // its release over the modal does not leave trex in copy mode.
 func (a *app) open(w dialog, done func(ok bool)) {
+	lookOf(w)
 	if a.copy != nil && a.copy.mouse {
 		a.exitCopy()
 	}
@@ -98,4 +99,32 @@ func (a *app) later(work func(ctx context.Context, c *rexapi.Control) func()) {
 		case <-a.ctx.Done():
 		}
 	}()
+}
+
+// dialogLook is the look of the dialogs. tide has none of its own, so trex
+// gives this one, the look that tide had before.
+var dialogLook = widget.Style{
+	Border: screen.BoxGlyphs{
+		Horizontal: "─", Vertical: "│",
+		TopLeft: "┌", TopRight: "┐", BottomLeft: "└", BottomRight: "┘",
+	},
+	Marker:         "  ",
+	SelectedMarker: "> ",
+	SelectedSGR:    "\x1b[7m",
+}
+
+// lookOf gives a dialog the look of trex.
+func lookOf(w dialog) {
+	switch w := w.(type) {
+	case *widget.Picker:
+		w.Style = dialogLook
+	case *widget.Prompt:
+		w.Style = dialogLook
+	case *widget.Confirm:
+		w.Style = dialogLook
+	case *keyList:
+		w.Style = dialogLook
+	case *paletteList:
+		w.Style = dialogLook
+	}
 }

@@ -263,12 +263,14 @@ rex.bind("alt+q>h", "client.keys")
 
 ## Command palette
 
-`client.palette` lists all actions that trex can run, by name, with their keys:
-the actions of trex, the actions of your config file (`rex.action`), and those of the
-panes, such as Reset Terminal. An action without a key is in the list too. An action
-that needs arguments, such as `pane.focus`, is in the list once for each of its
-bindings, such as Focus Pane (left). Type to filter the list. Enter runs the selected
-action, and Escape closes the list.
+`client.palette` searches all actions that trex can run: the actions of trex, the
+actions of your config file (`rex.action`), and those of the panes, such as Reset
+Terminal. It opens empty. Type a few letters of an action, in order: it suggests the
+best matches first, with their keys, such as Split Pane for `spl` or Rename Window for
+`rnw`. The keys count too, so `alt+q p` finds the actions with those keys. An action
+without a key is in the search too. An action that needs arguments, such as
+`pane.focus`, is in it once for each of its bindings, such as Focus Pane (left). Enter
+runs the selected action, and Escape closes the palette.
 
 ```lua
 rex.bind("alt+q>c>l", "client.palette")

@@ -2,8 +2,10 @@ package app
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/text"
@@ -128,7 +130,7 @@ func (l *paletteList) Draw(f *screen.Frame) {
 func (a *app) showPalette() {
 	keymap := a.keymaps
 	p := &paletteList{
-		keyList: keyList{Picker: widget.Picker{Title: "Commands"}, old: func() bool { return keymap != a.keymaps }},
+		keyList: keyList{Picker: widget.Picker{Title: "Commands", Match: fuzzyMatch}, old: func() bool { return keymap != a.keymaps }},
 		entries: a.paletteEntries(),
 	}
 	for _, e := range p.entries {
@@ -152,4 +154,80 @@ func (a *app) showPalette() {
 			a.serverAction(e.run.Action, e.run.Args, "palette")
 		}
 	})
+}
+
+// maxSuggestions is how many actions the palette suggests at most.
+const maxSuggestions = 10
+
+// fuzzyMatch returns the palette lines that have the letters of query in the
+// same order, the best first, and nothing for an empty query. Spaces in the
+// query do not count, so "alt+q p" finds the keys alt+q p n.
+func fuzzyMatch(query string, items []string) []string {
+	q := []rune(strings.ToLower(strings.ReplaceAll(query, " ", "")))
+	if len(q) == 0 {
+		return nil
+	}
+	type match struct {
+		item         string
+		score, order int
+	}
+	var found []match
+	for i, item := range items {
+		if score, ok := fuzzyScore(q, []rune(strings.ToLower(item))); ok {
+			found = append(found, match{item, score, i})
+		}
+	}
+	slices.SortStableFunc(found, func(x, y match) int { return cmp.Or(cmp.Compare(y.score, x.score), cmp.Compare(x.order, y.order)) })
+	var out []string
+	for _, m := range found[:min(len(found), maxSuggestions)] {
+		out = append(out, m.item)
+	}
+	return out
+}
+
+// fuzzyScore reports whether the letters of q are in s in the same order, and
+// how well, with the best choice of places: a letter at the start of a word,
+// or right after the letter before it, counts more, and a letter far after
+// the one before it counts less.
+func fuzzyScore(q, s []rune) (best int, ok bool) {
+	const none = math.MinInt
+	word := func(at int) int {
+		if at == 0 || !unicode.IsLetter(s[at-1]) && !unicode.IsDigit(s[at-1]) {
+			return 4 // the start of a word
+		}
+		return 0
+	}
+	// prev[at] is the best score of the letters so far, with the last one at at.
+	prev := make([]int, len(s))
+	for at := range s {
+		prev[at] = none
+		if s[at] == q[0] {
+			prev[at] = 1 + word(at)
+		}
+	}
+	for _, r := range q[1:] {
+		next := make([]int, len(s))
+		for at := range s {
+			next[at] = none
+			if s[at] != r {
+				continue
+			}
+			for before := range at {
+				if prev[before] == none {
+					continue
+				}
+				score := prev[before] + 1 + word(at) - (at-before-1)/4
+				if before == at-1 {
+					score += 3 // right after the letter before it
+				}
+				next[at] = max(next[at], score)
+			}
+		}
+		prev = next
+	}
+	best = none
+	for _, score := range prev {
+		best = max(best, score)
+	}
+	return best, best != none
 }
