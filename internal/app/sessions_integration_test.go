@@ -103,3 +103,29 @@ func TestDestroyPickedSession(t *testing.T) {
 		t.Error("the shown session still runs")
 	}
 }
+
+// A new session without a name gets the lowest free number from 0.
+func TestNewSessionGetsNumber(t *testing.T) {
+	s := newStackServer(t)
+	a := s.a
+	a.laterCh = make(chan func())
+	for _, want := range []string{"0", "1"} {
+		old := a.sid
+		a.newSession()
+		if a.modal == nil {
+			t.Fatal("no prompt")
+		}
+		a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Name: input.KeyEnter}})
+		for deadline := time.After(10 * time.Second); a.sid == old; {
+			select {
+			case f := <-a.laterCh:
+				f()
+			case <-deadline:
+				t.Fatalf("no new session, notice %q", a.msg)
+			}
+		}
+		if id, err := labeled(a.ctx, a.c, want); err != nil || id != a.sid {
+			t.Fatalf("the new session is not %q: %q, %v", want, id, err)
+		}
+	}
+}

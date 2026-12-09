@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -78,10 +79,14 @@ func Pick(ctx context.Context, c *rexapi.Control, label string) (string, error) 
 			return s.SessionID, nil
 		}
 	}
-	req := map[string]any{"initial_windows": []any{map[string]any{"layout": NewShell("", nil)}}}
-	if label != "" {
-		req["label"] = label
+	if label == "" {
+		var labels []string
+		for _, s := range list.Sessions {
+			labels = append(labels, s.Label)
+		}
+		label = FreeNumber(labels)
 	}
+	req := map[string]any{"label": label, "initial_windows": []any{map[string]any{"layout": NewShell("", nil)}}}
 	var created struct {
 		SessionID string `json:"session_id"`
 	}
@@ -89,6 +94,33 @@ func Pick(ctx context.Context, c *rexapi.Control, label string) (string, error) 
 		return "", fmt.Errorf("create session: %w", err)
 	}
 	return created.SessionID, nil
+}
+
+// NumberName returns FreeNumber for the sessions on the server.
+func NumberName(ctx context.Context, c Caller) (string, error) {
+	var list struct {
+		Sessions []struct {
+			Label string `json:"label"`
+		} `json:"sessions"`
+	}
+	if err := c.Call(ctx, "session.list", map[string]any{}, &list); err != nil {
+		return "", err
+	}
+	var labels []string
+	for _, s := range list.Sessions {
+		labels = append(labels, s.Label)
+	}
+	return FreeNumber(labels), nil
+}
+
+// FreeNumber is the name for a new session that the user did not name: the
+// lowest number from 0 that no session has as its label, as in tmux.
+func FreeNumber(labels []string) string {
+	n := 0
+	for slices.Contains(labels, strconv.Itoa(n)) {
+		n++
+	}
+	return strconv.Itoa(n)
 }
 
 // Caller sends a request to the server and waits for the answer.
