@@ -65,15 +65,6 @@ func (a *app) looksAt(id string) bool {
 	return layout.InSight(a.layout, a.boxes, id)
 }
 
-// usedElsewhere reports whether the user used another client last. All clients of
-// a session get its events, so each would notify. A client takes the panes that
-// it shows when the user works there (takeBack), so the owner of the focused
-// pane is the client that the user used last.
-func (a *app) usedElsewhere() bool {
-	b := a.focusedBlock()
-	return b != "" && a.otherOwner(b)
-}
-
 // notifyStatus tells the user about a new status of a program. old is the state
 // before, or "".
 func (a *app) notifyStatus(id, old string, r rexapi.StatusRecord) {
@@ -102,7 +93,7 @@ func (a *app) notifyProgram(id string, n rexapi.Notification) {
 func (a *app) notify(id string, asked bool, title, body string) {
 	w := a.windowOf(id)
 	body = plain(body, 300)
-	if w == nil || a.looksAt(id) || a.usedElsewhere() || !a.notices.allow(id, asked, body, time.Now()) {
+	if w == nil || a.looksAt(id) || !a.notices.allow(id, asked, body, time.Now()) {
 		return
 	}
 	n := slices.IndexFunc(a.view.Windows, func(o rexapi.Window) bool { return o.WindowID == w.WindowID }) + 1
@@ -110,7 +101,8 @@ func (a *app) notify(id string, asked bool, title, body string) {
 	if asked && title != "" {
 		place += ":"
 	}
-	_ = term.Notify(a.out, plain(place+" "+title, 100), body)
+	title = plain(place+" "+title, 100)
+	a.ifUsedLast(func() { _ = term.Notify(a.out, title, body) })
 }
 
 // allow reports whether a notification of a block can come now, and counts it.

@@ -94,6 +94,7 @@ type app struct {
 	stacks    map[string]*stack // the windows with the master and stack layout
 	unfocused bool              // the host terminal does not have the focus
 	passing   bool              // client.pass_keys: keys go to the pane, and the status line hides
+	usedAt    time.Time         // the last key, paste or click of the user here
 	host      string            // the machine that trex runs on, if the user is remote
 	notices   notices
 	closed    []*closedPane // for an undo, the last one at the end

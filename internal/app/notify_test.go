@@ -151,23 +151,49 @@ func TestHostFocus(t *testing.T) {
 	check("left focus in")
 }
 
-// Each client of a session gets its events. Only the client that the user used
-// last, which owns the focused pane, sends a notification.
-func TestOnlyLastUsedClientNotifies(t *testing.T) {
+// Of the trex clients on a session, only the one that the user used last
+// notifies. -1 is never used; ties go to the lowest client ID.
+func TestUsedLast(t *testing.T) {
 	for _, c := range []struct {
-		owner string
-		want  bool
+		name   string
+		idle   int64
+		others map[string]int64
+		want   bool
 	}{
-		{"me", true},
-		{"", true}, // no client took the panes yet
-		{"other", false},
+		{"alone", -1, nil, true},
+		{"used more recently", 100, map[string]int64{"a": 5000}, true},
+		{"the other more recently", 5000, map[string]int64{"a": 100}, false},
+		{"a new trex that the user did not use", -1, map[string]int64{"z": 100}, false},
+		{"the used one, beside a new one", 100, map[string]int64{"z": -1}, true},
+		{"none used, lowest ID", -1, map[string]int64{"z": -1}, true},
+		{"none used, higher ID", -1, map[string]int64{"a": -1}, false},
 	} {
-		a, _, out := notifyApp(t)
-		a.c = &rexapi.Control{ClientID: "me"}
-		a.view = ownedBy(a, c.owner)
-		report(a, "other", "desktop_notification", `{"title":"Build","body":"ok"}`)
-		if got := out.String() != ""; got != c.want {
-			t.Errorf("focused pane owned by %q: notified %v, want %v", c.owner, got, c.want)
+		if got := usedLast("m", c.idle, c.others); got != c.want {
+			t.Errorf("%s: usedLast = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// trex answers another trex with the time since the user used it, but only
+// for its own session. A key counts as use.
+func TestAnswerIdle(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	ask := func(sid string) map[string]any {
+		*log = nil
+		a.performRequested([]byte(`{"call_id":"c1","action":"client.idle","session_id":"` + sid + `"}`))
+		if len(*log) != 1 || (*log)[0].method != "client.reply" {
+			t.Fatalf("sent %v", *log)
+		}
+		return (*log)[0].payload
+	}
+	if r := ask(a.sid); r["result"] != int64(-1) {
+		t.Errorf("before any key: %v", r)
+	}
+	a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Rune: 'x'}})
+	if r := ask(a.sid); r["result"] == nil || r["result"].(int64) < 0 {
+		t.Errorf("after a key: %v", r)
+	}
+	if r := ask("session:other"); r["error"] == nil {
+		t.Errorf("another session: %v", r)
 	}
 }

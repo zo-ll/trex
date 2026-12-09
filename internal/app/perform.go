@@ -16,6 +16,14 @@ func (a *app) performRequested(payload json.RawMessage) {
 	if json.Unmarshal(payload, &r) != nil || r.CallID == "" {
 		return
 	}
+	if r.Action == idleAction { // another trex asks, to send each notification once
+		if r.SessionID != a.sid {
+			a.reply(r.CallID, "refused", "trex shows another session")
+			return
+		}
+		a.replyResult(r.CallID, a.idleMillis())
+		return
+	}
 	act, ok := actions[r.Action]
 	p := r.Requester.Principal
 	switch {
@@ -41,6 +49,15 @@ func (a *app) reply(callID, code, message string) {
 	if code != "" {
 		req = map[string]any{"call_id": callID, "error": map[string]any{"code": code, "message": message}}
 	}
+	a.sendReply(req)
+}
+
+// replyResult answers a request event with a result.
+func (a *app) replyResult(callID string, result any) {
+	a.sendReply(map[string]any{"call_id": callID, "result": result})
+}
+
+func (a *app) sendReply(req map[string]any) {
 	if a.sendHook != nil {
 		a.sendHook("client.reply", req)
 		return

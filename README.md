@@ -222,9 +222,11 @@ rex.bind("alt+q>u", "session.undo_close")
 
 trex shows a desktop notification when a program asks for one (OSC 9 or OSC 777),
 and when a program that reports its status (OSC 7501), such as an agent, needs an
-answer, has an error or is done. It does so for the panes of the session that you do
-not look at: they are in another window, or your terminal does not have the focus.
-At most 5 come in 30 seconds.
+answer, has an error or is done. It does so only for the panes of the session that are
+not in sight, for example in another window. A pane in sight gives none, also when your
+terminal does not have the focus.
+At most 5 come in 30 seconds. With several trex clients on one session, only the one
+that you used last (a key, a paste or a click) sends them.
 
 The host terminal must know OSC 777. foot shows none while it has the focus. To get
 them for other windows of trex then too, set this in `foot.ini`:
