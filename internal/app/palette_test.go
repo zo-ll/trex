@@ -8,6 +8,7 @@ import (
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/term"
+	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
@@ -159,5 +160,75 @@ func TestPaletteKeysStayWhole(t *testing.T) {
 	a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Name: input.KeyEnter}})
 	if got := methods(*log); got != "block.close" {
 		t.Errorf("Enter after a resize sent %q", got)
+	}
+}
+
+// The palette opens with no list. While the user types, it suggests the
+// actions that have the letters in the same order, the best first, also by
+// their keys, and at most maxSuggestions.
+func TestPaletteFuzzySearch(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	a.applyKeymap(&rexapi.Keymap{Bindings: []rexapi.Binding{bind("alt+q p n", "pane.split")}})
+	actions["client.palette"].run(a, nil)
+	p := a.modal.w.(*paletteList)
+	f := screen.NewFrame(100, 30)
+	a.modal.w.Draw(f)
+	drawn := ""
+	for y := range f.Rows {
+		for x := range f.Cols {
+			drawn += f.At(x, y).Ch
+		}
+	}
+	if strings.Contains(drawn, "Pane") || p.Choice() != "" {
+		t.Fatalf("the palette shows a list at the start: %q", drawn)
+	}
+	first := func(query string) string {
+		got := fuzzyMatch(query, p.Items)
+		if len(got) > maxSuggestions {
+			t.Errorf("%q: %d suggestions", query, len(got))
+		}
+		if len(got) == 0 {
+			return ""
+		}
+		return strings.Fields(got[0])[0] + " " + strings.Fields(got[0])[1]
+	}
+	for query, want := range map[string]string{
+		"spl":     "Split Pane",
+		"rnw":     "Rename Window…",
+		"zoom":    "Zoom Pane",
+		"alt+q p": "Split Pane",
+		"nw":      "New Window",
+		"xqz":     "",
+	} {
+		if got := first(query); got != want {
+			t.Errorf("%q: first suggestion %q, want %q", query, got, want)
+		}
+	}
+	if got := fuzzyMatch("e", p.Items); len(got) != maxSuggestions {
+		t.Errorf("a query that matches all: %d suggestions, want %d", len(got), maxSuggestions)
+	}
+	typeKeys(a, "spl")
+	a.handleInput(input.Event{Kind: input.EventKey, Key: input.Key{Name: input.KeyEnter}})
+	if got := methods(*log); got != "session.new_split" {
+		t.Errorf("Enter after spl sent %q", got)
+	}
+}
+
+// Every dialog gets the look of trex: tide has none of its own.
+func TestDialogsHaveTheLookOfTrex(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	for _, w := range []dialog{&widget.Picker{}, widget.NewPrompt("t", "", ""), &widget.Confirm{}, &keyList{}, &paletteList{}} {
+		a.open(w, func(bool) {})
+		f := screen.NewFrame(40, 12)
+		w.Draw(f)
+		corner := false
+		for y := range f.Rows {
+			for x := range f.Cols {
+				corner = corner || f.At(x, y).Ch == "┌"
+			}
+		}
+		if !corner {
+			t.Errorf("%T has no box", w)
+		}
 	}
 }
