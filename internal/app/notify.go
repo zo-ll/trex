@@ -14,7 +14,8 @@ import (
 
 // trex passes desktop notifications on to the host terminal: those that a
 // program asks for, and one when a program such as an agent needs an answer, has
-// an error or is done. Only for a pane that is not in sight.
+// an error or is done. Only for a pane that is not in sight, and only from the
+// client that the user used last.
 
 // notices holds the notifications of the last noticeWindow, at most noticeLimit.
 type notices []notice
@@ -100,7 +101,8 @@ func (a *app) notify(id string, asked bool, title, body string) {
 	if asked && title != "" {
 		place += ":"
 	}
-	_ = term.Notify(a.out, plain(place+" "+title, 100), body)
+	title = plain(place+" "+title, 100)
+	a.ifUsedLast(func() { _ = term.Notify(a.out, title, body) })
 }
 
 // allow reports whether a notification of a block can come now, and counts it.
