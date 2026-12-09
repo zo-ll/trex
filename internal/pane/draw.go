@@ -93,6 +93,19 @@ type Renderer struct {
 	// A style is a number that has a meaning only near its row.
 	plain, styled map[uint64]cell
 	text          []byte // scratch space for the text of a cell
+	// The look of the text of a pane that is not ready, and of the selection:
+	// its SGR, and whether it flips the reverse video of each cell.
+	connecting, selection string
+	flip                  bool
+}
+
+// SetLooks sets the look of the text of a pane that is not ready, and of the
+// selection: its SGR, and whether it flips the reverse video of each cell.
+// A selection shows the new look in a row when the row changes.
+func (d *Renderer) SetLooks(connecting, selection string, flip bool) {
+	if d != nil {
+		d.connecting, d.selection, d.flip = connecting, selection, flip
+	}
 }
 
 // cell is a cell as it looks without a selection.
@@ -117,7 +130,7 @@ func NewRenderer() (*Renderer, error) {
 		ri.Close()
 		return nil, err
 	}
-	return &Renderer{ri: ri, rc: rc, plain: map[uint64]cell{}, styled: map[uint64]cell{}}, nil
+	return &Renderer{ri: ri, rc: rc, plain: map[uint64]cell{}, styled: map[uint64]cell{}, flip: true}, nil
 }
 
 // Close frees the state in libghostty.
@@ -185,11 +198,12 @@ func (d *Renderer) readRow(p *Pane, y int, row []screen.Cell) ([]screen.Cell, er
 			}
 		}
 		if sel != nil && x >= int(sel.StartX) && x <= int(sel.EndX) && !c.spacer {
-			// The selection flips inverse video, so it also shows on
-			// text that is already inverse.
-			if c.inverse {
+			// A selection that flips inverse video also shows on text
+			// that is already inverse.
+			c.SGR += d.selection
+			if d.flip && c.inverse {
 				c.SGR += "\x1b[27m"
-			} else {
+			} else if d.flip {
 				c.SGR += "\x1b[7m"
 			}
 		}
@@ -265,7 +279,7 @@ func (d *Renderer) readCell(x int, v uint64) (c cell, err error) {
 // Draw draws pane p at r. For the focused pane, it sets cur to its cursor.
 func (d *Renderer) Draw(f *screen.Frame, p *Pane, r layout.Rect, focused bool, cur *screen.Cursor) {
 	if !p.Ready() {
-		f.Text(r.X, r.Y, "connecting…", "\x1b[2m")
+		f.Text(r.X, r.Y, "connecting…", d.connecting)
 		return
 	}
 	if err := d.update(p); err != nil {

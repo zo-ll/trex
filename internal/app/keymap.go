@@ -163,6 +163,7 @@ func keymapRequest() map[string]any {
 // it fails, the keys keep the bindings they have: none at start, so every
 // key goes to the pane.
 func (a *app) loadKeymap() {
+	a.loadStyle()
 	req := keymapRequest()
 	if a.sendHook != nil {
 		a.sendHook("client.keymap", req)

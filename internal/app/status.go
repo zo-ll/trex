@@ -236,26 +236,32 @@ func (a *app) programState(w *rexapi.Window) string {
 // mark is a marker after a window's label on the status line.
 type mark struct{ text, sgr string }
 
+// mark returns the marker of a state, such as error, as the style gives it.
+func (a *app) mark(state string) mark {
+	l := a.look("status.mark." + state)
+	return mark{l.Glyphs, l.SGR}
+}
+
 // windowMarks returns the markers after window w's label: its program
 // status, then a bell (!) and activity (#) since the user was last there.
 func (a *app) windowMarks(w *rexapi.Window) []mark {
 	var ms []mark
 	switch a.programState(w) {
 	case "blocked":
-		ms = append(ms, mark{"?", "\x1b[1;31m"})
+		ms = append(ms, a.mark("blocked"))
 	case "error":
-		ms = append(ms, mark{"✗", "\x1b[1;31m"})
+		ms = append(ms, a.mark("error"))
 	case "working":
-		ms = append(ms, mark{"…", "\x1b[36m"})
+		ms = append(ms, a.mark("working"))
 	case "done":
-		ms = append(ms, mark{"✓", "\x1b[1;32m"})
+		ms = append(ms, a.mark("done"))
 	}
 	m := a.marks[w.WindowID]
 	if m.bell {
-		ms = append(ms, mark{"!", "\x1b[1;33m"})
+		ms = append(ms, a.mark("bell"))
 	}
 	if m.activity {
-		ms = append(ms, mark{"#", "\x1b[33m"})
+		ms = append(ms, a.mark("activity"))
 	}
 	return ms
 }
