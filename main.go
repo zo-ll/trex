@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/zo-ll/trex/internal/app"
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -13,6 +14,13 @@ import (
 )
 
 func main() {
+	// Most work of trex runs on one main loop. More threads only wake up and
+	// look for work after each read: with the events of all sessions, that
+	// cost more CPU than it saved, and it made trex no faster. A GOMAXPROCS
+	// in the environment still decides.
+	if os.Getenv("GOMAXPROCS") == "" {
+		runtime.GOMAXPROCS(1)
+	}
 	sock := flag.String("S", rexapi.DefaultSocket(), "Rex server socket")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
