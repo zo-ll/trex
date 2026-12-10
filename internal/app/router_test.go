@@ -120,3 +120,23 @@ func TestHasRoutes(t *testing.T) {
 		}
 	}
 }
+
+// trex forgets a block that closed in another session, and makes no state for
+// a session that it knows nothing about.
+func TestForgetBlockOfOtherSession(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	other := a.session("session:other")
+	other.block("b1")
+	other.block("b2")
+	closed := func(sid, block string) {
+		a.handleEvent(rexapi.Event{SessionID: sid, Type: "block_closed", Payload: []byte(`{"block_id":"` + block + `"}`)})
+	}
+	closed("session:other", "b1")
+	if _, ok := other.blocks["b1"]; ok || len(other.blocks) != 1 {
+		t.Fatalf("blocks %v, want only b2", other.blocks)
+	}
+	closed("session:new", "b3")
+	if _, ok := a.sessions["session:new"]; ok {
+		t.Fatal("a closed block made a state for its session")
+	}
+}

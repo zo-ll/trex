@@ -42,7 +42,7 @@ var routes = map[string][]route{
 	"client_prompt_requested":  {{scopeClient, func(a *app, ev event) { a.promptRequested(ev.Payload) }}},
 	"session_view_changed":     {{scopeServer, (*app).viewChanged}},
 	"session_destroyed":        {{scopeServer, (*app).sessionDestroyed}},
-	"block_closed":             {{scopeShown, (*app).blockClosed}},
+	"block_closed":             {{scopeShown, (*app).blockClosed}, {scopeServer, (*app).forgetBlock}},
 
 	"block_event:clipboard_written":      {{scopeShown, func(a *app, ev event) { a.clipboardWritten(ev.block) }}},
 	"block_event:bell":                   {{scopeShown, statusRoute}},
@@ -128,5 +128,17 @@ func (a *app) blockClosed(ev event) {
 	}
 	if json.Unmarshal(ev.Payload, &p) == nil {
 		a.forgetMouseFor(p.BlockID)
+	}
+}
+
+// forgetBlock forgets a block that closed in a session that trex does not
+// show. For the shown session, trackView forgets the blocks that leave the
+// view.
+func (a *app) forgetBlock(ev event) {
+	var p struct {
+		BlockID string `json:"block_id"`
+	}
+	if s := a.sessions[ev.SessionID]; s != nil && ev.SessionID != a.sid && json.Unmarshal(ev.Payload, &p) == nil {
+		delete(s.blocks, p.BlockID)
 	}
 }
