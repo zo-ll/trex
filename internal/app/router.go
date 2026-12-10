@@ -54,18 +54,31 @@ var routes = map[string][]route{
 
 func statusRoute(a *app, ev event) { a.handleStatusEvent(ev.block) }
 
-// handleEvent gives an event of the server to its routes. Block events of
+// routed returns an event with its contents, and its routes. Block events of
 // other creators than the terminal have no routes.
-func (a *app) handleEvent(e rexapi.Event) {
+func routed(e rexapi.Event) (event, []route) {
 	ev := event{Event: e}
 	key := e.Type
 	if e.Type == "block_event" {
 		if json.Unmarshal(e.Payload, &ev.block) != nil || ev.block.Creator != rexapi.TerminalCreator {
-			return
+			return ev, nil
 		}
 		key += ":" + ev.block.Name
 	}
-	for _, r := range routes[key] {
+	return ev, routes[key]
+}
+
+// hasRoutes reports whether trex uses an event. The control connection drops
+// the other events before its buffer.
+func hasRoutes(e rexapi.Event) bool {
+	_, rs := routed(e)
+	return len(rs) > 0
+}
+
+// handleEvent gives an event of the server to its routes.
+func (a *app) handleEvent(e rexapi.Event) {
+	ev, rs := routed(e)
+	for _, r := range rs {
 		if r.scope == scopeShown && e.SessionID != a.sid {
 			continue
 		}

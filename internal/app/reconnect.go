@@ -44,6 +44,7 @@ func (a *app) startReconnect() {
 		newClient := false
 		for {
 			if c, err := session.Dial(a.ctx, a.sock, token, false); err == nil {
+				c.SetFilter(hasRoutes)
 				newClient = newClient || !c.Resumed
 				ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 				v, gone, err := session.Recover(ctx, c, a.sid, newClient)

@@ -100,3 +100,23 @@ func TestLeaveSessionForgetsItsState(t *testing.T) {
 		t.Fatalf("marks %v, blocks %v, revision %d", old.marks, old.blocks, old.revision)
 	}
 }
+
+// The control connection keeps only the events that have a route.
+func TestHasRoutes(t *testing.T) {
+	for _, c := range []struct {
+		ev   rexapi.Event
+		want bool
+	}{
+		{blockEvent("s", "b", "bell", `{}`), true},
+		{blockEvent("s", "b", "title_changed", `{}`), false},
+		{rexapi.Event{SessionID: "s", Type: "block_event", Payload: []byte(
+			`{"block_id":"b","creator_name":"com.example.web","name":"bell","payload":{}}`)}, false},
+		{rexapi.Event{SessionID: "s", Type: "session_view_changed", Payload: []byte(`{"revision":1}`)}, true},
+		{rexapi.Event{Type: "client_joined", Payload: []byte(`{}`)}, false},
+		{rexapi.Event{Type: "keymap_changed", Payload: []byte(`{}`)}, true},
+	} {
+		if got := hasRoutes(c.ev); got != c.want {
+			t.Errorf("%s %s: %v, want %v", c.ev.Type, c.ev.Payload, got, c.want)
+		}
+	}
+}

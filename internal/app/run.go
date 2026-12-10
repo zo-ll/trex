@@ -28,6 +28,7 @@ func Run(sock, label string) error {
 	if err != nil {
 		return err
 	}
+	c.SetFilter(hasRoutes)
 	var a *app
 	defer func() {
 		// Close the connection in use at the end, which a reconnect may
