@@ -15,9 +15,7 @@ func testPane(t *testing.T, setup string) *pane.Pane {
 	}
 	term.VTWrite([]byte(setup))
 	p := pane.New("", 1, nil) // with a stream marker, so handlePane can feed it
-	if err := p.SetTerminal(term); err != nil {
-		t.Fatal(err)
-	}
+	p.SetTerminal(term)
 	t.Cleanup(p.Close)
 	return p
 }

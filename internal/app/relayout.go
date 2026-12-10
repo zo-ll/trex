@@ -14,12 +14,14 @@ func (a *app) relayout() {
 		return
 	}
 	w := a.view.Active()
+	before := a.layout
 	if w == nil {
 		a.layout = nil
+		a.releaseHidden(before)
 		return
 	}
-	before := a.layout
 	a.layout, a.boxes = layout.Place(w, W, H)
+	a.releaseHidden(before)
 	opened := a.openedHere(w.WindowID, before)
 	var claim []string
 	for _, pl := range a.layout {
@@ -65,4 +67,21 @@ func (a *app) placedBlock(id string) (layout.Placed, bool) {
 		}
 	}
 	return layout.Placed{}, false
+}
+
+// releaseHidden frees what the panes that left the screen keep to draw: they
+// were in before and are not in a.layout now. trex draws only the panes in
+// a.layout, so they need nothing to draw until they are in it again; then
+// the first draw reads their screens again, which is about 1.5 ms for a
+// full pane of colored text.
+func (a *app) releaseHidden(before []layout.Placed) {
+	shown := make(map[string]bool, len(a.layout))
+	for _, pl := range a.layout {
+		shown[pl.BlockID] = true
+	}
+	for _, pl := range before {
+		if p := a.panes[pl.BlockID]; p != nil && !shown[pl.BlockID] {
+			p.Release()
+		}
+	}
 }

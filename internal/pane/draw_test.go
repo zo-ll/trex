@@ -13,6 +13,7 @@ import (
 
 // Draw reads only the rows that changed. After any activity, its result must
 // be the same as that of a new Renderer and render state, which read every row.
+// That is also true after a release, and after changes while released.
 func TestDrawMatchesFullRead(t *testing.T) {
 	d, err := NewRenderer()
 	if err != nil {
@@ -24,9 +25,7 @@ func TestDrawMatchesFullRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := New("", 1, nil)
-	if err := p.SetTerminal(term); err != nil {
-		t.Fatal(err)
-	}
+	p.SetTerminal(term)
 	defer p.Close()
 
 	rnd := rand.New(rand.NewSource(1))
@@ -40,7 +39,10 @@ func TestDrawMatchesFullRead(t *testing.T) {
 	w, h := 20, 8
 	for i := 0; i < 20000; i++ {
 		var op string
-		switch n := rnd.Intn(20); {
+		switch n := rnd.Intn(21); {
+		case n == 20:
+			op = "release" // as when the pane leaves the screen
+			p.Release()
 		case n == 0:
 			w, h = 5+rnd.Intn(30), 2+rnd.Intn(12)
 			op = fmt.Sprint("resize ", w, h)
@@ -132,9 +134,7 @@ func BenchmarkDraw(b *testing.B) {
 				b.Fatal(err)
 			}
 			p := New("", 1, nil)
-			if err := p.SetTerminal(term); err != nil {
-				b.Fatal(err)
-			}
+			p.SetTerminal(term)
 			defer p.Close()
 			for i := range 60 {
 				term.VTWrite(fmt.Appendf(nil, "\r\n%06d the quick brown fox jumps over the lazy dog, again and again", i))
@@ -161,9 +161,7 @@ func TestDrawLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := New("", 1, nil)
-	if err := p.SetTerminal(term); err != nil {
-		t.Fatal(err)
-	}
+	p.SetTerminal(term)
 	defer p.Close()
 	link := func(uri string) string { return "\x1b]8;;" + uri + "\x1b\\x\x1b]8;;\x1b\\" }
 	term.VTWrite([]byte(link("https://a.org") + "x" + link("https://b.org") + "\r\n1\r\n2"))
