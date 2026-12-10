@@ -118,6 +118,10 @@ func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.S
 }
 
 func (a *app) handlePane(m paneMsg) {
+	if m.opened || m.err != nil { // these can close a pane and lay out all
+		a.lockPanes()
+		defer a.unlockPanes()
+	}
 	po, pending := a.opening[m.blockID]
 	pendingHere := pending && po.worker == m.worker
 	p := a.panes[m.blockID]
@@ -161,8 +165,10 @@ func (a *app) handlePane(m paneMsg) {
 	}
 	// Every block streams, but only a placed pane, a new mark or a notice
 	// changes the screen; output in hidden panes must not redraw it.
+	p.Lock()
 	wasReady := p.Ready()
 	output, err := p.Feed(m.data)
+	p.Unlock()
 	if err != nil {
 		a.status("snapshot: " + err.Error())
 	}

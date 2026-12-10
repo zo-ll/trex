@@ -138,44 +138,58 @@ func Run(sock, label string) error {
 	for a.quit == "" {
 		if a.dirty {
 			if wait := a.frameWait(time.Now()); wait <= 0 {
+				a.lockPanes()
 				a.render()
+				a.unlockPanes()
 			} else if frameDue == nil {
 				frameTimer.Reset(wait)
 				frameDue = frameTimer.C
 			}
 		}
+		// A handler can use the terminal of any pane, so it runs with the
+		// lock of each pane. Only the output of a pane takes just the lock
+		// of that pane (handlePane), so that the compressor can work on the
+		// others meanwhile.
+		var work func()
 		select {
 		case ev, ok := <-events:
 			if !ok {
 				a.quit = "input closed"
 				break
 			}
-			a.handleInput(ev)
+			work = func() { a.handleInput(ev) }
 		case m := <-a.dataCh:
 			a.handlePane(m)
 		case v := <-a.viewCh:
-			a.gotView(v)
+			work = func() { a.gotView(v) }
 		case ev := <-a.c.Events:
-			a.handleEvent(ev)
+			work = func() { a.handleEvent(ev) }
 		case then := <-a.laterCh:
-			then()
+			work = then
 		case <-a.connDone():
-			a.startReconnect()
+			work = a.startReconnect
 		case res := <-a.reconnCh:
-			a.finishReconnect(res)
+			work = func() { a.finishReconnect(res) }
 		case <-resize:
-			a.relayout()
+			work = a.relayout
 		case <-slowTick.C:
-			if a.viewIsOld() && !a.fetchIn && !a.reconnecting {
-				a.fetchView() // the last read failed
+			work = func() {
+				if a.viewIsOld() && !a.fetchIn && !a.reconnecting {
+					a.fetchView() // the last read failed
+				}
+				a.findIdle()
 			}
-			a.findIdle()
 		case <-a.idleWork():
-			a.idleStep()
+			work = a.idleStep
 		case <-noColors:
-			a.noHostColors()
+			work = a.noHostColors
 		case <-frameDue: // the top of the loop draws
 			frameDue = nil
+		}
+		if work != nil {
+			a.lockPanes()
+			work()
+			a.unlockPanes()
 		}
 	}
 	a.saveVisits()

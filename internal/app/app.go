@@ -119,8 +119,9 @@ type app struct {
 	theme  map[string]any      // the same for set_theme, or nil
 	themed map[string]bool     // the blocks that got the theme
 
-	renderer *pane.Renderer
-	idle     []string // quiet panes with scrollback to compress
+	renderer    *pane.Renderer
+	idle        []string     // quiet panes with scrollback to compress
+	lockedPanes []*pane.Pane // the panes whose lock the main loop holds
 }
 
 // control returns the current control connection. Stream goroutines call
