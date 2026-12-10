@@ -154,3 +154,24 @@ func TestNewSessionCountsAsRead(t *testing.T) {
 		t.Fatalf("state %+v", s)
 	}
 }
+
+// A read of all sessions forgets the sessions that the server no longer has,
+// such as those that ended while trex was disconnected. It keeps the shown
+// session, and those that events told of during the read (#74).
+func TestReadForgetsEndedSessions(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	for _, sid := range []string{"session:gone", "session:kept", a.sid} {
+		a.session(sid)
+	}
+	a.reading = newOpenRead()
+	a.handleEvent(rexapi.Event{Type: "session_created", Payload: []byte(`{"session":{"session_id":"session:new","label":"n"}}`)})
+	a.endRead(true, []sessionItem{{ID: "session:kept"}}, nil)
+	for sid, want := range map[string]bool{"session:gone": false, "session:kept": true, "session:new": true, a.sid: true} {
+		if _, ok := a.sessions[sid]; ok != want {
+			t.Errorf("%s: kept %v, want %v", sid, ok, want)
+		}
+	}
+	if a.reading != nil || len(a.order) != 1 {
+		t.Fatalf("reading %v, order %v", a.reading, a.order)
+	}
+}

@@ -79,12 +79,21 @@ func (a *app) refreshOthers() {
 }
 
 // endRead ends a read of the other sessions on the main loop. listed tells
-// whether sessions is the list of all sessions.
+// whether sessions is the list of all sessions. Then trex forgets the
+// sessions that are not in it, unless events told of them meanwhile: those
+// that ended while trex was disconnected send no event any more.
 func (a *app) endRead(listed bool, sessions []sessionItem, got map[string]sessionRead) {
 	if listed {
 		a.order = a.order[:0]
+		there := map[string]bool{}
 		for _, s := range sessions {
 			a.order = append(a.order, s.ID)
+			there[s.ID] = true
+		}
+		for sid := range a.sessions {
+			if !there[sid] && sid != a.sid && !a.reading.seen[sid] {
+				delete(a.sessions, sid)
+			}
 		}
 	}
 	for sid, r := range got {
