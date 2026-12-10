@@ -14,9 +14,7 @@ func TestCompressKeepsTheScrollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := New("", 1, nil)
-	if err := p.SetTerminal(term); err != nil {
-		t.Fatal(err)
-	}
+	p.SetTerminal(term)
 	defer p.Close()
 	const lines = 50000
 	for i := range lines {

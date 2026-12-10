@@ -129,6 +129,15 @@ func (d *Renderer) Close() {
 // update brings p.rows up to date with the terminal. It reads only the rows
 // that changed since the last update: a key often changes one row.
 func (d *Renderer) update(p *Pane) error {
+	if p.rs == nil {
+		// A new render state reports every row as dirty, so the loop below
+		// reads the whole screen.
+		rs, err := libghostty.NewRenderState()
+		if err != nil {
+			return err
+		}
+		p.rs = rs
+	}
 	if err := p.rs.Update(p.Term); err != nil {
 		return err
 	}
