@@ -11,6 +11,7 @@ import (
 	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/session"
 )
 
 // trex passes desktop notifications on to the host terminal: those that a
@@ -130,6 +131,11 @@ func (a *app) notifyOther(sid, id string, asked bool, title, body string) {
 	}
 	me := a.c.ClientID
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		// trex can run in a pane of the server. Its own notifications then
+		// come back as those of that pane, and must not go round again.
+		if id == session.SelfBlock() && session.IsSelf(ctx, c, sid, id) {
+			return func() {}
+		}
 		var err error
 		if v == nil {
 			v = &rexapi.View{}

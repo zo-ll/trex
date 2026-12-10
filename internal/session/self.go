@@ -38,10 +38,21 @@ func Attach(ctx context.Context, c Caller, sid string) (*rexapi.View, error) {
 // The pane can also come later to a session that trex shows: an undo brings it
 // back, or another client moves it. So each new view needs this check.
 func HasSelf(ctx context.Context, c Caller, sid string, v *rexapi.View) bool {
-	block := os.Getenv("REX_BLOCK")
+	block := SelfBlock()
 	if block == "" || !slices.ContainsFunc(v.Windows, func(w rexapi.Window) bool { return slices.Contains(w.Blocks(), block) }) {
 		return false
 	}
+	return IsSelf(ctx, c, sid, block)
+}
+
+// SelfBlock returns the block in REX_BLOCK: the pane that trex can run in, or
+// "". IsSelf tells whether trex runs there.
+func SelfBlock() string { return os.Getenv("REX_BLOCK") }
+
+// IsSelf reports whether trex runs in block of session sid. Then the output of
+// trex, such as its notifications, comes back from the server as events of
+// that block.
+func IsSelf(ctx context.Context, c Caller, sid, block string) bool {
 	var p struct {
 		Child *struct {
 			PID int `json:"pid"`
