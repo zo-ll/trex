@@ -11,7 +11,7 @@ This report compares trex at `main` (`58dc580`) with the branch `event-router` a
 - **Open issue: CPU under event load from other sessions.** `main` ignores these events. The branch uses about 120 µs of trex CPU for each event, and more for each status change. With 32 sessions that each send 10 events per second, the branch uses 13% of one core, and the server uses 54% more CPU. See [CPU under event load](#cpu-under-event-load).
 - **Memory over time:** no leak. With 1000 sessions made and destroyed, the RSS stops at about 1.8 MiB above the start, and the live heap stays at 1 MB.
 
-The issue with the CPU does not block normal use: real agents change their status about once in some seconds, not 10 times in a second. But it scales with the number of sessions, so it must be fixed in a later change.
+The issue with the CPU does not block normal use: real agents change their status about once in some seconds, not 10 times in a second. But it scales with the number of sessions. Later commits of this branch take it from 13% to about 5% of one core: see [After the fix](#after-the-fix-b83aa8e) and [Two more corrections in trex](#two-more-corrections-in-trex).
 
 ## Method
 
