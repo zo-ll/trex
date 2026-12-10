@@ -178,13 +178,20 @@ func TestUsedLast(t *testing.T) {
 // session, only if it notifies for other sessions. A key counts as use.
 func TestAnswerIdle(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
-	ask := func(sid string) map[string]any {
+	// The answer is the only message: an answer that asks another trex first
+	// can wait for the request that it answers.
+	askFor := func(action, sid string) map[string]any {
 		*log = nil
-		a.performRequested([]byte(`{"call_id":"c1","action":"client.idle","session_id":"` + sid + `"}`))
+		a.performRequested([]byte(`{"call_id":"c1","action":"` + action + `","session_id":"` + sid + `"}`))
 		if len(*log) != 1 || (*log)[0].method != "client.reply" {
 			t.Fatalf("sent %v", *log)
 		}
 		return (*log)[0].payload
+	}
+	ask := func(sid string) map[string]any { return askFor(serverIdleAction, sid) }
+	// Only an older trex asks with idleAction: this trex leaves the session to it.
+	if r := askFor(idleAction, a.sid); r["error"] == nil {
+		t.Errorf("an older trex asks: %v", r)
 	}
 	if r := ask(a.sid); r["result"] != int64(-1) {
 		t.Errorf("before any key: %v", r)

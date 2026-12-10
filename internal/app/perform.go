@@ -25,8 +25,8 @@ func (a *app) performRequested(payload json.RawMessage) {
 			a.reply(r.CallID, "refused", "trex runs in a pane: its notifications do not reach the user")
 			return
 		}
-		if r.Action == idleAction && a.c != nil && a.c.Done != nil {
-			a.answerIdle(r)
+		if r.Action == idleAction { // see serverIdleAction
+			a.reply(r.CallID, "refused", "an older trex shows the session and notifies for it")
 			return
 		}
 		a.replyResult(r.CallID, a.idleMillis())

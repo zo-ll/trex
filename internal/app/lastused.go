@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -29,29 +30,18 @@ import (
 const idleAction = "client.idle"
 
 // serverIdleAction has the same answer as idleAction, but only a trex that
-// notifies for the panes of all sessions declares it. An older trex elects only
-// among the clients of its own session, so it sends the notifications of that
-// session whatever the others do. When one shows a session, the other trex
-// clients must not notify for it.
+// notifies for the panes of all sessions declares it, and such a trex asks
+// only with it. So a request for idleAction comes from an older trex.
+//
+// An older trex elects only among the clients of its own session, so it sends
+// the notifications of that session whatever the others do. When one shows a
+// session, the other trex clients leave that session to it: they refuse its
+// requests, so that it wins its election, and they do not send themselves.
+//
+// An answer must not wait for a request of its own: the server serves one
+// client.perform for each client at a time, so two trex clients that ask each
+// other while they answer would wait until the timeout, and both send.
 const serverIdleAction = "client.server_idle"
-
-// answerIdle answers an election request for session r.SessionID. An older
-// trex that shows that session sends its notifications itself and does not
-// know of the others. So when one shows it, this trex leaves the election to
-// it: it refuses, and ifUsedLast does not send.
-func (a *app) answerIdle(r rexapi.PerformRequest) {
-	me, idle, sid, call := a.c.ClientID, a.idleMillis(), r.SessionID, r.CallID
-	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		_, older := trexShows(ctx, c, me, sid)
-		return func() {
-			if older {
-				a.reply(call, "refused", "an older trex shows the session and notifies for it")
-				return
-			}
-			a.replyResult(call, idle)
-		}
-	})
-}
 
 // findInPane finds out whether trex runs in a pane of its server.
 func (a *app) findInPane() {
@@ -83,10 +73,9 @@ func (a *app) ifUsedLast(sid string, f func()) {
 	}
 	me, idle := a.c.ClientID, a.idleMillis()
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		others := otherIdle(ctx, c, me, sid)
-		_, older := trexShows(ctx, c, me, sid)
+		others, older := otherIdle(ctx, c, me, sid)
 		return func() {
-			if older { // see answerIdle
+			if older { // see serverIdleAction
 				return
 			}
 			if a.inPane {
@@ -104,20 +93,28 @@ func (a *app) ifUsedLast(sid string, f func()) {
 
 // otherIdle asks the other trex clients on the server how long ago the user
 // used them, for a notification of session sid. A client that fails to answer
-// or refuses is left out.
-func otherIdle(ctx context.Context, c *rexapi.Control, me, sid string) map[string]int64 {
-	out := map[string]int64{}
+// or refuses is left out. older tells whether an older trex shows sid.
+func otherIdle(ctx context.Context, c *rexapi.Control, me, sid string) (idle map[string]int64, older bool) {
+	idle = map[string]int64{}
+	shows := map[string]bool{}
+	for _, id := range otherTrex(ctx, c, me, map[string]any{"session_id": sid}) {
+		shows[id] = true
+	}
 	for _, id := range otherTrex(ctx, c, me, map[string]any{}) {
 		var res struct {
 			Result *int64 `json:"result"`
 		}
-		err := c.Call(ctx, "client.perform", map[string]any{"client_id": id, "action": idleAction,
+		err := c.Call(ctx, "client.perform", map[string]any{"client_id": id, "action": serverIdleAction,
 			"session_id": sid, "timeout_ms": 1000}, &res)
-		if err == nil && res.Result != nil {
-			out[id] = *res.Result
+		var rerr *rexapi.Error
+		switch {
+		case err == nil && res.Result != nil:
+			idle[id] = *res.Result
+		case errors.As(err, &rerr) && rerr.Code == "not_supported" && shows[id]:
+			older = true
 		}
 	}
-	return out
+	return idle, older
 }
 
 // otherTrex lists the trex clients other than client me that client.list
