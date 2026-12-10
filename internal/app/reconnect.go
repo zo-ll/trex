@@ -102,6 +102,7 @@ func (a *app) finishReconnect(res reconnResult) {
 	for _, s := range a.sessions {
 		s.loaded = false // the same for the other sessions
 	}
+	a.refreshOthers()
 	a.themed = map[string]bool{}
 	a.splitting, a.changed = 0, 0
 	if res.self {

@@ -116,10 +116,16 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 		}
 		s.Record.ID = s.ID
 		a.touch(sid, be.BlockID)
-		states := a.session(sid).block(be.BlockID).states
-		old := states[s.ID]
+		st := a.session(sid)
+		states := st.block(be.BlockID).states
+		old, known := states[s.ID]
 		states[s.ID] = s.Record
-		a.notifyStatus(sid, be.BlockID, old.State, s.Record)
+		// A program can report the same status again. A record that trex
+		// does not know is news only if trex read the session: else it can
+		// be the same state as before trex started.
+		if known || st.loaded {
+			a.notifyStatus(sid, be.BlockID, old.State, s.Record)
+		}
 	case "program_status_removed":
 		var s rexapi.StatusRemoved
 		if json.Unmarshal(be.Payload, &s) != nil {

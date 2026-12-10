@@ -43,6 +43,7 @@ var routes = map[string][]route{
 	"client_prompt_requested":  {{scopeClient, func(a *app, ev event) { a.promptRequested(ev.Payload) }}},
 	"session_view_changed":     {{scopeServer, (*app).viewChanged}},
 	"session_destroyed":        {{scopeServer, (*app).sessionDestroyed}},
+	"session_created":          {{scopeClient, (*app).sessionCreated}},
 	"block_closed":             {{scopeShown, (*app).blockClosed}, {scopeOther, (*app).forgetBlock}},
 
 	"block_event:clipboard_written":      {{scopeShown, func(a *app, ev event) { a.clipboardWritten(ev.block) }}},
@@ -126,6 +127,23 @@ func (a *app) sessionDestroyed(ev event) {
 	}
 	if ended {
 		a.sessionEnded("session closed")
+	}
+}
+
+// sessionCreated notes a new session. It has no program status yet, so trex
+// knows all of it, and each status that comes is news.
+func (a *app) sessionCreated(ev event) {
+	var p struct {
+		Session struct {
+			ID string `json:"session_id"`
+		} `json:"session"`
+	}
+	if json.Unmarshal(ev.Payload, &p) != nil || p.Session.ID == "" {
+		return
+	}
+	a.session(p.Session.ID).loaded = true
+	if a.reading != nil {
+		a.reading.seen[p.Session.ID] = true
 	}
 }
 

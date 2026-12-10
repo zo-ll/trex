@@ -15,7 +15,12 @@ import (
 type openRead struct {
 	touched map[string]map[string]bool // blocks with newer status, by session
 	gone    map[string]bool            // sessions that ended
+	seen    map[string]bool            // sessions that events tell of
 	then    []func()                   // to run when the read ends
+}
+
+func newOpenRead() *openRead {
+	return &openRead{touched: map[string]map[string]bool{}, gone: map[string]bool{}, seen: map[string]bool{}}
 }
 
 // sessionRead is what readSession read of one session.
@@ -28,7 +33,8 @@ type sessionRead struct {
 // does not show, where trex has no current copy, and then runs then on the
 // main loop. When a read is open already, then waits for it.
 func (a *app) readOthers(then func()) {
-	if a.c == nil { // tests without a server
+	// Tests without a server, or with a Control that Dial did not make.
+	if a.c == nil || a.c.Done == nil {
 		then()
 		return
 	}
@@ -36,7 +42,8 @@ func (a *app) readOthers(then func()) {
 		a.reading.then = append(a.reading.then, then)
 		return
 	}
-	a.reading = &openRead{touched: map[string]map[string]bool{}, gone: map[string]bool{}, then: []func(){then}}
+	a.reading = newOpenRead()
+	a.reading.then = []func(){then}
 	shown := a.sid
 	current := map[string]bool{}
 	for sid, s := range a.sessions {
@@ -55,23 +62,39 @@ func (a *app) readOthers(then func()) {
 				}
 			}
 		}
-		return func() {
-			if err == nil {
-				a.order = a.order[:0]
-				for _, s := range list.Sessions {
-					a.order = append(a.order, s.ID)
-				}
-			}
-			for sid, r := range got {
-				a.applySession(sid, r)
-			}
-			fs := a.reading.then
-			a.reading = nil
-			for _, f := range fs {
-				f()
-			}
+		if err != nil {
+			list.Sessions = nil
 		}
+		return func() { a.endRead(err == nil, list.Sessions, got) }
 	})
+}
+
+// refreshOthers reads the other sessions again, after a read that is open now.
+func (a *app) refreshOthers() {
+	if a.reading != nil {
+		a.reading.then = append(a.reading.then, a.refreshOthers)
+		return
+	}
+	a.readOthers(func() {})
+}
+
+// endRead ends a read of the other sessions on the main loop. listed tells
+// whether sessions is the list of all sessions.
+func (a *app) endRead(listed bool, sessions []sessionItem, got map[string]sessionRead) {
+	if listed {
+		a.order = a.order[:0]
+		for _, s := range sessions {
+			a.order = append(a.order, s.ID)
+		}
+	}
+	for sid, r := range got {
+		a.applySession(sid, r)
+	}
+	fs := a.reading.then
+	a.reading = nil
+	for _, f := range fs {
+		f()
+	}
 }
 
 // readSession reads the view of session sid and the program status of its
@@ -125,6 +148,7 @@ func (a *app) touch(sid, block string) {
 	if a.reading == nil {
 		return
 	}
+	a.reading.seen[sid] = true
 	if a.reading.touched[sid] == nil {
 		a.reading.touched[sid] = map[string]bool{}
 	}

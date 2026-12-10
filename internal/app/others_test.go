@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,7 +84,7 @@ func TestGoToWaiting(t *testing.T) {
 // meanwhile, and does not bring back a session that ended.
 func TestReadKeepsNewerEvents(t *testing.T) {
 	a, _ := testApp(t, twoPanes(), "left")
-	a.reading = &openRead{touched: map[string]map[string]bool{}, gone: map[string]bool{}}
+	a.reading = newOpenRead()
 	a.handleEvent(blockEvent("session:o", "a", "program_status_changed", `{"id":"x","record":{"state":"blocked"}}`))
 	a.handleEvent(rexapi.Event{Type: "session_destroyed", Payload: []byte(`{"session_id":"session:gone"}`)})
 	read := sessionRead{view: otherView(), records: map[string][]rexapi.StatusRecord{
@@ -114,5 +116,41 @@ func TestLeftSessionKeepsItsView(t *testing.T) {
 	}
 	if m := a.sessionMark(old); m != "?" {
 		t.Fatalf("mark %q", m)
+	}
+}
+
+// A program in another session can report again a state that it had before
+// trex started. That is no news while trex did not read the session; a change
+// is. After the read, a new record is news (#74).
+func TestRepeatedStatusOfOtherSession(t *testing.T) {
+	a, _, out := notifyApp(t)
+	a.notifyOthers = true
+	a.session("session:o").view = otherView()
+	status := func(id, state string) {
+		a.handleEvent(blockEvent("session:o", "c", "program_status_changed", fmt.Sprintf(`{"id":%q,"record":{"state":%q}}`, id, state)))
+	}
+	status("x", "done")
+	status("x", "done")
+	if out.Len() != 0 {
+		t.Fatalf("a state from before trex started: %q", out.String())
+	}
+	status("x", "error")
+	if !strings.Contains(out.String(), "build 2:Window 0000beef has an error") {
+		t.Fatalf("a change: %q", out.String())
+	}
+	out.Reset()
+	a.session("session:o").loaded = true
+	status("y", "blocked")
+	if !strings.Contains(out.String(), "needs an answer") {
+		t.Fatalf("a new record of a session that trex read: %q", out.String())
+	}
+}
+
+// A new session has no program status yet, so trex knows all of it.
+func TestNewSessionCountsAsRead(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.handleEvent(rexapi.Event{Type: "session_created", Payload: []byte(`{"session":{"session_id":"session:n","label":"n"}}`)})
+	if s := a.sessions["session:n"]; s == nil || !s.loaded {
+		t.Fatalf("state %+v", s)
 	}
 }

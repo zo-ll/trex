@@ -123,7 +123,13 @@ func (a *app) noticeTitle(v *rexapi.View, s *sessionState, w *rexapi.Window, ask
 // show. trex needs the view of that session, and must know whether a trex shows
 // it, so it reads them off the main loop.
 func (a *app) notifyOther(sid, id string, asked bool, title, body string) {
-	if !a.notifyOthers || a.c == nil {
+	if !a.notifyOthers {
+		return
+	}
+	if a.c == nil { // tests without a server: the view that trex has
+		if v := a.session(sid).view; v != nil {
+			a.notifyIn(sid, v, false, "", id, asked, title, body)
+		}
 		return
 	}
 	v := a.session(sid).view
