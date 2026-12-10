@@ -23,6 +23,7 @@ var actions = map[string]action{
 	"pane.new_floating":      {"New Floating Pane", (*app).newFloating},
 	"pane.minimize_floating": {"Minimize Floating Pane", func(a *app, _ map[string]any) { a.minimizeFloating() }},
 	"pane.focus":             {"Focus Pane", (*app).focusPane},
+	"pane.focus_waiting":     {"Go to a Waiting Pane", func(a *app, _ map[string]any) { a.goToWaiting() }},
 	"client.tab.previous":    {"Previous Window", func(a *app, _ map[string]any) { a.send("session.focus_previous_window", map[string]any{"wrap": true}) }},
 	"client.tab.next":        {"Next Window", func(a *app, _ map[string]any) { a.send("session.focus_next_window", map[string]any{"wrap": true}) }},
 	"window.new": {"New Window", func(a *app, _ map[string]any) {

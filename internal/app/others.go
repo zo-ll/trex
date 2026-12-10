@@ -149,3 +149,78 @@ func (a *app) sessionMark(sid string) string {
 	}
 	return map[string]string{"blocked": "?", "error": "✗", "working": "…", "done": "✓"}[state]
 }
+
+// goToWaiting goes to the next pane where a program waits for the user
+// (OSC 7501 blocked): first in the session that trex shows, then in the
+// others. Each use goes on to the next one.
+func (a *app) goToWaiting() {
+	a.readOthers(func() {
+		sid, window, block := a.nextWaiting()
+		switch {
+		case block == "":
+			a.status("no program waits for you")
+		case sid == a.sid:
+			a.send("session.focus_window", map[string]any{"window_id": window})
+			a.send("session.focus_block", map[string]any{"block_id": block})
+		default:
+			a.later(func(ctx context.Context, c *rexapi.Control) func() {
+				err := c.Call(ctx, "session.focus_window", map[string]any{"session_id": sid, "window_id": window}, nil)
+				if err == nil {
+					err = c.Call(ctx, "session.focus_block", map[string]any{"session_id": sid, "block_id": block}, nil)
+				}
+				return func() {
+					if err != nil {
+						a.status("go to the waiting pane: " + err.Error())
+						return
+					}
+					a.switchSession(sid)
+				}
+			})
+		}
+	})
+}
+
+// nextWaiting returns the place of the next pane after the focused one where a
+// program waits for the user, or "" for block if there is none.
+func (a *app) nextWaiting() (sid, window, block string) {
+	type place struct{ sid, window, block string }
+	var all []place
+	add := func(sid string, v *rexapi.View, s *sessionState) {
+		for _, w := range v.Windows {
+			for _, id := range w.Blocks() {
+				if b := s.blocks[id]; b != nil && b.waits() {
+					all = append(all, place{sid, w.WindowID, id})
+				}
+			}
+		}
+	}
+	add(a.sid, a.view, a.shownState())
+	for _, sid := range a.order {
+		if s := a.sessions[sid]; sid != a.sid && s != nil && s.view != nil {
+			add(sid, s.view, s)
+		}
+	}
+	if len(all) == 0 {
+		return "", "", ""
+	}
+	focused := a.focusedBlock()
+	i := 0
+	for j, p := range all {
+		if p.sid == a.sid && p.block == focused {
+			i = j + 1
+			break
+		}
+	}
+	p := all[i%len(all)]
+	return p.sid, p.window, p.block
+}
+
+// waits reports whether a program of the block waits for the user.
+func (b *blockInfo) waits() bool {
+	for _, r := range b.states {
+		if r.State == "blocked" {
+			return true
+		}
+	}
+	return false
+}

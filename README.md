@@ -115,6 +115,7 @@ Actions that `init.lua` can bind:
 | `copy.enter` | Copy Mode |  |
 | `pane.close` | Close Pane |  |
 | `pane.focus` | Focus Pane | `direction`: `left`, `down`, `up` or `right` |
+| `pane.focus_waiting` | Go to a Waiting Pane |  |
 | `pane.minimize_floating` | Minimize Floating Pane |  |
 | `pane.move` | Move Pane | `direction`: `left`, `down`, `up` or `right`; `amount`: how far to move a floating pane, in percent of the window, 5 if left out |
 | `pane.new_floating` | New Floating Pane | `width` and `height`: the size in percent of the window, 80 and 70 if left out |
@@ -240,6 +241,8 @@ To get notifications only for the session that trex shows, start trex with
 
 The session picker (`session.pick`) marks each session with the most urgent status of
 its programs, with the marks of the status line: `?`, `✗`, `…` or `✓`.
+`pane.focus_waiting` goes to the next pane where a program waits for you: first in
+the session that trex shows, then in the other sessions.
 
 The host terminal must know OSC 777. foot shows none while it has the focus. To get
 them for other windows of trex then too, set this in `foot.ini`:

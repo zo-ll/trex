@@ -13,7 +13,7 @@ import (
 )
 
 // A program in another session waits for the user. The session picker marks
-// that session with ? (#73).
+// that session with ?, and pane.focus_waiting goes to that pane (#73).
 func TestWaitingInOtherSession(t *testing.T) {
 	s := newStackServer(t)
 	a := s.a
@@ -27,11 +27,18 @@ func TestWaitingInOtherSession(t *testing.T) {
 	waits := map[string]any{"block": map[string]any{"flavor": session.ShellFlavor,
 		"options": map[string]any{"shell": "none", "command": []string{"sh", "-c",
 			`printf '\033]7501;id=q:state=blocked:kind=question\033\\'; sleep 60`}}}}
+	var created struct {
+		SessionID      string `json:"session_id"`
+		InitialWindows []struct {
+			BlockIDs []string `json:"block_ids"`
+		} `json:"initial_windows"`
+	}
 	// The pane that waits is in the second window, and the first is active.
 	if err := a.c.Call(a.ctx, "session.create", map[string]any{"label": "other", "initial_windows": []any{
-		map[string]any{"layout": quiet}, map[string]any{"layout": waits}}}, nil); err != nil {
+		map[string]any{"layout": quiet}, map[string]any{"layout": waits}}}, &created); err != nil {
 		t.Fatal(err)
 	}
+	other, block := created.SessionID, created.InitialWindows[1].BlockIDs[0]
 	time.Sleep(500 * time.Millisecond) // the program reports its status
 
 	run := func(what string, done func() bool) {
@@ -55,4 +62,10 @@ func TestWaitingInOtherSession(t *testing.T) {
 	if !slices.ContainsFunc(items, func(s string) bool { return strings.HasSuffix(s, "other  ?") }) {
 		t.Fatalf("items %q", items)
 	}
+	a.modal = nil
+
+	// trex reads the view of the new session from the server, so the focus
+	// is there, not only in trex.
+	a.goToWaiting()
+	run("switch", func() bool { return a.sid == other && a.view != nil && a.focusedBlock() == block })
 }

@@ -50,6 +50,34 @@ func TestSessionMark(t *testing.T) {
 	}
 }
 
+// pane.focus_waiting goes to the next pane where a program waits: first in the
+// shown session, then in the others, and then from the start again.
+func TestGoToWaiting(t *testing.T) {
+	a, log := othersApp(t)
+	a.goToWaiting()
+	if a.msg != "no program waits for you" {
+		t.Fatalf("notice %q", a.msg)
+	}
+	setState(a, "other", "y", "blocked", "")
+	setOther(a, "b", "blocked", time.Now())
+	if sid, w, b := a.nextWaiting(); sid != a.sid || w != "w2" || b != "other" {
+		t.Fatalf("from left: %s %s %s", sid, w, b)
+	}
+	*log = nil
+	a.goToWaiting()
+	if len(*log) != 2 || (*log)[0].payload["window_id"] != "w2" || (*log)[1].payload["block_id"] != "other" {
+		t.Fatalf("sent %v", *log)
+	}
+	a.view.ActiveWindowID = "w2" // the server took the focus there
+	if sid, w, b := a.nextWaiting(); sid != "session:o" || w != "o1" || b != "b" {
+		t.Fatalf("from other: %s %s %s", sid, w, b)
+	}
+	a.session("session:o").blocks["b"].states = map[string]rexapi.StatusRecord{}
+	if sid, _, b := a.nextWaiting(); sid != a.sid || b != "other" {
+		t.Fatalf("from the start again: %s %s", sid, b)
+	}
+}
+
 // A read of other sessions does not replace the status that an event changed
 // meanwhile, and does not bring back a session that ended.
 func TestReadKeepsNewerEvents(t *testing.T) {
