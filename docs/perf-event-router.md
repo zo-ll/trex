@@ -129,7 +129,7 @@ Proposed corrections (the first one is in `b83aa8e`, see below):
 
 ### After the fix (`b83aa8e`)
 
-Commit `b83aa8e` makes the first correction: `notifyOther` checks the limit before the server calls. It also counts the checks that still run, so that a burst of events cannot pass the limit. Two runs of each build, 32 other sessions × 10 events/s for 30 s:
+Commit `b83aa8e` makes the first correction: `notifyOther` checks the limit before the server calls. Two runs of each build, 32 other sessions × 10 events/s for 30 s:
 
 | Load | trex CPU, `6111874` → `b83aa8e` | server CPU, `6111874` → `b83aa8e` |
 | --- | --- | --- |
@@ -137,6 +137,8 @@ Commit `b83aa8e` makes the first correction: `notifyOther` checks the limit befo
 | Mixed load (`load.sh`) | 4100, 3900 → 2300, 2350 ms | 10470, 10090 → 7940, 7980 ms |
 
 trex still sends 10 notifications in each run.
+
+`b83aa8e` also counted the checks that still ran with the server. A check that ends without a notification, for a pane in sight, then took a place of the limit for some milliseconds, and the limit could refuse a notification that it allows. The next commit counts only the recorded notifications. The saving stays: two more runs of each build gave, for the status changes, trex 3170, 3420 → 2150, 1980 ms and server 8770, 9180 → 7520, 7060 ms; for the mixed load, trex 4130, 4120 → 2460, 2370 ms and server 10540, 10350 → 8260, 7890 ms.
 
 A CPU profile (a build with `runtime/pprof`, not in the branch) shows where the rest of the cost goes:
 
