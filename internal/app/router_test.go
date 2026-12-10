@@ -1,0 +1,102 @@
+package app
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/zo-ll/trex/internal/rexapi"
+)
+
+// blockEvent is a terminal block event of session sid, as the server sends it.
+func blockEvent(sid, block, name, payload string) rexapi.Event {
+	return rexapi.Event{SessionID: sid, Type: "block_event", Payload: []byte(`{"block_id":"` + block +
+		`","creator_name":"` + rexapi.TerminalCreator + `","name":"` + name + `","payload":` + payload + `}`)}
+}
+
+// The block events of a session that trex does not show change nothing: no
+// mark, no notification, no copy to the host clipboard.
+func TestEventsOfOtherSessions(t *testing.T) {
+	for _, c := range []struct{ name, payload string }{
+		{"bell", `{}`},
+		{"desktop_notification", `{"title":"Build","body":"ok"}`},
+		{"program_status_changed", `{"id":"x","record":{"state":"blocked","msg":"Deploy?"}}`},
+		{"clipboard_written", `{"id":1,"bytes":2,"text":"hi"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, _ := twoWindows(t)
+			var out strings.Builder
+			a.out = &out
+			a.dirty = false
+			a.handleEvent(blockEvent("session:other", "other", c.name, c.payload))
+			if out.Len() != 0 || a.dirty || len(a.shownState().marks) != 0 {
+				t.Fatalf("out %q, dirty %v, marks %v", out.String(), a.dirty, a.shownState().marks)
+			}
+			if _, ok := a.sessions["session:other"]; ok {
+				t.Fatal("an event of a block made a state for its session")
+			}
+		})
+	}
+}
+
+// A copy to the clipboard comes only from the session that the user sees.
+// The scope of the route is the rule, so a later change of the router must
+// not widen it.
+func TestClipboardRouteIsForTheShownSession(t *testing.T) {
+	for _, r := range routes["block_event:clipboard_written"] {
+		if r.scope != scopeShown {
+			t.Fatalf("scope %v", r.scope)
+		}
+	}
+}
+
+// Block events of other creators than the terminal have no routes.
+func TestEventsOfOtherCreators(t *testing.T) {
+	a, _ := twoWindows(t)
+	var out strings.Builder
+	a.out = &out
+	a.handleEvent(rexapi.Event{SessionID: a.sid, Type: "block_event", Payload: []byte(
+		`{"block_id":"left","creator_name":"com.example.web","name":"clipboard_written","payload":{"id":1,"bytes":2,"text":"hi"}}`)})
+	if out.Len() != 0 {
+		t.Fatalf("host got %q", out.String())
+	}
+}
+
+// trex notes the revision of each session, also of one that it does not show
+// yet, and forgets a session that ended.
+func TestSessionRevisions(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.fetchIn = true // no read of the view
+	viewChanged := func(sid string, rev int) {
+		a.handleEvent(rexapi.Event{SessionID: sid, Type: "session_view_changed",
+			Payload: []byte(`{"revision":` + strconv.Itoa(rev) + `}`)})
+	}
+	viewChanged("session:next", 3)
+	viewChanged("session:next", 2) // an older one does not count
+	if got := a.session("session:next").revision; got != 3 {
+		t.Fatalf("revision %d, want 3", got)
+	}
+	a.handleEvent(rexapi.Event{Type: "session_destroyed", Payload: []byte(`{"session_id":"session:next"}`)})
+	if _, ok := a.sessions["session:next"]; ok {
+		t.Fatal("the state of an ended session stays")
+	}
+}
+
+// When trex leaves a session, it forgets its blocks and marks: their events do
+// not come any more. The revision stays.
+func TestLeaveSessionForgetsItsState(t *testing.T) {
+	a, _ := twoWindows(t)
+	statusEvent(a, "other", "bell", `{}`)
+	setState(a, "other", "x", "blocked", "")
+	old := a.shownState()
+	old.revision = 7
+	if len(old.marks) == 0 || len(old.blocks) == 0 {
+		t.Fatalf("no state to forget: marks %v, blocks %v", old.marks, old.blocks)
+	}
+	a.enterSession("session:b", &rexapi.View{SessionID: "session:b", ActiveWindowID: "w",
+		Windows: []rexapi.Window{{WindowID: "w", FocusedBlockID: "b",
+			Layers: []rexapi.Layer{{Kind: "tiled", Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "b"}}}}}})
+	if len(old.marks) != 0 || len(old.blocks) != 0 || old.revision != 7 {
+		t.Fatalf("marks %v, blocks %v, revision %d", old.marks, old.blocks, old.revision)
+	}
+}
