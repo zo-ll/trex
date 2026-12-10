@@ -9,11 +9,15 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// windowName is the name to show for window w: the label that the user
-// gave it, or else the program in the foreground of its focused pane.
-func (a *app) windowName(w *rexapi.Window) string {
+// windowName is the name to show for window w of the shown session.
+func (a *app) windowName(w *rexapi.Window) string { return a.shownState().windowName(w) }
+
+// windowName is the name to show for window w of the session: the label that
+// the user gave it, or else the program in the foreground of its focused pane,
+// if trex knows it.
+func (s *sessionState) windowName(w *rexapi.Window) string {
 	if w.AutoNamed() {
-		if b := a.shownState().blocks[w.FocusedBlockID]; b != nil && b.program != "" {
+		if b := s.blocks[w.FocusedBlockID]; b != nil && b.program != "" {
 			return b.program
 		}
 	}

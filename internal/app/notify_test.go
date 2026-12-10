@@ -174,8 +174,8 @@ func TestUsedLast(t *testing.T) {
 	}
 }
 
-// trex answers another trex with the time since the user used it, but only
-// for its own session. A key counts as use.
+// trex answers another trex with the time since the user used it. For another
+// session, only if it notifies for other sessions. A key counts as use.
 func TestAnswerIdle(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
 	ask := func(sid string) map[string]any {
@@ -195,5 +195,79 @@ func TestAnswerIdle(t *testing.T) {
 	}
 	if r := ask("session:other"); r["error"] == nil {
 		t.Errorf("another session: %v", r)
+	}
+	a.notifyOthers = true
+	if r := ask("session:other"); r["result"] == nil {
+		t.Errorf("another session, with notifications of other sessions: %v", r)
+	}
+}
+
+// otherView is the view of session:o: window 1 has the panes a and b, and
+// window 2, which is not active, has the pane c.
+func otherView() *rexapi.View {
+	pane := func(id string, x float64) *rexapi.Node {
+		return &rexapi.Node{Rect: [4]float64{x, 0, .5, 1}, BlockID: id}
+	}
+	return &rexapi.View{SessionID: "session:o", Label: "build", ActiveWindowID: "o1", Revision: 4, Windows: []rexapi.Window{
+		{WindowID: "o1", Label: "make", FocusedBlockID: "a", Layers: []rexapi.Layer{{Kind: "tiled",
+			Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, Split: &rexapi.Split{Direction: "horizontal", Ratio: .5,
+				Before: pane("a", 0), After: pane("b", .5)}}}}},
+		{WindowID: "window:0000beef", Label: "Window 0000beef", FocusedBlockID: "c", Layers: []rexapi.Layer{{Kind: "tiled",
+			Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "c"}}}},
+	}}
+}
+
+// A notification of another session has the place of the block there. If
+// another trex shows that session, a pane in sight there gives none.
+func TestNotifyOtherSession(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		shown   bool
+		zoom    string // the zoomed block of window 1
+		block   string
+		program string
+		want    string
+	}{
+		{"no trex shows it", false, "", "a", "", "build 1:make: Build;ok"},
+		{"in sight in another trex", true, "", "a", "", ""},
+		{"in a window that is not active", true, "", "c", "", "build 2:Window 0000beef: Build;ok"},
+		{"its program names the window", true, "", "c", "cargo", "build 2:cargo: Build;ok"},
+		{"another pane is zoomed", true, "b", "a", "", "build 1:make: Build;ok"},
+		{"it is zoomed", true, "a", "a", "", ""},
+	} {
+		a, _, out := notifyApp(t)
+		a.session("session:o")
+		v := otherView()
+		v.Windows[0].ZoomedBlockID, v.Windows[0].TiledZoomedBlockID = c.zoom, c.zoom
+		a.notifyIn("session:o", v, c.shown, c.program, c.block, true, "Build", "ok")
+		want := c.want
+		if want != "" {
+			want = "\x1b]777;notify;" + want + "\x1b\\"
+		}
+		if got := out.String(); got != want {
+			t.Errorf("%s: got %q, want %q", c.name, got, want)
+		}
+		if a.sessions["session:o"].view != v {
+			t.Errorf("%s: the view is not kept", c.name)
+		}
+	}
+}
+
+// No notification for a session that ended, or that trex shows by now. The
+// limit counts the notifications of all sessions.
+func TestNotifyOtherSessionLimits(t *testing.T) {
+	a, _, out := notifyApp(t)
+	a.notifyIn("session:o", otherView(), false, "", "a", true, "Build", "ok")
+	if out.Len() != 0 {
+		t.Fatalf("a session that ended: %q", out.String())
+	}
+	a.session("session:o")
+	for i := range noticeLimit {
+		a.notify(a.sid, "other", true, "", fmt.Sprint("shown ", i))
+	}
+	out.Reset()
+	a.notifyIn("session:o", otherView(), false, "", "a", true, "Build", "ok")
+	if out.Len() != 0 {
+		t.Fatalf("over the limit: %q", out.String())
 	}
 }

@@ -85,6 +85,7 @@ func Run(sock, label string) error {
 		quitting: make(chan struct{}),
 	}
 	a.host = remoteHost()
+	a.notifyOthers = os.Getenv("TREX_NOTIFY_OTHER_SESSIONS") != "0"
 	a.visitsFile = statePath("visits.json")
 	a.savedFile = statePath("sessions.json")
 	a.visited = loadVisits(a.visitsFile)

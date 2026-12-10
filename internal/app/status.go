@@ -53,7 +53,7 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 	case "desktop_notification":
 		var n rexapi.Notification
 		if json.Unmarshal(be.Payload, &n) == nil {
-			a.notifyProgram(be.BlockID, n)
+			a.notifyProgram(a.sid, be.BlockID, n)
 		}
 	case "process_changed":
 		var p rexapi.ProcessChanged
@@ -72,7 +72,7 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		old, ok := states[s.ID]
 		if ok || !reading { // else it may be no change
 			s.Record.ID = s.ID
-			a.notifyStatus(be.BlockID, old.State, s.Record)
+			a.notifyStatus(a.sid, be.BlockID, old.State, s.Record)
 		}
 		states[s.ID] = s.Record
 		// A program that is done again is news, also after the same state.
@@ -101,16 +101,24 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 }
 
 // handleOtherStatus keeps the program status of a block in session sid, which
-// trex does not show.
+// trex does not show, and tells the user about it.
 func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 	switch be.Name {
+	case "desktop_notification":
+		var n rexapi.Notification
+		if json.Unmarshal(be.Payload, &n) == nil {
+			a.notifyProgram(sid, be.BlockID, n)
+		}
 	case "program_status_changed":
 		var s rexapi.StatusChanged
 		if json.Unmarshal(be.Payload, &s) != nil {
 			return
 		}
 		s.Record.ID = s.ID
-		a.session(sid).block(be.BlockID).states[s.ID] = s.Record
+		states := a.session(sid).block(be.BlockID).states
+		old := states[s.ID]
+		states[s.ID] = s.Record
+		a.notifyStatus(sid, be.BlockID, old.State, s.Record)
 	case "program_status_removed":
 		var s rexapi.StatusRemoved
 		if json.Unmarshal(be.Payload, &s) != nil {

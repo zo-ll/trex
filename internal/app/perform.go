@@ -17,8 +17,8 @@ func (a *app) performRequested(payload json.RawMessage) {
 		return
 	}
 	if r.Action == idleAction { // another trex asks, to send each notification once
-		if r.SessionID != a.sid {
-			a.reply(r.CallID, "refused", "trex shows another session")
+		if r.SessionID != a.sid && !a.notifyOthers {
+			a.reply(r.CallID, "refused", "trex notifies only for the session that it shows")
 			return
 		}
 		a.replyResult(r.CallID, a.idleMillis())

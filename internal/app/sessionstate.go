@@ -1,5 +1,7 @@
 package app
 
+import "github.com/zo-ll/trex/internal/rexapi"
+
 // sessionState is what trex knows about one session of the server, apart from
 // its view: the view of the shown session is in app.view.
 type sessionState struct {
@@ -9,6 +11,9 @@ type sessionState struct {
 	blocks map[string]*blockInfo
 	// marks holds the marks of the windows that are not shown, by window.
 	marks map[string]winMarks
+	// view is the last view that trex read of a session that it does not
+	// show, or nil. It is old if revision is newer.
+	view *rexapi.View
 }
 
 func newSessionState() *sessionState {

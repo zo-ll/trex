@@ -223,11 +223,20 @@ rex.bind("alt+q>u", "session.undo_close")
 
 trex shows a desktop notification when a program asks for one (OSC 9 or OSC 777),
 and when a program that reports its status (OSC 7501), such as an agent, needs an
-answer, has an error or is done. It does so only for the panes of the session that are
-not in sight, for example in another window. A pane in sight gives none, also when your
-terminal does not have the focus.
-At most 5 come in 30 seconds. With several trex clients on one session, only the one
-that you used last (a key, a paste or a click) sends them.
+answer, has an error or is done. It does so for the panes that are not in sight: in
+another window, or in another session of the server. A pane in sight gives none, also
+when your terminal does not have the focus. The title starts with the session, the
+number of the window and its name, such as `build 2:agent`.
+
+A pane of another session is in sight if another trex shows that session, and the pane
+is in sight in its active window. trex calculates this at its own size, so a floating
+pane at the edge can count differently.
+
+At most 5 come in 30 seconds, from all sessions together. With several trex clients on
+the server, only the one that you used last (a key, a paste or a click) sends them.
+
+To get notifications only for the session that trex shows, start trex with
+`TREX_NOTIFY_OTHER_SESSIONS=0`.
 
 The host terminal must know OSC 777. foot shows none while it has the focus. To get
 them for other windows of trex then too, set this in `foot.ini`:
@@ -356,14 +365,14 @@ The files of `app`:
 | Concern | Files |
 | --- | --- |
 | Start and main loop | `run.go`, `app.go` |
-| Server events, sessions and connection | `view.go`, `sessions.go`, `streams.go`, `reconnect.go`, `perform.go`, `owner.go` |
+| Server events, sessions and connection | `router.go`, `sessionstate.go`, `view.go`, `sessions.go`, `streams.go`, `reconnect.go`, `perform.go`, `owner.go` |
 | Keys and mouse | `input.go`, `keymap.go`, `keys.go`, `palette.go`, `modes.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `search.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
 | Floating terminals | `floating.go` |
 | Saved sessions | `saved.go` |
 | Undo of a close | `undo.go` |
-| Notifications and the focus of the host terminal | `notify.go` |
+| Notifications and the focus of the host terminal | `notify.go`, `lastused.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |
 | Work while idle | `idle.go` |
 

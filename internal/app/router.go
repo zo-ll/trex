@@ -47,7 +47,7 @@ var routes = map[string][]route{
 
 	"block_event:clipboard_written":      {{scopeShown, func(a *app, ev event) { a.clipboardWritten(ev.block) }}},
 	"block_event:bell":                   {{scopeShown, statusRoute}},
-	"block_event:desktop_notification":   {{scopeShown, statusRoute}},
+	"block_event:desktop_notification":   {{scopeShown, statusRoute}, {scopeOther, otherStatusRoute}},
 	"block_event:process_changed":        {{scopeShown, statusRoute}},
 	"block_event:program_status_changed": {{scopeShown, statusRoute}, {scopeOther, otherStatusRoute}},
 	"block_event:program_status_removed": {{scopeShown, statusRoute}, {scopeOther, otherStatusRoute}},

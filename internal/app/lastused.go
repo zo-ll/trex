@@ -7,11 +7,16 @@ import (
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
-// All clients of a session get its events, so each trex would send each
-// notification. Only the trex that the user used last sends it: each one
-// answers idleAction with the time since the user typed, pasted or clicked in
-// it, and compares that with the answers of the others. Durations, not clock
-// times, so the clocks of two machines need not agree.
+// Each trex gets the events of all sessions, so each trex would send each
+// notification. Only the trex on the server that the user used last sends it:
+// each one answers idleAction with the time since the user typed, pasted or
+// clicked in it, and compares that with the answers of the others. Durations,
+// not clock times, so the clocks of two machines need not agree.
+//
+// The request names the session of the notification. A trex that notifies only
+// for its own session (TREX_NOTIFY_OTHER_SESSIONS=0) refuses a request for
+// another session, so it does not count there: else it could win, and send
+// nothing.
 
 // idleAction is what a trex asks another trex with client.perform. It is no
 // action for the keys, so it is not in the table of actions.
@@ -26,14 +31,15 @@ func (a *app) idleMillis() int64 {
 }
 
 // ifUsedLast runs f on the main loop if the user used this trex last of the
-// trex clients on its session. A trex that does not answer does not count, so
-// one that closed meanwhile cannot hold notifications back.
-func (a *app) ifUsedLast(f func()) {
+// trex clients on the server that notify for session sid. A trex that does not
+// answer does not count, so one that closed meanwhile cannot hold
+// notifications back.
+func (a *app) ifUsedLast(sid string, f func()) {
 	if a.c == nil { // tests without a server: no other clients
 		f()
 		return
 	}
-	me, idle, sid := a.c.ClientID, a.idleMillis(), a.sid
+	me, idle := a.c.ClientID, a.idleMillis()
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		others := otherIdle(ctx, c, me, sid)
 		return func() {
@@ -44,9 +50,27 @@ func (a *app) ifUsedLast(f func()) {
 	})
 }
 
-// otherIdle asks the other trex clients on session sid how long ago the user
-// used them. A client that fails to answer is left out.
+// otherIdle asks the other trex clients on the server how long ago the user
+// used them, for a notification of session sid. A client that fails to answer
+// or refuses is left out.
 func otherIdle(ctx context.Context, c *rexapi.Control, me, sid string) map[string]int64 {
+	out := map[string]int64{}
+	for _, id := range otherTrex(ctx, c, me, map[string]any{}) {
+		var res struct {
+			Result *int64 `json:"result"`
+		}
+		err := c.Call(ctx, "client.perform", map[string]any{"client_id": id, "action": idleAction,
+			"session_id": sid, "timeout_ms": 1000}, &res)
+		if err == nil && res.Result != nil {
+			out[id] = *res.Result
+		}
+	}
+	return out
+}
+
+// otherTrex lists the trex clients other than client me that client.list
+// gives with the arguments args.
+func otherTrex(ctx context.Context, c *rexapi.Control, me string, args map[string]any) []string {
 	var list struct {
 		Clients []struct {
 			ClientID string `json:"client_id"`
@@ -55,24 +79,16 @@ func otherIdle(ctx context.Context, c *rexapi.Control, me, sid string) map[strin
 			} `json:"info"`
 		} `json:"clients"`
 	}
-	if c.Call(ctx, "client.list", map[string]any{"session_id": sid}, &list) != nil {
+	if c.Call(ctx, "client.list", args, &list) != nil {
 		return nil
 	}
-	out := map[string]int64{}
+	var ids []string
 	for _, cl := range list.Clients {
-		if cl.ClientID == me || cl.Info.Name != "trex" {
-			continue
-		}
-		var res struct {
-			Result *int64 `json:"result"`
-		}
-		err := c.Call(ctx, "client.perform", map[string]any{"client_id": cl.ClientID, "action": idleAction,
-			"session_id": sid, "timeout_ms": 1000}, &res)
-		if err == nil && res.Result != nil {
-			out[cl.ClientID] = *res.Result
+		if cl.ClientID != me && cl.Info.Name == "trex" {
+			ids = append(ids, cl.ClientID)
 		}
 	}
-	return out
+	return ids
 }
 
 // usedLast reports whether client me, idle for idle milliseconds, is the one that
