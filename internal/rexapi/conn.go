@@ -113,6 +113,7 @@ type Control struct {
 	nextID  atomic.Int64
 	mu      sync.Mutex
 	pending map[string]chan msg
+	filter  atomic.Pointer[func(Event) bool]
 	Events  chan Event
 	Done    chan struct{}
 	Err     error
@@ -226,6 +227,9 @@ func (c *Control) readLoop() {
 					ev = Event{Seq: m.Seq, SessionID: se.SessionID, Type: se.Event.Type, Payload: se.Event.Payload}
 				}
 			}
+			if keep := c.filter.Load(); keep != nil && !(*keep)(ev) {
+				continue
+			}
 			select {
 			case c.Events <- ev:
 			default: // drop rather than block the reader; caller refreshes state
@@ -233,6 +237,12 @@ func (c *Control) readLoop() {
 		}
 	}
 }
+
+// SetFilter makes the connection drop each event for which keep is false,
+// before the event goes into Events. Events that nobody uses then cannot fill
+// Events and push out the events that the caller needs. keep runs on the
+// read goroutine of the connection.
+func (c *Control) SetFilter(keep func(Event) bool) { c.filter.Store(&keep) }
 
 // Call invokes a method and decodes its result into out (which may be nil).
 func (c *Control) Call(ctx context.Context, method string, payload, out any) error {
