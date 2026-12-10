@@ -14,6 +14,9 @@ type sessionState struct {
 	// view is the last view that trex read of a session that it does not
 	// show, or nil. It is old if revision is newer.
 	view *rexapi.View
+	// loaded: trex read the status of all blocks of the session, and events
+	// keep it current.
+	loaded bool
 }
 
 func newSessionState() *sessionState {
@@ -37,15 +40,17 @@ func (a *app) session(sid string) *sessionState {
 func (a *app) shownState() *sessionState { return a.session(a.sid) }
 
 // leftSession changes the state of a session that trex leaves into the state
-// of a session that it does not show. The program status of its blocks stays,
-// because the events of all sessions come. trex reads the status again when it
-// comes back, because events could have been lost. A read that is open now
-// ends with no effect. The marks go: only the shown session has them.
+// of a session that it does not show. Its last view and the program status of
+// its blocks stay, because the events of all sessions come. trex reads the
+// status again when it comes back, because events could have been lost. A read
+// that is open now ends with no effect. The marks go: only the shown session
+// has them.
 func (a *app) leftSession(sid string) {
 	if s := a.sessions[sid]; s != nil {
 		for _, b := range s.blocks {
 			b.inView, b.changed = false, nil
 		}
 		s.marks = map[string]winMarks{}
+		s.view, s.loaded = a.view, a.view != nil
 	}
 }

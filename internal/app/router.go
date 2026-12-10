@@ -119,6 +119,9 @@ func (a *app) sessionDestroyed(ev event) {
 		if sid != "" {
 			ended = ended || sid == a.sid
 			delete(a.sessions, sid)
+			if a.reading != nil {
+				a.reading.gone[sid] = true
+			}
 		}
 	}
 	if ended {

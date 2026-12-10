@@ -20,7 +20,8 @@ func (a *app) pickSession() {
 
 // chooseSession lists the sessions in a picker, with others only those that trex
 // does not show, and runs then with the one that the user picks. Labels can repeat; name then starts with the end of the ID,
-// as rex ls shows it.
+// as rex ls shows it. trex reads the status of the other sessions first, for
+// their marks.
 func (a *app) chooseSession(title string, others bool, then func(sid, label, name string)) {
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		var list struct {
@@ -32,38 +33,47 @@ func (a *app) chooseSession(title string, others bool, then func(sid, label, nam
 				a.status("sessions: " + err.Error())
 				return
 			}
-			p := &widget.Picker{Title: title}
-			labels := map[string]int{}
-			for _, s := range list.Sessions {
-				labels[s.Label]++ // also of this one, so a name is the same in each list
-			}
-			if others {
-				list.Sessions = slices.DeleteFunc(list.Sessions, func(s sessionItem) bool { return s.ID == a.sid })
-				if len(list.Sessions) == 0 {
-					a.status("there is no other session")
-					return
-				}
-			}
-			picked := map[string]int{}
-			names := make([]string, len(list.Sessions))
-			for i, s := range list.Sessions {
-				names[i] = s.Label
-				if labels[s.Label] > 1 {
-					names[i] = s.ID[max(0, len(s.ID)-6):] + " " + s.Label // a long label is cut
-				}
-				item := fmt.Sprintf("%d  %s", i+1, names[i])
-				if s.ID == a.sid {
-					item += "  (this one)"
-				}
-				p.Items = append(p.Items, item)
-				picked[item] = i
-			}
-			a.open(p, func(ok bool) {
-				if ok {
-					i := picked[p.Choice()]
-					then(list.Sessions[i].ID, list.Sessions[i].Label, names[i])
-				}
-			})
+			a.readOthers(func() { a.openSessionPicker(title, others, list.Sessions, then) })
+		}
+	})
+}
+
+// openSessionPicker shows the sessions in a picker, each with the mark of its
+// most urgent program status.
+func (a *app) openSessionPicker(title string, others bool, sessions []sessionItem, then func(sid, label, name string)) {
+	p := &widget.Picker{Title: title}
+	labels := map[string]int{}
+	for _, s := range sessions {
+		labels[s.Label]++ // also of this one, so a name is the same in each list
+	}
+	if others {
+		sessions = slices.DeleteFunc(sessions, func(s sessionItem) bool { return s.ID == a.sid })
+		if len(sessions) == 0 {
+			a.status("there is no other session")
+			return
+		}
+	}
+	picked := map[string]int{}
+	names := make([]string, len(sessions))
+	for i, s := range sessions {
+		names[i] = s.Label
+		if labels[s.Label] > 1 {
+			names[i] = s.ID[max(0, len(s.ID)-6):] + " " + s.Label // a long label is cut
+		}
+		item := fmt.Sprintf("%d  %s", i+1, names[i])
+		if m := a.sessionMark(s.ID); m != "" {
+			item += "  " + m
+		}
+		if s.ID == a.sid {
+			item += "  (this one)"
+		}
+		p.Items = append(p.Items, item)
+		picked[item] = i
+	}
+	a.open(p, func(ok bool) {
+		if ok {
+			i := picked[p.Choice()]
+			then(sessions[i].ID, sessions[i].Label, names[i])
 		}
 	})
 }

@@ -115,6 +115,7 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 			return
 		}
 		s.Record.ID = s.ID
+		a.touch(sid, be.BlockID)
 		states := a.session(sid).block(be.BlockID).states
 		old := states[s.ID]
 		states[s.ID] = s.Record
@@ -124,6 +125,7 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 		if json.Unmarshal(be.Payload, &s) != nil {
 			return
 		}
+		a.touch(sid, be.BlockID)
 		if st := a.sessions[sid]; st != nil {
 			if b := st.blocks[be.BlockID]; b != nil {
 				for _, id := range s.IDs {
@@ -248,21 +250,29 @@ func (a *app) applyStatus(id string, records []rexapi.StatusRecord, ok bool) {
 	a.dirty = true
 }
 
+// urgency orders the program states: the higher, the more the user must know.
+var urgency = map[string]int{"done": 1, "working": 2, "error": 3, "blocked": 4}
+
 // programState returns the most urgent program status in window w: blocked (a
 // program waits for the user), error, working, done, or "". An error and the
 // end of some work are news, so they count only in a window that the user was
 // not in since.
 func (a *app) programState(w *rexapi.Window) string {
-	urgency := map[string]int{"done": 1, "working": 2, "error": 3, "blocked": 4}
+	return a.programStateIn(a.shownState(), a.view.ActiveWindowID, w)
+}
+
+// programStateIn is programState for window w of the session with state s.
+// active is the window that the user sees in that session, or "".
+func (a *app) programStateIn(s *sessionState, active string, w *rexapi.Window) string {
 	state := ""
 	for _, id := range w.Blocks() {
-		b := a.shownState().blocks[id]
+		b := s.blocks[id]
 		if b == nil {
 			continue
 		}
 		for _, r := range b.states {
 			news := r.State == "done" || r.State == "error"
-			if news && (w.WindowID == a.view.ActiveWindowID || !r.UpdatedAt.After(a.visited[w.WindowID])) {
+			if news && (w.WindowID == active || !r.UpdatedAt.After(a.visited[w.WindowID])) {
 				continue
 			}
 			if urgency[r.State] > urgency[state] {

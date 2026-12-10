@@ -1,0 +1,90 @@
+package app
+
+import (
+	"testing"
+	"time"
+
+	"github.com/zo-ll/trex/internal/rexapi"
+)
+
+// othersApp is notifyApp with the session session:o of otherView, which trex
+// read.
+func othersApp(t *testing.T) (*app, *[]sent) {
+	a, log, _ := notifyApp(t)
+	s := a.session("session:o")
+	s.view, s.loaded = otherView(), true
+	a.order = []string{a.sid, "session:o"}
+	return a, log
+}
+
+func setOther(a *app, block, state string, at time.Time) {
+	a.session("session:o").block(block).states["x"] = rexapi.StatusRecord{ID: "x", State: state, UpdatedAt: at}
+}
+
+// The session picker marks each session with its most urgent program status.
+// News, such as done, counts only in a window that the user was not in since.
+func TestSessionMark(t *testing.T) {
+	a, _ := othersApp(t)
+	if m := a.sessionMark("session:o"); m != "" {
+		t.Fatalf("no status: %q", m)
+	}
+	now := time.Now()
+	setOther(a, "c", "done", now)
+	if m := a.sessionMark("session:o"); m != "✓" {
+		t.Fatalf("done: %q", m)
+	}
+	a.visited["window:0000beef"] = now.Add(time.Second)
+	if m := a.sessionMark("session:o"); m != "" {
+		t.Fatalf("done, seen since: %q", m)
+	}
+	setOther(a, "a", "blocked", now)
+	if m := a.sessionMark("session:o"); m != "?" {
+		t.Fatalf("blocked: %q", m)
+	}
+	report(a, "other", "program_status_changed", `{"id":"y","record":{"state":"error","updated_at":"`+now.Format(time.RFC3339Nano)+`"}}`)
+	if m := a.sessionMark(a.sid); m != "✗" {
+		t.Fatalf("the shown session: %q", m)
+	}
+	if m := a.sessionMark("session:unknown"); m != "" {
+		t.Fatalf("a session that trex does not know: %q", m)
+	}
+}
+
+// A read of other sessions does not replace the status that an event changed
+// meanwhile, and does not bring back a session that ended.
+func TestReadKeepsNewerEvents(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.reading = &openRead{touched: map[string]map[string]bool{}, gone: map[string]bool{}}
+	a.handleEvent(blockEvent("session:o", "a", "program_status_changed", `{"id":"x","record":{"state":"blocked"}}`))
+	a.handleEvent(rexapi.Event{Type: "session_destroyed", Payload: []byte(`{"session_id":"session:gone"}`)})
+	read := sessionRead{view: otherView(), records: map[string][]rexapi.StatusRecord{
+		"a": {{ID: "x", State: "working"}},
+		"b": {{ID: "z", State: "done"}},
+	}}
+	a.applySession("session:o", read)
+	a.applySession("session:gone", read)
+	s := a.sessions["session:o"]
+	if !s.loaded || s.view == nil || s.blocks["a"].states["x"].State != "blocked" || s.blocks["b"].states["z"].State != "done" {
+		t.Fatalf("loaded %v, view %v, a %+v, b %+v", s.loaded, s.view != nil, s.blocks["a"].states, s.blocks["b"].states)
+	}
+	if _, ok := a.sessions["session:gone"]; ok {
+		t.Fatal("a session that ended came back")
+	}
+}
+
+// When trex leaves a session, it keeps its last view, so the picker can show
+// its mark at once.
+func TestLeftSessionKeepsItsView(t *testing.T) {
+	a, _ := twoWindows(t)
+	setState(a, "other", "x", "blocked", "")
+	old, view := a.sid, a.view
+	a.enterSession("session:b", &rexapi.View{SessionID: "session:b", ActiveWindowID: "w",
+		Windows: []rexapi.Window{{WindowID: "w", FocusedBlockID: "b",
+			Layers: []rexapi.Layer{{Kind: "tiled", Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "b"}}}}}})
+	if s := a.sessions[old]; s.view != view || !s.loaded {
+		t.Fatalf("view kept %v, loaded %v", s.view == view, s.loaded)
+	}
+	if m := a.sessionMark(old); m != "?" {
+		t.Fatalf("mark %q", m)
+	}
+}

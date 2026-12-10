@@ -53,6 +53,8 @@ type app struct {
 	fetchIn    bool
 	fetchMore  bool
 	sessions   map[string]*sessionState // by session ID
+	order      []string                 // the session IDs, in the order of session.list
+	reading    *openRead                // a read of the other sessions, or nil
 
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout

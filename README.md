@@ -238,6 +238,9 @@ the server, only the one that you used last (a key, a paste or a click) sends th
 To get notifications only for the session that trex shows, start trex with
 `TREX_NOTIFY_OTHER_SESSIONS=0`.
 
+The session picker (`session.pick`) marks each session with the most urgent status of
+its programs, with the marks of the status line: `?`, `✗`, `…` or `✓`.
+
 The host terminal must know OSC 777. foot shows none while it has the focus. To get
 them for other windows of trex then too, set this in `foot.ini`:
 
