@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -144,7 +145,10 @@ func (a *app) notifyOther(sid, id string, asked bool, title, body string) {
 		if err != nil {
 			return func() {}
 		}
-		shown := trexShows(ctx, c, me, sid)
+		shown, older := trexShows(ctx, c, me, sid)
+		if older {
+			return func() {} // that trex notifies for its session itself
+		}
 		// The name of a window that the user did not name is the program
 		// of its focused pane, which trex does not follow in other sessions.
 		program := ""
@@ -159,9 +163,19 @@ func (a *app) notifyOther(sid, id string, asked bool, title, body string) {
 	})
 }
 
-// trexShows reports whether a trex other than client me shows session sid.
-func trexShows(ctx context.Context, c *rexapi.Control, me, sid string) bool {
-	return len(otherTrex(ctx, c, me, map[string]any{"session_id": sid})) > 0
+// trexShows reports whether a trex other than client me shows session sid, and
+// whether one of them is an older trex, which does not know serverIdleAction.
+func trexShows(ctx context.Context, c *rexapi.Control, me, sid string) (shown, older bool) {
+	ids := otherTrex(ctx, c, me, map[string]any{"session_id": sid})
+	for _, id := range ids {
+		err := c.Call(ctx, "client.perform", map[string]any{"client_id": id, "action": serverIdleAction,
+			"session_id": sid, "timeout_ms": 1000}, nil)
+		var rerr *rexapi.Error
+		if errors.As(err, &rerr) && rerr.Code == "not_supported" {
+			return true, true
+		}
+	}
+	return len(ids) > 0, false
 }
 
 // notifyIn ends notifyOther on the main loop, with v, the view of session sid.

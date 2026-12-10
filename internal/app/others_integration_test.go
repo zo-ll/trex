@@ -30,15 +30,21 @@ func TestWaitingInOtherSession(t *testing.T) {
 	var created struct {
 		SessionID      string `json:"session_id"`
 		InitialWindows []struct {
+			WindowID string   `json:"window_id"`
 			BlockIDs []string `json:"block_ids"`
 		} `json:"initial_windows"`
 	}
-	// The pane that waits is in the second window, and the first is active.
+	// The pane that waits is in the second window. The last new window is
+	// active, so trex makes the first one active.
 	if err := a.c.Call(a.ctx, "session.create", map[string]any{"label": "other", "initial_windows": []any{
 		map[string]any{"layout": quiet}, map[string]any{"layout": waits}}}, &created); err != nil {
 		t.Fatal(err)
 	}
 	other, block := created.SessionID, created.InitialWindows[1].BlockIDs[0]
+	if err := a.c.Call(a.ctx, "session.focus_window", map[string]any{"session_id": other,
+		"window_id": created.InitialWindows[0].WindowID}, nil); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(500 * time.Millisecond) // the program reports its status
 
 	run := func(what string, done func() bool) {

@@ -27,7 +27,7 @@ var needsArgs = map[string]bool{
 
 // notInPalette holds the actions that are not commands: the palette itself,
 // and what trex calls only for itself.
-var notInPalette = map[string]bool{"client.palette": true, idleAction: true, "trex_style": true}
+var notInPalette = map[string]bool{"client.palette": true, idleAction: true, serverIdleAction: true, "trex_style": true}
 
 // paletteEntry is a line of the palette: an action with the arguments of a
 // binding, or with none, and the keys that run it.

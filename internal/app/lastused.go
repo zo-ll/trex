@@ -22,6 +22,13 @@ import (
 // action for the keys, so it is not in the table of actions.
 const idleAction = "client.idle"
 
+// serverIdleAction has the same answer as idleAction, but only a trex that
+// notifies for the panes of all sessions declares it. An older trex elects only
+// among the clients of its own session, so it sends the notifications of that
+// session whatever the others do. When one shows a session, the other trex
+// clients must not notify for it.
+const serverIdleAction = "client.server_idle"
+
 // idleMillis is the time since the user last used this trex, or -1 if never.
 func (a *app) idleMillis() int64 {
 	if a.usedAt.IsZero() {
