@@ -1,0 +1,77 @@
+{"scenario":"idle","build":"main","args":"0 30","result":{"cpu_s": 0.02, "rss_kib": 14400, "hwm_kib": 14400, "heap_mb": 1, "server_cpu_s": 0.13000000000000003, "server_rss_kib": 55296}}
+{"scenario":"idle","build":"branch","args":"0 30","result":{"cpu_s": 0.009999999999999998, "rss_kib": 14016, "hwm_kib": 14016, "heap_mb": 1, "server_cpu_s": 0.12, "server_rss_kib": 55488}}
+{"scenario":"idle","build":"main","args":"0 30","result":{"cpu_s": 0.02, "rss_kib": 14016, "hwm_kib": 14016, "heap_mb": 1, "server_cpu_s": 0.11000000000000001, "server_rss_kib": 55104}}
+{"scenario":"idle","build":"branch","args":"0 30","result":{"cpu_s": 0.02, "rss_kib": 14592, "hwm_kib": 14592, "heap_mb": 1, "server_cpu_s": 0.11999999999999997, "server_rss_kib": 55680}}
+{"scenario":"idle","build":"main","args":"0 30","result":{"cpu_s": 0.02, "rss_kib": 14400, "hwm_kib": 14400, "heap_mb": 1, "server_cpu_s": 0.11000000000000001, "server_rss_kib": 56064}}
+{"scenario":"idle","build":"branch","args":"0 30","result":{"cpu_s": 0.02, "rss_kib": 14784, "hwm_kib": 14784, "heap_mb": 1, "server_cpu_s": 0.11000000000000001, "server_rss_kib": 55104}}
+{"scenario":"idle","build":"main","args":"8 30","result":{"cpu_s": 0.02, "rss_kib": 14744, "hwm_kib": 15360, "heap_mb": 1, "server_cpu_s": 0.12999999999999995, "server_rss_kib": 58368}}
+{"scenario":"idle","build":"branch","args":"8 30","result":{"cpu_s": 0.020000000000000004, "rss_kib": 14208, "hwm_kib": 14208, "heap_mb": null, "server_cpu_s": 0.16000000000000003, "server_rss_kib": 61056}}
+{"scenario":"idle","build":"main","args":"8 30","result":{"cpu_s": 0.03, "rss_kib": 14976, "hwm_kib": 14976, "heap_mb": null, "server_cpu_s": 0.15000000000000002, "server_rss_kib": 59328}}
+{"scenario":"idle","build":"branch","args":"8 30","result":{"cpu_s": 0.020000000000000004, "rss_kib": 14784, "hwm_kib": 14784, "heap_mb": null, "server_cpu_s": 0.16000000000000003, "server_rss_kib": 59904}}
+{"scenario":"idle","build":"main","args":"8 30","result":{"cpu_s": 0.02, "rss_kib": 14784, "hwm_kib": 14784, "heap_mb": 1, "server_cpu_s": 0.14, "server_rss_kib": 59904}}
+{"scenario":"idle","build":"branch","args":"8 30","result":{"cpu_s": 0.010000000000000002, "rss_kib": 14384, "hwm_kib": 14592, "heap_mb": 1, "server_cpu_s": 0.15000000000000002, "server_rss_kib": 59520}}
+{"scenario":"idle","build":"main","args":"32 30","result":{"cpu_s": 0.02, "rss_kib": 13824, "hwm_kib": 13824, "heap_mb": 1, "server_cpu_s": 0.17999999999999994, "server_rss_kib": 68736}}
+{"scenario":"idle","build":"branch","args":"32 30","result":{"cpu_s": 0.020000000000000004, "rss_kib": 14592, "hwm_kib": 14592, "heap_mb": 1, "server_cpu_s": 0.16999999999999993, "server_rss_kib": 70848}}
+{"scenario":"idle","build":"main","args":"32 30","result":{"cpu_s": 0.009999999999999998, "rss_kib": 14976, "hwm_kib": 14976, "heap_mb": 1, "server_cpu_s": 0.18999999999999995, "server_rss_kib": 68352}}
+{"scenario":"idle","build":"branch","args":"32 30","result":{"cpu_s": 0.020000000000000004, "rss_kib": 15148, "hwm_kib": 15552, "heap_mb": 1, "server_cpu_s": 0.16999999999999993, "server_rss_kib": 70848}}
+{"scenario":"idle","build":"main","args":"32 30","result":{"cpu_s": 0.02, "rss_kib": 14400, "hwm_kib": 14400, "heap_mb": 1, "server_cpu_s": 0.16999999999999993, "server_rss_kib": 71040}}
+{"scenario":"idle","build":"branch","args":"32 30","result":{"cpu_s": 0.03, "rss_kib": 14700, "hwm_kib": 15360, "heap_mb": 1, "server_cpu_s": 0.16000000000000014, "server_rss_kib": 70848}}
+{"scenario":"event_load","build":"main","args":"8 30 0.1","result":{"cpu_s": 0.02, "rss_kib": 14208, "hwm_kib": 14208, "rss_after_kib": 14208, "heap_peak_mb": null, "heap_end_mb": null, "notifications": 0, "server_cpu_s": 2.6599999999999997, "server_rss_kib": 61440}}
+{"scenario":"event_load","build":"branch","args":"8 30 0.1","result":{"cpu_s": 1.03, "rss_kib": 15972, "hwm_kib": 16380, "rss_after_kib": 15972, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 5, "server_cpu_s": 3.44, "server_rss_kib": 62280}}
+{"scenario":"event_load","build":"main","args":"8 30 0.1","result":{"cpu_s": 0.02, "rss_kib": 14208, "hwm_kib": 14208, "rss_after_kib": 14208, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 0, "server_cpu_s": 2.74, "server_rss_kib": 61440}}
+{"scenario":"event_load","build":"branch","args":"8 30 0.1","result":{"cpu_s": 1.03, "rss_kib": 15360, "hwm_kib": 16368, "rss_after_kib": 15360, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 8, "server_cpu_s": 3.35, "server_rss_kib": 62768}}
+{"scenario":"event_load","build":"main","args":"8 30 0.1","result":{"cpu_s": 0.02, "rss_kib": 13632, "hwm_kib": 13632, "rss_after_kib": 13632, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 0, "server_cpu_s": 2.73, "server_rss_kib": 61248}}
+{"scenario":"event_load","build":"branch","args":"8 30 0.1","result":{"cpu_s": 1.02, "rss_kib": 16672, "hwm_kib": 16672, "rss_after_kib": 16672, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 5, "server_cpu_s": 3.45, "server_rss_kib": 62940}}
+{"scenario":"event_load","build":"main","args":"32 30 0.1","result":{"cpu_s": 0.03, "rss_kib": 14400, "hwm_kib": 14400, "rss_after_kib": 14400, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 0, "server_cpu_s": 6.85, "server_rss_kib": 71164}}
+{"scenario":"event_load","build":"branch","args":"32 30 0.1","result":{"cpu_s": 4.04, "rss_kib": 15648, "hwm_kib": 16472, "rss_after_kib": 15648, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 10, "server_cpu_s": 10.61, "server_rss_kib": 69868}}
+{"scenario":"event_load","build":"main","args":"32 30 0.1","result":{"cpu_s": 0.01, "rss_kib": 14592, "hwm_kib": 14592, "rss_after_kib": 14592, "heap_peak_mb": null, "heap_end_mb": null, "notifications": 0, "server_cpu_s": 6.68, "server_rss_kib": 70572}}
+{"scenario":"event_load","build":"branch","args":"32 30 0.1","result":{"cpu_s": 3.84, "rss_kib": 16700, "hwm_kib": 16716, "rss_after_kib": 16700, "heap_peak_mb": 2, "heap_end_mb": 1, "notifications": 10, "server_cpu_s": 10.08, "server_rss_kib": 70980}}
+{"scenario":"event_load","build":"main","args":"32 30 0.1","result":{"cpu_s": 0.009999999999999998, "rss_kib": 13632, "hwm_kib": 13632, "rss_after_kib": 13632, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 0, "server_cpu_s": 6.38, "server_rss_kib": 71352}}
+{"scenario":"event_load","build":"branch","args":"32 30 0.1","result":{"cpu_s": 3.92, "rss_kib": 17024, "hwm_kib": 17128, "rss_after_kib": 17024, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 10, "server_cpu_s": 10.299999999999999, "server_rss_kib": 70984}}
+{"scenario":"event_load","build":"main","args":"32 30 0.02","result":{"cpu_s": 0.03, "rss_kib": 14208, "hwm_kib": 14208, "rss_after_kib": 14208, "heap_peak_mb": null, "heap_end_mb": null, "notifications": 0, "server_cpu_s": 19.24, "server_rss_kib": 70968}}
+{"scenario":"event_load","build":"branch","args":"32 30 0.02","result":{"cpu_s": 19.619999999999997, "rss_kib": 16440, "hwm_kib": 17072, "rss_after_kib": 16440, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 10, "server_cpu_s": 40.660000000000004, "server_rss_kib": 71488}}
+{"scenario":"event_load","build":"main","args":"32 30 0.02","result":{"cpu_s": 0.01, "rss_kib": 14016, "hwm_kib": 14016, "rss_after_kib": 14016, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 0, "server_cpu_s": 19.43, "server_rss_kib": 72396}}
+{"scenario":"event_load","build":"branch","args":"32 30 0.02","result":{"cpu_s": 17.619999999999997, "rss_kib": 16860, "hwm_kib": 17640, "rss_after_kib": 16860, "heap_peak_mb": 1, "heap_end_mb": 1, "notifications": 10, "server_cpu_s": 34.26, "server_rss_kib": 71424}}
+{"scenario":"start","build":"main","args":"0","result":{"first_frame_ms": 6.857197993667796, "cpu_5s": 0.02, "rss_kib": 14208}}
+{"scenario":"start","build":"branch","args":"0","result":{"first_frame_ms": 6.955930002732202, "cpu_5s": 0.01, "rss_kib": 14400}}
+{"scenario":"start","build":"main","args":"0","result":{"first_frame_ms": 6.86396099627018, "cpu_5s": 0.01, "rss_kib": 14016}}
+{"scenario":"start","build":"branch","args":"0","result":{"first_frame_ms": 7.195982005214319, "cpu_5s": 0.02, "rss_kib": 14932}}
+{"scenario":"start","build":"main","args":"0","result":{"first_frame_ms": 6.945631001144648, "cpu_5s": 0.01, "rss_kib": 14400}}
+{"scenario":"start","build":"branch","args":"0","result":{"first_frame_ms": 7.357024995144457, "cpu_5s": 0.01, "rss_kib": 14016}}
+{"scenario":"start","build":"main","args":"0","result":{"first_frame_ms": 12.096806996851228, "cpu_5s": 0.02, "rss_kib": 14976}}
+{"scenario":"start","build":"branch","args":"0","result":{"first_frame_ms": 9.039944998221472, "cpu_5s": 0.02, "rss_kib": 14592}}
+{"scenario":"start","build":"main","args":"0","result":{"first_frame_ms": 7.120702008251101, "cpu_5s": 0.02, "rss_kib": 14208}}
+{"scenario":"start","build":"branch","args":"0","result":{"first_frame_ms": 9.104836994083598, "cpu_5s": 0.02, "rss_kib": 14400}}
+{"scenario":"start","build":"main","args":"32","result":{"first_frame_ms": 9.278087003622204, "cpu_5s": 0.02, "rss_kib": 14208}}
+{"scenario":"start","build":"branch","args":"32","result":{"first_frame_ms": 9.17795799614396, "cpu_5s": 0.07, "rss_kib": 14396}}
+{"scenario":"start","build":"main","args":"32","result":{"first_frame_ms": 8.983548992546275, "cpu_5s": 0.02, "rss_kib": 14400}}
+{"scenario":"start","build":"branch","args":"32","result":{"first_frame_ms": 6.980247009778395, "cpu_5s": 0.05, "rss_kib": 14780}}
+{"scenario":"start","build":"main","args":"32","result":{"first_frame_ms": 7.025680999504402, "cpu_5s": 0.02, "rss_kib": 13824}}
+{"scenario":"start","build":"branch","args":"32","result":{"first_frame_ms": 6.844810995971784, "cpu_5s": 0.05, "rss_kib": 14560}}
+{"scenario":"start","build":"main","args":"32","result":{"first_frame_ms": 7.164686001488008, "cpu_5s": 0.01, "rss_kib": 14208}}
+{"scenario":"start","build":"branch","args":"32","result":{"first_frame_ms": 9.057156989001669, "cpu_5s": 0.05, "rss_kib": 15168}}
+{"scenario":"start","build":"main","args":"32","result":{"first_frame_ms": 6.9139569968683645, "cpu_5s": 0.01, "rss_kib": 14400}}
+{"scenario":"start","build":"branch","args":"32","result":{"first_frame_ms": 6.897876999573782, "cpu_5s": 0.06, "rss_kib": 14928}}
+{"scenario":"picker","build":"main","args":"0","result":{"first_ms": 18.873522989451885, "second_ms": 2.214852996985428}}
+{"scenario":"picker","build":"branch","args":"0","result":{"first_ms": 4.238594003254548, "second_ms": 4.332445998443291}}
+{"scenario":"picker","build":"main","args":"0","result":{"first_ms": 18.959384004119784, "second_ms": 2.1670830028597265}}
+{"scenario":"picker","build":"branch","args":"0","result":{"first_ms": 2.138591997209005, "second_ms": 4.358225007308647}}
+{"scenario":"picker","build":"main","args":"0","result":{"first_ms": 18.84247499401681, "second_ms": 4.311642987886444}}
+{"scenario":"picker","build":"branch","args":"0","result":{"first_ms": 4.33523599349428, "second_ms": 4.366422988823615}}
+{"scenario":"picker","build":"main","args":"0","result":{"first_ms": 18.882685995777138, "second_ms": 4.291445002309047}}
+{"scenario":"picker","build":"branch","args":"0","result":{"first_ms": 4.253760998835787, "second_ms": 2.136534996679984}}
+{"scenario":"picker","build":"main","args":"0","result":{"first_ms": 19.042629006435163, "second_ms": 2.208160003647208}}
+{"scenario":"picker","build":"branch","args":"0","result":{"first_ms": 2.1486089972313493, "second_ms": 4.323795990785584}}
+{"scenario":"picker","build":"main","args":"32","result":{"first_ms": 18.982955007231794, "second_ms": 2.159650990506634}}
+{"scenario":"picker","build":"branch","args":"32","result":{"first_ms": 4.278944004909135, "second_ms": 4.307406998123042}}
+{"scenario":"picker","build":"main","args":"32","result":{"first_ms": 18.894975000876002, "second_ms": 2.141452001524158}}
+{"scenario":"picker","build":"branch","args":"32","result":{"first_ms": 4.387388005852699, "second_ms": 4.246743003022857}}
+{"scenario":"picker","build":"main","args":"32","result":{"first_ms": 18.922559000202455, "second_ms": 2.2811250091763213}}
+{"scenario":"picker","build":"branch","args":"32","result":{"first_ms": 4.2959699931088835, "second_ms": 4.239749992848374}}
+{"scenario":"picker","build":"main","args":"32","result":{"first_ms": 19.039371007238515, "second_ms": 2.141864999430254}}
+{"scenario":"picker","build":"branch","args":"32","result":{"first_ms": 4.375939010060392, "second_ms": 4.461844990146346}}
+{"scenario":"picker","build":"main","args":"32","result":{"first_ms": 18.877502996474504, "second_ms": 2.261914996779524}}
+{"scenario":"picker","build":"branch","args":"32","result":{"first_ms": 4.276321007637307, "second_ms": 2.1489409991772845}}
+{"scenario":"notify_latency","build":"branch","args":"10","result":{"latency_ms": [5.494594573974609, 2.4170875549316406, 2.3894309997558594, 2.795696258544922, 2.5680065155029297, 2.8290748596191406, 2.809286117553711, 4.075288772583008, 2.3741722106933594, 2.511262893676758]}}
+{"scenario":"churn","build":"main","args":"300 8","result":{"rss_kib": {"start": 14400, "middle": 14400, "end": 14400}, "heap_mb": {"start": 1, "middle": 1, "end": 1}, "cpu_s": 0.03}}
+{"scenario":"churn","build":"branch","args":"300 8","result":{"rss_kib": {"start": 14016, "middle": 14392, "end": 15160}, "heap_mb": {"start": 1, "middle": 1, "end": 1}, "cpu_s": 0.72}}
