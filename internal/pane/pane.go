@@ -6,14 +6,19 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"strconv"
+	"sync"
 
 	"github.com/zo-ll/tide/screen"
 	"go.mitchellh.com/libghostty"
 )
 
-// Pane holds the local terminal state for one Rex block. It is used only from
-// the main loop goroutine, because libghostty objects are not thread safe.
+// Pane holds the local terminal state for one Rex block. libghostty objects
+// are not thread safe: the main loop and the compressor use a pane only while
+// they hold its lock (Lock), and the compressor checks Closed first.
 type Pane struct {
+	mu     sync.Mutex
+	closed bool
+
 	BlockID string
 	Worker  int // the stream worker that feeds this pane
 	nonce   uint64
@@ -97,8 +102,19 @@ func (p *Pane) ShowsHistory() bool {
 	return err == nil && !live
 }
 
-// Close stops the stream and frees the terminal.
+// Lock gives the caller the use of the terminal of the pane until Unlock.
+func (p *Pane) Lock() { p.mu.Lock() }
+
+// Unlock ends the use that Lock gave.
+func (p *Pane) Unlock() { p.mu.Unlock() }
+
+// Closed reports whether Close freed the terminal. Call it with the lock.
+func (p *Pane) Closed() bool { return p.closed }
+
+// Close stops the stream and frees the terminal. Call it with the lock, so
+// that the compressor sees Closed before it uses the terminal again.
 func (p *Pane) Close() {
+	p.closed = true
 	if p.Cancel != nil {
 		p.Cancel()
 	}
