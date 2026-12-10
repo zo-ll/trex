@@ -1,0 +1,119 @@
+package app
+
+import (
+	"encoding/json"
+
+	"github.com/zo-ll/trex/internal/rexapi"
+)
+
+// The router gives each event of the server to the parts of trex that use it.
+// Each route has a scope: the events of this client, of the session that trex
+// shows, or of any session. A route of the shown session ignores the events of
+// the other sessions, such as those of a session that trex leaves now. The
+// scope of a route is a rule: a clipboard write of a session that the user
+// does not see must not reach the host clipboard.
+
+// scope tells which events a route gets.
+type scope int
+
+const (
+	scopeClient scope = iota // events for this client, of no session
+	scopeShown               // events of the session that trex shows
+	scopeServer              // events of any session
+)
+
+// event is a server event, and for a block event of a terminal, its
+// contents.
+type event struct {
+	rexapi.Event
+	block rexapi.BlockEvent
+}
+
+type route struct {
+	scope  scope
+	handle func(a *app, ev event)
+}
+
+// routes holds the routes by event type, and for a block event of a terminal,
+// by "block_event:" and the name of the event.
+var routes = map[string][]route{
+	"keymap_changed":           {{scopeClient, func(a *app, ev event) { a.keymapChanged(ev.Payload) }}},
+	"client_perform_requested": {{scopeClient, func(a *app, ev event) { a.performRequested(ev.Payload) }}},
+	"client_prompt_requested":  {{scopeClient, func(a *app, ev event) { a.promptRequested(ev.Payload) }}},
+	"session_view_changed":     {{scopeServer, (*app).viewChanged}},
+	"session_destroyed":        {{scopeServer, (*app).sessionDestroyed}},
+	"block_closed":             {{scopeShown, (*app).blockClosed}},
+
+	"block_event:clipboard_written":      {{scopeShown, func(a *app, ev event) { a.clipboardWritten(ev.block) }}},
+	"block_event:bell":                   {{scopeShown, statusRoute}},
+	"block_event:desktop_notification":   {{scopeShown, statusRoute}},
+	"block_event:process_changed":        {{scopeShown, statusRoute}},
+	"block_event:program_status_changed": {{scopeShown, statusRoute}},
+	"block_event:program_status_removed": {{scopeShown, statusRoute}},
+}
+
+func statusRoute(a *app, ev event) { a.handleStatusEvent(ev.block) }
+
+// handleEvent gives an event of the server to its routes. Block events of
+// other creators than the terminal have no routes.
+func (a *app) handleEvent(e rexapi.Event) {
+	ev := event{Event: e}
+	key := e.Type
+	if e.Type == "block_event" {
+		if json.Unmarshal(e.Payload, &ev.block) != nil || ev.block.Creator != rexapi.TerminalCreator {
+			return
+		}
+		key += ":" + ev.block.Name
+	}
+	for _, r := range routes[key] {
+		if r.scope == scopeShown && e.SessionID != a.sid {
+			continue
+		}
+		r.handle(a, ev)
+	}
+}
+
+// viewChanged notes the newest revision of a session's view, also for a
+// session that trex enters now, and reads the view of the shown session again.
+func (a *app) viewChanged(ev event) {
+	var p struct {
+		Revision int64 `json:"revision"`
+	}
+	if ev.SessionID == "" || json.Unmarshal(ev.Payload, &p) != nil {
+		return
+	}
+	s := a.session(ev.SessionID)
+	s.revision = max(s.revision, p.Revision)
+	if ev.SessionID == a.sid && !a.fetchIn && a.viewIsOld() {
+		a.fetchView() // else gotView compares the revisions
+	}
+}
+
+// sessionDestroyed forgets a session that ended. If trex shows it, trex goes
+// to another one. The server can name the session in the event or in its
+// payload.
+func (a *app) sessionDestroyed(ev event) {
+	var p struct {
+		SessionID string `json:"session_id"`
+	}
+	_ = json.Unmarshal(ev.Payload, &p)
+	ended := false
+	for _, sid := range []string{p.SessionID, ev.SessionID} {
+		if sid != "" {
+			ended = ended || sid == a.sid
+			delete(a.sessions, sid)
+		}
+	}
+	if ended {
+		a.sessionEnded("session closed")
+	}
+}
+
+func (a *app) blockClosed(ev event) {
+	var p struct {
+		BlockID string `json:"block_id"`
+	}
+	if json.Unmarshal(ev.Payload, &p) == nil {
+		a.forgetMouseFor(p.BlockID)
+	}
+}
