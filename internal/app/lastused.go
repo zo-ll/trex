@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/session"
 )
 
 // Each trex gets the events of all sessions, so each trex would send each
@@ -12,6 +13,11 @@ import (
 // each one answers idleAction with the time since the user typed, pasted or
 // clicked in it, and compares that with the answers of the others. Durations,
 // not clock times, so the clocks of two machines need not agree.
+//
+// A trex that runs in a pane of the same server writes its notifications into
+// that pane, where the trex that shows the pane takes them for its own output
+// in sight. So it refuses the requests, and it sends only when no other trex
+// answers.
 //
 // The request names the session of the notification. A trex that notifies only
 // for its own session (TREX_NOTIFY_OTHER_SESSIONS=0) refuses a request for
@@ -28,6 +34,17 @@ const idleAction = "client.idle"
 // session whatever the others do. When one shows a session, the other trex
 // clients must not notify for it.
 const serverIdleAction = "client.server_idle"
+
+// findInPane finds out whether trex runs in a pane of its server.
+func (a *app) findInPane() {
+	if a.c == nil || a.c.Done == nil { // tests without a server
+		return
+	}
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		in := session.InPane(ctx, c)
+		return func() { a.inPane = in }
+	})
+}
 
 // idleMillis is the time since the user last used this trex, or -1 if never.
 func (a *app) idleMillis() int64 {
@@ -50,6 +67,12 @@ func (a *app) ifUsedLast(sid string, f func()) {
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		others := otherIdle(ctx, c, me, sid)
 		return func() {
+			if a.inPane {
+				if len(others) == 0 {
+					f()
+				}
+				return
+			}
 			if usedLast(me, idle, others) {
 				f()
 			}

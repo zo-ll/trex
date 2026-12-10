@@ -100,13 +100,16 @@ type app struct {
 	// notifyOthers: trex also notifies for the sessions that it does not
 	// show. TREX_NOTIFY_OTHER_SESSIONS=0 turns it off.
 	notifyOthers bool
-	closed       []*closedPane // for an undo, the last one at the end
-	returning    bool          // a pane came back, and waits for a current view
-	splitting    int           // panes of newPane that are not in the view yet
-	changing     int           // requests that change the view, without an answer
-	changed      int64         // the highest revision in their answers
-	steps        []paneStep    // they wait for a current view
-	focuses      int           // requests that can change the focus
+	// inPane: trex runs in a pane of its server, so its notifications go to
+	// that pane. See lastused.go.
+	inPane    bool
+	closed    []*closedPane // for an undo, the last one at the end
+	returning bool          // a pane came back, and waits for a current view
+	splitting int           // panes of newPane that are not in the view yet
+	changing  int           // requests that change the view, without an answer
+	changed   int64         // the highest revision in their answers
+	steps     []paneStep    // they wait for a current view
+	focuses   int           // requests that can change the focus
 	// nextWindow is the active window after all requests so far, or "" if trex
 	// does not know it yet.
 	nextWindow string

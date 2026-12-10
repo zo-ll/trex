@@ -120,6 +120,16 @@ func TestNotifyFromOtherSession(t *testing.T) {
 	if want := "\x1b]777;notify;new 2:agent;once\x1b\\"; out.String() != want {
 		t.Fatalf("got %q, want %q", out.String(), want)
 	}
+
+	// In a pane of the server, this trex leaves the notification to the other
+	// trex clients, though the user used it last: its own would go to its pane.
+	a.inPane = true
+	out.Reset()
+	create("inpane", "lost")
+	run(3 * time.Second)
+	if got := out.String(); got != "" {
+		t.Fatalf("a trex in a pane: got %q", got)
+	}
 }
 
 // fakeTrex is a client with the name of trex that answers that it was never

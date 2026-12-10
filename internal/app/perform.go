@@ -21,6 +21,10 @@ func (a *app) performRequested(payload json.RawMessage) {
 			a.reply(r.CallID, "refused", "trex notifies only for the session that it shows")
 			return
 		}
+		if a.inPane {
+			a.reply(r.CallID, "refused", "trex runs in a pane: its notifications do not reach the user")
+			return
+		}
 		a.replyResult(r.CallID, a.idleMillis())
 		return
 	}

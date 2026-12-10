@@ -126,6 +126,7 @@ func Run(sock, label string) error {
 	a.tellFocus()
 	a.loadKeymap()
 	a.readOthers(func() {}) // for the notifications of other sessions
+	a.findInPane()
 	term.QueryColors(a.out)
 	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)

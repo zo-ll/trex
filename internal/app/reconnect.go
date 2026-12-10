@@ -103,6 +103,7 @@ func (a *app) finishReconnect(res reconnResult) {
 		s.loaded = false // the same for the other sessions
 	}
 	a.refreshOthers()
+	a.findInPane() // the server may have restarted
 	a.themed = map[string]bool{}
 	a.splitting, a.changed = 0, 0
 	if res.self {

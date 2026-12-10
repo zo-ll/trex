@@ -200,6 +200,10 @@ func TestAnswerIdle(t *testing.T) {
 	if r := ask("session:other"); r["result"] == nil {
 		t.Errorf("another session, with notifications of other sessions: %v", r)
 	}
+	a.inPane = true // its notifications go to its pane: it must lose
+	if r := ask(a.sid); r["error"] == nil {
+		t.Errorf("a trex in a pane: %v", r)
+	}
 }
 
 // otherView is the view of session:o: window 1 has the panes a and b, and
