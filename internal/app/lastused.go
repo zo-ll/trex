@@ -35,6 +35,24 @@ const idleAction = "client.idle"
 // clients must not notify for it.
 const serverIdleAction = "client.server_idle"
 
+// answerIdle answers an election request for session r.SessionID. An older
+// trex that shows that session sends its notifications itself and does not
+// know of the others. So when one shows it, this trex leaves the election to
+// it: it refuses, and ifUsedLast does not send.
+func (a *app) answerIdle(r rexapi.PerformRequest) {
+	me, idle, sid, call := a.c.ClientID, a.idleMillis(), r.SessionID, r.CallID
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		_, older := trexShows(ctx, c, me, sid)
+		return func() {
+			if older {
+				a.reply(call, "refused", "an older trex shows the session and notifies for it")
+				return
+			}
+			a.replyResult(call, idle)
+		}
+	})
+}
+
 // findInPane finds out whether trex runs in a pane of its server.
 func (a *app) findInPane() {
 	if a.c == nil || a.c.Done == nil { // tests without a server
@@ -66,7 +84,11 @@ func (a *app) ifUsedLast(sid string, f func()) {
 	me, idle := a.c.ClientID, a.idleMillis()
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		others := otherIdle(ctx, c, me, sid)
+		_, older := trexShows(ctx, c, me, sid)
 		return func() {
+			if older { // see answerIdle
+				return
+			}
 			if a.inPane {
 				if len(others) == 0 {
 					f()

@@ -25,6 +25,10 @@ func (a *app) performRequested(payload json.RawMessage) {
 			a.reply(r.CallID, "refused", "trex runs in a pane: its notifications do not reach the user")
 			return
 		}
+		if r.Action == idleAction && a.c != nil && a.c.Done != nil {
+			a.answerIdle(r)
+			return
+		}
 		a.replyResult(r.CallID, a.idleMillis())
 		return
 	}

@@ -121,6 +121,55 @@ func TestNotifyFromOtherSession(t *testing.T) {
 		t.Fatalf("got %q, want %q", out.String(), want)
 	}
 
+	// An older trex shows the session of this trex too. It sends for a pane out
+	// of sight, and it does not know of the other trex clients: so this trex
+	// refuses the election, and stays silent though the user used it last.
+	if err := older.Call(a.ctx, "session.attach", map[string]any{"session_id": a.sid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	decl := []map[string]any{{"name": idleAction, "kind": "client", "title": "idle"},
+		{"name": serverIdleAction, "kind": "client", "title": "idle"}}
+	if err := a.c.Call(a.ctx, "client.keymap", map[string]any{"actions": decl}, nil); err != nil {
+		t.Fatal(err)
+	}
+	hook := a.sendHook // it does not send replies
+	var reply map[string]any
+	a.sendHook = func(method string, args map[string]any) {
+		if method == "client.reply" {
+			reply = args
+		}
+		hook(method, args)
+	}
+	go older.Call(a.ctx, "client.perform", map[string]any{"client_id": a.c.ClientID, "action": idleAction,
+		"session_id": a.sid, "timeout_ms": 2000}, nil)
+	run(time.Second)
+	a.sendHook = hook
+	if reply == nil || reply["error"] == nil {
+		t.Fatalf("the election of an older trex: this trex answered %v", reply)
+	}
+	var v rexapi.View
+	if err := a.c.Call(a.ctx, "session.view", map[string]any{"session_id": a.sid}, &v); err != nil {
+		t.Fatal(err)
+	}
+	script := `sleep 1; printf '\033]9;older\033\\'; sleep 60`
+	if err := a.c.Call(a.ctx, "session.new_window", map[string]any{"session_id": a.sid, "layout": map[string]any{"block": map[string]any{
+		"flavor": session.ShellFlavor, "options": map[string]any{"shell": "none", "command": []string{"sh", "-c", script}},
+	}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.c.Call(a.ctx, "session.focus_window", map[string]any{"session_id": a.sid, "window_id": v.ActiveWindowID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.settle() // this trex knows the new window
+	out.Reset()
+	run(3 * time.Second)
+	if got := out.String(); got != "" {
+		t.Fatalf("an older trex shows this session: got %q", got)
+	}
+	if err := older.Call(a.ctx, "session.detach", map[string]any{"session_id": a.sid}, nil); err != nil {
+		t.Fatal(err)
+	}
+
 	// In a pane of the server, this trex leaves the notification to the other
 	// trex clients, though the user used it last: its own would go to its pane.
 	a.inPane = true
