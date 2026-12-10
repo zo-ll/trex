@@ -121,11 +121,29 @@ So two costs add up:
 1. **A cost for each event of another session.** 9600 title events cost 1.18 s, about 120 µs each, with almost no extra work on the server. The events have a route (the status of other sessions), so they pass the filter. The cause of 120 µs is not yet known. A probable cause is the work on the main loop after each event, for example a new frame.
 2. **Server calls for each status change.** A change to "blocked" goes to `notifyOther`. That function calls `IsSelf`, `session.view`, and `trexShows` (`client.list` and one `client.perform` for each trex) before it applies the limit of 5 notifications in 30 s. So the server does this work also for the notifications that the limit stops.
 
-Proposed corrections, for a later change:
+Proposed corrections (the first one is in `b83aa8e`, see below):
 
 - Apply the limit (`notices.allow`) before the server calls in `notifyOther`.
 - Find the cost of each event with a CPU profile, and remove the work that an event without news does not need.
 - Measure again with `LOAD_MODE=title`, `working` and `status`.
+
+### After the fix (`b83aa8e`)
+
+Commit `b83aa8e` makes the first correction: `notifyOther` checks the limit before the server calls. It also counts the checks that still run, so that a burst of events cannot pass the limit. Two runs of each build, 32 other sessions × 10 events/s for 30 s:
+
+| Load | trex CPU, `6111874` → `b83aa8e` | server CPU, `6111874` → `b83aa8e` |
+| --- | --- | --- |
+| Status changes only | 3580, 3400 → 2120, 1910 ms | 9530, 9350 → 7480, 6960 ms |
+| Mixed load (`load.sh`) | 4100, 3900 → 2300, 2350 ms | 10470, 10090 → 7940, 7980 ms |
+
+trex still sends 10 notifications in each run.
+
+A CPU profile (a build with `runtime/pprof`, not in the branch) shows where the rest of the cost goes:
+
+- With titles only, `rexapi.(*Control).readLoop` takes 72% of the trex CPU: the socket reads and the JSON decode of each event. The filter then drops the event. Each title change is one `block_event:title_changed`, so the server sends no extra events.
+- With a repeated status, `readLoop` takes 59%, and the status code of trex (`handleOtherStatus`) takes 4%. Most of the rest is the Go runtime, which gives each event from the read goroutine to the main loop.
+
+`session.attach_all` has only two scopes. `session` leaves out every `block_event`, but trex needs the block events for notifications and program status. So trex must read each event of each session, and the rest of the cost stays while the server has no finer scope. With the mixed load at 10 events/s from 32 sessions, trex now uses about 8% of one core.
 
 ## Memory over time
 
