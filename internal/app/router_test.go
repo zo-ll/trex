@@ -32,8 +32,8 @@ func TestEventsOfOtherSessions(t *testing.T) {
 			if out.Len() != 0 || a.dirty || len(a.shownState().marks) != 0 {
 				t.Fatalf("out %q, dirty %v, marks %v", out.String(), a.dirty, a.shownState().marks)
 			}
-			if _, ok := a.sessions["session:other"]; ok {
-				t.Fatal("an event of a block made a state for its session")
+			if _, ok := a.sessions["session:other"]; ok != (c.name == "program_status_changed") {
+				t.Fatalf("state of the session: %v", ok)
 			}
 		})
 	}
@@ -82,22 +82,40 @@ func TestSessionRevisions(t *testing.T) {
 	}
 }
 
-// When trex leaves a session, it forgets its blocks and marks: their events do
-// not come any more. The revision stays.
-func TestLeaveSessionForgetsItsState(t *testing.T) {
+// When trex leaves a session, it keeps the program status of its blocks, but
+// reads it again when it comes back. The marks go, and the revision stays.
+func TestLeaveSessionKeepsItsStatus(t *testing.T) {
 	a, _ := twoWindows(t)
 	statusEvent(a, "other", "bell", `{}`)
 	setState(a, "other", "x", "blocked", "")
 	old := a.shownState()
 	old.revision = 7
 	if len(old.marks) == 0 || len(old.blocks) == 0 {
-		t.Fatalf("no state to forget: marks %v, blocks %v", old.marks, old.blocks)
+		t.Fatalf("no state: marks %v, blocks %v", old.marks, old.blocks)
 	}
 	a.enterSession("session:b", &rexapi.View{SessionID: "session:b", ActiveWindowID: "w",
 		Windows: []rexapi.Window{{WindowID: "w", FocusedBlockID: "b",
 			Layers: []rexapi.Layer{{Kind: "tiled", Layout: &rexapi.Node{Rect: [4]float64{0, 0, 1, 1}, BlockID: "b"}}}}}})
-	if len(old.marks) != 0 || len(old.blocks) != 0 || old.revision != 7 {
-		t.Fatalf("marks %v, blocks %v, revision %d", old.marks, old.blocks, old.revision)
+	b := old.blocks["other"]
+	if len(old.marks) != 0 || old.revision != 7 || b == nil || b.inView || b.states["x"].State != "blocked" {
+		t.Fatalf("marks %v, revision %d, block %+v", old.marks, old.revision, b)
+	}
+}
+
+// trex keeps the program status of the blocks of other sessions from their
+// events.
+func TestStatusOfOtherSessions(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	ev := func(name, payload string) { a.handleEvent(blockEvent("session:o", "b", name, payload)) }
+	ev("program_status_changed", `{"id":"x","record":{"state":"working"}}`)
+	ev("program_status_changed", `{"id":"y","record":{"state":"blocked"}}`)
+	ev("program_status_removed", `{"ids":["x"]}`)
+	states := a.sessions["session:o"].blocks["b"].states
+	if len(states) != 1 || states["y"].State != "blocked" || states["y"].ID != "y" {
+		t.Fatalf("states %+v", states)
+	}
+	if len(a.shownState().blocks) != 0 {
+		t.Fatalf("the shown session got blocks: %v", a.shownState().blocks)
 	}
 }
 

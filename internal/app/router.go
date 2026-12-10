@@ -20,6 +20,7 @@ const (
 	scopeClient scope = iota // events for this client, of no session
 	scopeShown               // events of the session that trex shows
 	scopeServer              // events of any session
+	scopeOther               // events of the sessions that trex does not show
 )
 
 // event is a server event, and for a block event of a terminal, its
@@ -42,17 +43,18 @@ var routes = map[string][]route{
 	"client_prompt_requested":  {{scopeClient, func(a *app, ev event) { a.promptRequested(ev.Payload) }}},
 	"session_view_changed":     {{scopeServer, (*app).viewChanged}},
 	"session_destroyed":        {{scopeServer, (*app).sessionDestroyed}},
-	"block_closed":             {{scopeShown, (*app).blockClosed}, {scopeServer, (*app).forgetBlock}},
+	"block_closed":             {{scopeShown, (*app).blockClosed}, {scopeOther, (*app).forgetBlock}},
 
 	"block_event:clipboard_written":      {{scopeShown, func(a *app, ev event) { a.clipboardWritten(ev.block) }}},
 	"block_event:bell":                   {{scopeShown, statusRoute}},
 	"block_event:desktop_notification":   {{scopeShown, statusRoute}},
 	"block_event:process_changed":        {{scopeShown, statusRoute}},
-	"block_event:program_status_changed": {{scopeShown, statusRoute}},
-	"block_event:program_status_removed": {{scopeShown, statusRoute}},
+	"block_event:program_status_changed": {{scopeShown, statusRoute}, {scopeOther, otherStatusRoute}},
+	"block_event:program_status_removed": {{scopeShown, statusRoute}, {scopeOther, otherStatusRoute}},
 }
 
-func statusRoute(a *app, ev event) { a.handleStatusEvent(ev.block) }
+func statusRoute(a *app, ev event)      { a.handleStatusEvent(ev.block) }
+func otherStatusRoute(a *app, ev event) { a.handleOtherStatus(ev.SessionID, ev.block) }
 
 // routed returns an event with its contents, and its routes. Block events of
 // other creators than the terminal have no routes.
@@ -79,10 +81,12 @@ func hasRoutes(e rexapi.Event) bool {
 func (a *app) handleEvent(e rexapi.Event) {
 	ev, rs := routed(e)
 	for _, r := range rs {
-		if r.scope == scopeShown && e.SessionID != a.sid {
-			continue
+		switch {
+		case r.scope == scopeShown && e.SessionID != a.sid:
+		case r.scope == scopeOther && (e.SessionID == "" || e.SessionID == a.sid):
+		default:
+			r.handle(a, ev)
 		}
-		r.handle(a, ev)
 	}
 }
 
@@ -138,7 +142,7 @@ func (a *app) forgetBlock(ev event) {
 	var p struct {
 		BlockID string `json:"block_id"`
 	}
-	if s := a.sessions[ev.SessionID]; s != nil && ev.SessionID != a.sid && json.Unmarshal(ev.Payload, &p) == nil {
+	if s := a.sessions[ev.SessionID]; s != nil && json.Unmarshal(ev.Payload, &p) == nil {
 		delete(s.blocks, p.BlockID)
 	}
 }

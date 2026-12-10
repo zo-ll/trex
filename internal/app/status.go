@@ -100,6 +100,32 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 	}
 }
 
+// handleOtherStatus keeps the program status of a block in session sid, which
+// trex does not show.
+func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
+	switch be.Name {
+	case "program_status_changed":
+		var s rexapi.StatusChanged
+		if json.Unmarshal(be.Payload, &s) != nil {
+			return
+		}
+		s.Record.ID = s.ID
+		a.session(sid).block(be.BlockID).states[s.ID] = s.Record
+	case "program_status_removed":
+		var s rexapi.StatusRemoved
+		if json.Unmarshal(be.Payload, &s) != nil {
+			return
+		}
+		if st := a.sessions[sid]; st != nil {
+			if b := st.blocks[be.BlockID]; b != nil {
+				for _, id := range s.IDs {
+					delete(b.states, id)
+				}
+			}
+		}
+	}
+}
+
 // change notes that an event changed record id, if a read is open.
 func (b *blockInfo) change(id string) {
 	if b.changed != nil {

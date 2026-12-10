@@ -31,11 +31,16 @@ func (a *app) session(sid string) *sessionState {
 // shownState returns the state of the session that trex shows.
 func (a *app) shownState() *sessionState { return a.session(a.sid) }
 
-// leftSession forgets the blocks and marks of a session that trex leaves. Its
-// events do not come any more, so they would be old when trex comes back. The
-// revision stays: a view is not newer than it.
+// leftSession changes the state of a session that trex leaves into the state
+// of a session that it does not show. The program status of its blocks stays,
+// because the events of all sessions come. trex reads the status again when it
+// comes back, because events could have been lost. A read that is open now
+// ends with no effect. The marks go: only the shown session has them.
 func (a *app) leftSession(sid string) {
 	if s := a.sessions[sid]; s != nil {
-		s.blocks, s.marks = map[string]*blockInfo{}, map[string]winMarks{}
+		for _, b := range s.blocks {
+			b.inView, b.changed = false, nil
+		}
+		s.marks = map[string]winMarks{}
 	}
 }
