@@ -96,6 +96,18 @@ type msg struct {
 	Protocol string          `json:"protocol,omitempty"`
 }
 
+// wire is the part of a message that the read loop needs to route it. For a
+// response, the payload can be other than an object: then the decode fails,
+// and the read loop decodes the response again as a msg.
+type wire struct {
+	Type    string `json:"type"`
+	Seq     int64  `json:"seq,omitempty"`
+	Payload struct {
+		Type    string          `json:"type"`
+		Payload json.RawMessage `json:"payload"`
+	} `json:"payload"`
+}
+
 // Event is one server event, unwrapped from its envelope. For a
 // session_event, SessionID is set and Type/Payload are the inner event.
 type Event struct {
@@ -193,12 +205,19 @@ func (c *Control) readLoop() {
 			c.mu.Unlock()
 			return
 		}
-		var m msg
-		if json.Unmarshal(b, &m) != nil {
+		// One scan gives the kind of message and, for an event, its type:
+		// the read loop gets each event of each session, so it must not
+		// scan an event more times than it needs.
+		var w wire
+		if json.Unmarshal(b, &w) != nil && w.Type != "response" {
 			continue
 		}
-		switch m.Type {
+		switch w.Type {
 		case "response":
+			var m msg
+			if json.Unmarshal(b, &m) != nil {
+				continue
+			}
 			c.mu.Lock()
 			ch := c.pending[m.ID]
 			delete(c.pending, m.ID)
@@ -207,14 +226,8 @@ func (c *Control) readLoop() {
 				ch <- m
 			}
 		case "event":
-			var outer struct {
-				Type    string          `json:"type"`
-				Payload json.RawMessage `json:"payload"`
-			}
-			if json.Unmarshal(m.Payload, &outer) != nil {
-				continue
-			}
-			ev := Event{Seq: m.Seq, Type: outer.Type, Payload: outer.Payload}
+			outer := w.Payload
+			ev := Event{Seq: w.Seq, Type: outer.Type, Payload: outer.Payload}
 			if outer.Type == "session_event" {
 				var se struct {
 					SessionID string `json:"session_id"`
@@ -224,7 +237,7 @@ func (c *Control) readLoop() {
 					} `json:"event"`
 				}
 				if json.Unmarshal(outer.Payload, &se) == nil {
-					ev = Event{Seq: m.Seq, SessionID: se.SessionID, Type: se.Event.Type, Payload: se.Event.Payload}
+					ev = Event{Seq: w.Seq, SessionID: se.SessionID, Type: se.Event.Type, Payload: se.Event.Payload}
 				}
 			}
 			if keep := c.filter.Load(); keep != nil && !(*keep)(ev) {
