@@ -283,27 +283,27 @@ func TestNotifyOtherSessionLimits(t *testing.T) {
 	}
 }
 
-// The limit also holds for the notifications that trex still checks with
-// the server, so that a busy session does not cause server calls for
-// notifications that the limit refuses.
+// notifyOther checks the limit before it asks the server, so that a busy
+// session causes no server calls for notifications that the limit refuses.
 func TestNoticesFull(t *testing.T) {
 	now := time.Now()
 	var n notices
-	for i := range noticeLimit - 2 {
+	for i := range noticeLimit - 1 {
 		if !n.allow(fmt.Sprint("b", i), true, "x", now) {
 			t.Fatal("refused under the limit")
 		}
 	}
-	if n.full("b9", true, "y", now, 1) {
+	if n.full("b9", true, "y", now) {
 		t.Error("one place is free")
 	}
-	if !n.full("b9", true, "y", now, 2) {
-		t.Error("the pending checks fill the limit")
-	}
-	if !n.full("b0", false, "x", now, 0) {
+	if !n.full("b0", false, "x", now) {
 		t.Error("the same news told in another way")
 	}
-	if n.full("b9", true, "y", now.Add(noticeWindow), 1) {
+	n.allow("b9", true, "y", now)
+	if !n.full("b8", true, "z", now) {
+		t.Error("the limit is full")
+	}
+	if n.full("b8", true, "z", now.Add(noticeWindow)) {
 		t.Error("old notifications count")
 	}
 }

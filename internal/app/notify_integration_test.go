@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,57 @@ func TestNotifyFromOtherSession(t *testing.T) {
 	if want := "\x1b]777;notify;new 2:agent;once\x1b\\"; out.String() != want {
 		t.Fatalf("got %q, want %q", out.String(), want)
 	}
+
+	// Two notifications of other sessions come together, and the limit has
+	// one place. The first is in sight in another trex, so it takes no place:
+	// the second must arrive. The panes wait for the same clock time.
+	out.Reset()
+	a.notices = nil
+	for i := range noticeLimit - 1 {
+		a.notices.allow(fmt.Sprint("block:full", i), true, "x", time.Now())
+	}
+	at := time.Now().Add(1500 * time.Millisecond).UnixNano()
+	at2 := at + int64(2*time.Millisecond)
+	timed := func(label string, when int64, text string, hidden bool) string {
+		t.Helper()
+		script := fmt.Sprintf(`while [ "$(date +%%s%%N)" -lt %d ]; do :; done; printf '\033]9;%s\033\\'; sleep 60`, when, text)
+		agent := map[string]any{"window_label": "agent", "layout": map[string]any{"block": map[string]any{
+			"flavor": session.ShellFlavor, "options": map[string]any{"shell": "none", "command": []string{"sh", "-c", script}},
+		}}}
+		quiet := map[string]any{"window_label": "front", "layout": map[string]any{"block": map[string]any{
+			"flavor": session.ShellFlavor, "options": map[string]any{"shell": "none", "command": []string{"sleep", "60"}},
+		}}}
+		windows := []any{agent}
+		if hidden {
+			windows = []any{quiet, agent}
+		}
+		var created struct {
+			SessionID      string `json:"session_id"`
+			InitialWindows []struct {
+				WindowID string `json:"window_id"`
+			} `json:"initial_windows"`
+		}
+		if err := a.c.Call(a.ctx, "session.create", map[string]any{"label": label, "initial_windows": windows}, &created); err != nil {
+			t.Fatal(err)
+		}
+		if hidden {
+			if err := a.c.Call(a.ctx, "session.focus_window", map[string]any{"session_id": created.SessionID,
+				"window_id": created.InitialWindows[0].WindowID}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return created.SessionID
+	}
+	sid = timed("seen", at, "in sight", false)
+	if err := newer.Call(a.ctx, "session.attach", map[string]any{"session_id": sid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	timed("last", at2, "place", true)
+	run(3 * time.Second)
+	if want := "\x1b]777;notify;last 2:agent;place\x1b\\"; out.String() != want {
+		t.Fatalf("a place of the limit: got %q, want %q", out.String(), want)
+	}
+	a.notices = nil
 
 	// An older trex shows the session of this trex too. It sends for a pane out
 	// of sight, and it does not know of the other trex clients: so this trex

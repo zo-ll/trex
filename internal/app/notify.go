@@ -135,7 +135,7 @@ func (a *app) notifyOther(sid, id string, asked bool, title, body string) {
 	// The checks below ask the server. When the limit refuses the
 	// notification anyway, they are work for nothing, and a busy session can
 	// cause many of them.
-	if a.notices.full(id, asked, body, time.Now(), a.othersPending) {
+	if a.notices.full(id, asked, body, time.Now()) {
 		return
 	}
 	v := a.session(sid).view
@@ -143,15 +143,7 @@ func (a *app) notifyOther(sid, id string, asked bool, title, body string) {
 		v = nil // old
 	}
 	me := a.c.ClientID
-	a.othersPending++
-	a.later(func(ctx context.Context, c *rexapi.Control) (then func()) {
-		defer func() {
-			next := then
-			then = func() {
-				a.othersPending--
-				next()
-			}
-		}()
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		// trex can run in a pane of the server. Its own notifications then
 		// come back as those of that pane, and must not go round again.
 		if id == session.SelfBlock() && session.IsSelf(ctx, c, sid, id) {
@@ -245,10 +237,11 @@ func windowIn(v *rexapi.View, id string) *rexapi.Window {
 }
 
 // allow reports whether a notification of a block can come now, and counts it.
-// full reports whether allow would refuse a notification now, with pending
-// more that are not yet recorded.
-func (n notices) full(block string, asked bool, body string, now time.Time, pending int) bool {
-	count := pending
+// full reports whether allow would refuse a notification now. It counts only
+// the notifications that allow recorded: a check that still runs can end
+// without one, for a pane in sight, and must not take a place.
+func (n notices) full(block string, asked bool, body string, now time.Time) bool {
+	count := 0
 	for _, o := range n {
 		if now.Sub(o.at) >= noticeWindow {
 			continue
@@ -263,7 +256,7 @@ func (n notices) full(block string, asked bool, body string, now time.Time, pend
 
 func (n *notices) allow(block string, asked bool, body string, now time.Time) bool {
 	*n = slices.DeleteFunc(*n, func(o notice) bool { return now.Sub(o.at) >= noticeWindow })
-	if n.full(block, asked, body, now, 0) {
+	if n.full(block, asked, body, now) {
 		return false
 	}
 	*n = append(*n, notice{now, block, asked, body})
