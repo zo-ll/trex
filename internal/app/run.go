@@ -135,6 +135,8 @@ func Run(sock, label string) error {
 	slowTick := time.NewTicker(500 * time.Millisecond)
 	defer slowTick.Stop()
 
+	a.compressor = startCompressor()
+	defer a.compressor.stop() // before the panes close
 	for a.quit == "" {
 		if a.dirty {
 			if wait := a.frameWait(time.Now()); wait <= 0 {
@@ -179,8 +181,6 @@ func Run(sock, label string) error {
 				}
 				a.findIdle()
 			}
-		case <-a.idleWork():
-			work = a.idleStep
 		case <-noColors:
 			work = a.noHostColors
 		case <-frameDue: // the top of the loop draws
@@ -192,6 +192,8 @@ func Run(sock, label string) error {
 			a.unlockPanes()
 		}
 	}
+	a.compressor.stop()
+	a.compressor = nil
 	a.saveVisits()
 	// Give the terminal back first: the network cleanup below can wait
 	// for the server, and the user should not sit in raw mode meanwhile.

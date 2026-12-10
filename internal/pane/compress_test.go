@@ -2,6 +2,7 @@ package pane
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,9 +64,72 @@ func TestCompressKeepsTheScrollback(t *testing.T) {
 	if g, err := ref.Graphemes(); err != nil || len(g) != 1 || g[0] != 'l' {
 		t.Errorf("the first cell is %v, %v", g, err)
 	}
-	// New output in a step ends the pass; a later one takes it up.
+	// A little new output waits until the pane is quiet again.
 	term.VTWrite([]byte("more\r\n"))
-	if p.CompressStep() {
-		t.Error("goes on although the pane changed")
+	if p.Busy() {
+		t.Error("busy after a little output")
+	}
+	if p.WantsCompress() {
+		t.Error("wants to compress right after new output")
+	}
+}
+
+// A burst of output makes a pane busy: then the compressor compresses it while
+// output still arrives, and the scrollback keeps every line.
+func TestCompressWhileOutputArrives(t *testing.T) {
+	term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24), libghostty.WithMaxScrollbackBytes(500<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New("", 1, nil)
+	p.SetTerminal(term)
+	defer p.Close()
+	if m, err := term.MemoryUsage(); err != nil || !m.CompressionSupported {
+		t.Skip("no compression on this platform")
+	}
+	const lines = 100000
+	written, steps := 0, 0
+	for written < lines {
+		var chunk []byte
+		for ; written < lines && len(chunk) < FeedChunk; written++ {
+			chunk = fmt.Appendf(chunk, "line %d of the output\r\n", written)
+		}
+		term.VTWrite(chunk)
+		// What the compressor does between two slices of output: some steps.
+		for i := 0; i < 8 && p.Busy() && p.CompressStep(); i++ {
+			steps++
+		}
+	}
+	m, err := term.MemoryUsage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tot := m.Total()
+	t.Logf("%d steps, %d KiB resident, %d KiB of it compressed", steps, tot.ResidentBytes>>10, tot.CompressedBytes>>10)
+	if steps == 0 {
+		t.Fatal("never busy during the burst")
+	}
+	if un := tot.ResidentBytes - tot.CompressedBytes; un > 4*busyLimit {
+		t.Errorf("%d KiB uncompressed after the burst", un>>10)
+	}
+	// The first and the last line are still there.
+	ref, err := term.GridRef(libghostty.Point{Tag: libghostty.PointTagScreen, X: 0, Y: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, err := ref.Graphemes(); err != nil || len(g) != 1 || g[0] != 'l' {
+		t.Errorf("the first cell is %v, %v", g, err)
+	}
+	f, err := libghostty.NewFormatter(term)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	text, err := f.FormatString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("line %d of the output", lines-1); !strings.Contains(text, want) {
+		t.Errorf("the screen does not show %q", want)
 	}
 }

@@ -165,12 +165,27 @@ func (a *app) handlePane(m paneMsg) {
 	}
 	// Every block streams, but only a placed pane, a new mark or a notice
 	// changes the screen; output in hidden panes must not redraw it.
+	// In slices, with the lock of the pane for each, so that the compressor
+	// can take its turn between two: a burst of output must not hold all of
+	// its scrollback uncompressed.
 	p.Lock()
 	wasReady := p.Ready()
-	output, err := p.Feed(m.data)
 	p.Unlock()
-	if err != nil {
-		a.status("snapshot: " + err.Error())
+	output := false
+	for data := m.data; len(data) > 0; {
+		n := min(len(data), pane.FeedChunk)
+		p.Lock()
+		out, err := p.Feed(data[:n])
+		busy := out && p.Busy()
+		p.Unlock()
+		data = data[n:]
+		if err != nil {
+			a.status("snapshot: " + err.Error())
+		}
+		output = output || out
+		if busy {
+			a.compressor.want(p)
+		}
 	}
 	if output {
 		a.markWindow(m.blockID, func(w *winMarks) { w.activity = true })

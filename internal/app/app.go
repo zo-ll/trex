@@ -120,7 +120,7 @@ type app struct {
 	themed map[string]bool     // the blocks that got the theme
 
 	renderer    *pane.Renderer
-	idle        []string     // quiet panes with scrollback to compress
+	compressor  *compressor  // compresses the scrollback of panes (#71)
 	lockedPanes []*pane.Pane // the panes whose lock the main loop holds
 }
 
