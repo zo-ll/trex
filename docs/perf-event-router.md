@@ -101,10 +101,10 @@ The values are the medians of two runs, as `main` → branch.
 | Output, plain / color / wide, MiB/s | 64 / 59 / 62 | 65 / 55 / 59 |
 | trex CPU for 10 MiB plain output, ms | 89 | 85 |
 | Start, attach to a session, ms | 11.3 | 11.9 |
-| Idle RSS with 1 / 10 / 50 windows, MiB | 13.0 / 15.2 / 19.3 | 13.3 / 15.3 / 19.0 |
-| Server RSS with 1 / 10 / 50 windows, MiB | 28.0 / 33.1 / 44.0 | 29.3 / 32.8 / 44.8 |
+| Idle PSS with 1 / 10 / 50 windows, MiB | 13.0 / 15.2 / 19.3 | 13.3 / 15.3 / 19.0 |
+| Server PSS with 1 / 10 / 50 windows, MiB | 28.0 / 33.1 / 44.0 | 29.3 / 32.8 / 44.8 |
 
-All differences are inside the range between two runs of the same build.
+All differences are inside the range between two runs of the same build. The `bench` tool reports memory as PSS (`Pss:` in `/proc/PID/smaps_rollup`), not as RSS, so its memory values are lower than the RSS values of the harness above.
 
 ## CPU under event load
 
@@ -162,8 +162,10 @@ The `bench` tool, four runs of each setting (medians, default → `GOMAXPROCS=1`
 | With a busy pane p50 / p99, ms | 1.81 / 3.08 | 1.77 / 3.00 |
 | Output plain / color / wide, MiB/s | 65 / 57.5 / 63.5 | 65 / 56 / 59 |
 | trex CPU for 10 MiB plain output, ms | 90 | 54 |
-| Idle RSS with 1 / 10 / 50 windows, MiB | 13.3 / 15.1 / 19.1 | 10.8 / 12.1 / 15.4 |
+| Idle PSS with 1 / 10 / 50 windows, MiB | 13.3 / 15.1 / 19.1 | 10.8 / 12.1 / 15.4 |
 | Start, ms | 12.3 | 10.6 |
+
+The memory values of `bench` are PSS. The harness measures RSS: idle with one session, three runs of each setting, the median RSS is 12.75 MiB with `GOMAXPROCS=1` and 13.88 MiB with `GOMAXPROCS=24`, so the new default saves about 1.1 MiB of RSS.
 
 The wide output varies from 155 to 173 ms in single runs of both settings. One run with `GOMAXPROCS=1` had a maximum key latency of 4.73 ms with a busy pane; the other three had 3.14 to 3.42 ms, and the default had 3.28 to 3.82 ms.
 
