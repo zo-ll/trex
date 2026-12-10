@@ -132,12 +132,26 @@ func (a *app) notifyOther(sid, id string, asked bool, title, body string) {
 		}
 		return
 	}
+	// The checks below ask the server. When the limit refuses the
+	// notification anyway, they are work for nothing, and a busy session can
+	// cause many of them.
+	if a.notices.full(id, asked, body, time.Now(), a.othersPending) {
+		return
+	}
 	v := a.session(sid).view
 	if v != nil && a.sessions[sid].revision > v.Revision {
 		v = nil // old
 	}
 	me := a.c.ClientID
-	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+	a.othersPending++
+	a.later(func(ctx context.Context, c *rexapi.Control) (then func()) {
+		defer func() {
+			next := then
+			then = func() {
+				a.othersPending--
+				next()
+			}
+		}()
 		// trex can run in a pane of the server. Its own notifications then
 		// come back as those of that pane, and must not go round again.
 		if id == session.SelfBlock() && session.IsSelf(ctx, c, sid, id) {
@@ -231,12 +245,25 @@ func windowIn(v *rexapi.View, id string) *rexapi.Window {
 }
 
 // allow reports whether a notification of a block can come now, and counts it.
+// full reports whether allow would refuse a notification now, with pending
+// more that are not yet recorded.
+func (n notices) full(block string, asked bool, body string, now time.Time, pending int) bool {
+	count := pending
+	for _, o := range n {
+		if now.Sub(o.at) >= noticeWindow {
+			continue
+		}
+		count++
+		if now.Sub(o.at) < sameNews && o.block == block && o.asked != asked && body != "" && o.body == body {
+			return true
+		}
+	}
+	return count >= noticeLimit
+}
+
 func (n *notices) allow(block string, asked bool, body string, now time.Time) bool {
 	*n = slices.DeleteFunc(*n, func(o notice) bool { return now.Sub(o.at) >= noticeWindow })
-	same := func(o notice) bool {
-		return now.Sub(o.at) < sameNews && o.block == block && o.asked != asked && body != "" && o.body == body
-	}
-	if len(*n) >= noticeLimit || slices.ContainsFunc(*n, same) {
+	if n.full(block, asked, body, now, 0) {
 		return false
 	}
 	*n = append(*n, notice{now, block, asked, body})
