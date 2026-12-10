@@ -169,8 +169,8 @@ func TestActivityAndBellMarkWindow(t *testing.T) {
 	a.handlePane(paneMsg{blockID: "other", data: []byte("output")})
 	a.view.Windows = a.view.Windows[:1] // window 2 closes
 	a.applyView(a.view)
-	if len(a.marks) != 0 {
-		t.Fatalf("marks of a closed window stay: %v", a.marks)
+	if len(a.shownState().marks) != 0 {
+		t.Fatalf("marks of a closed window stay: %v", a.shownState().marks)
 	}
 }
 
@@ -253,7 +253,7 @@ func TestStatusReadKeepsLaterEvents(t *testing.T) {
 	a.applyStatus("other", []rexapi.StatusRecord{{ID: "", State: "blocked"}, {ID: "x", State: "blocked"}, {ID: "y", State: "working"}}, true)
 	want := map[string]string{"x": "working", "y": "working"}
 	got := map[string]string{}
-	for id, r := range a.blocks["other"].states {
+	for id, r := range a.shownState().blocks["other"].states {
 		got[id] = r.State
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -284,7 +284,7 @@ func TestNarrowStatusKeepsMarksWithTheLabel(t *testing.T) {
 func TestMarksNeedTheirWindowNumber(t *testing.T) {
 	a, _ := twoWindows(t)
 	a.view.Windows[0].Label = "frontend-dev"
-	a.marks["w2"] = winMarks{activity: true, bell: true}
+	a.shownState().marks["w2"] = winMarks{activity: true, bell: true}
 	statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"blocked"}}`)
 	numbered := regexp.MustCompile(`\d:[^ ]*[?…!#]+ `)
 	for cols := 10; cols <= 60; cols++ {

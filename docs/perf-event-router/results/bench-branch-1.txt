@@ -1,0 +1,33 @@
+120x40 cells, 500 keys, 5 runs, 10 MiB payloads
+
+Key latency (ms)           p50     p90     p99     max
+direct                    0.35    0.55    0.74    0.97
+tmux                      0.71    1.04    1.33    1.44
+trex                      1.78    2.23    2.66    2.80
+tmux + busy pane          0.76    0.95    1.29    1.55
+trex + busy pane          1.82    2.42    3.63    5.32
+
+Output, median         time ms    MiB/s  to terminal KiB  client CPU ms  server CPU ms
+direct  plain               124       81            10240              0              0
+direct  color               125       80            10240              0              0
+direct  wide                119       84            10240              0              0
+tmux    plain               320       31             7217              0            322
+tmux    color               494       20            13321              0            494
+tmux    wide               1505        7            10789              0           1502
+tmux    memory afterwards: client 1.2 MiB, server 3.2 MiB
+trex    plain               154       65               51             86            164
+trex    color               183       55              111            144            200
+trex    wide                170       59               61             98            166
+trex    memory afterwards: client 17.7 MiB, server 31.6 MiB
+
+Start, attach to an existing session (ms)   median     max
+tmux                                           3.0     3.9
+trex                                          11.9    13.5
+
+Idle         windows  client MiB  server MiB  client CPU %  server CPU %
+tmux               1         1.2         1.4           0.0           0.0
+trex               1        13.6        29.2           0.0           0.4
+tmux              10         1.1         1.5           0.0           0.0
+trex              10        15.3        32.7           0.0           1.0
+tmux              50         1.1         1.9           0.0           0.0
+trex              50        19.5        44.7           0.0           1.6

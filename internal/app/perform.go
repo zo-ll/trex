@@ -16,9 +16,17 @@ func (a *app) performRequested(payload json.RawMessage) {
 	if json.Unmarshal(payload, &r) != nil || r.CallID == "" {
 		return
 	}
-	if r.Action == idleAction { // another trex asks, to send each notification once
-		if r.SessionID != a.sid {
-			a.reply(r.CallID, "refused", "trex shows another session")
+	if r.Action == idleAction || r.Action == serverIdleAction { // another trex asks, to send each notification once
+		if r.SessionID != a.sid && !a.notifyOthers {
+			a.reply(r.CallID, "refused", "trex notifies only for the session that it shows")
+			return
+		}
+		if a.inPane {
+			a.reply(r.CallID, "refused", "trex runs in a pane: its notifications do not reach the user")
+			return
+		}
+		if r.Action == idleAction { // see serverIdleAction
+			a.reply(r.CallID, "refused", "an older trex shows the session and notifies for it")
 			return
 		}
 		a.replyResult(r.CallID, a.idleMillis())

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/rexapi"
+	"github.com/zo-ll/trex/internal/session"
 )
 
 // trex passes desktop notifications on to the host terminal: those that a
@@ -65,9 +68,9 @@ func (a *app) looksAt(id string) bool {
 	return layout.InSight(a.layout, a.boxes, id)
 }
 
-// notifyStatus tells the user about a new status of a program. old is the state
-// before, or "".
-func (a *app) notifyStatus(id, old string, r rexapi.StatusRecord) {
+// notifyStatus tells the user about a new status of a program in block id of
+// session sid. old is the state before, or "".
+func (a *app) notifyStatus(sid, id, old string, r rexapi.StatusRecord) {
 	what := map[string]string{"blocked": "needs an answer", "error": "has an error", "done": "is done"}[r.State]
 	// A part of some work that is done, such as build/test, is no news.
 	if what == "" || old == r.State || r.State == "done" && strings.Contains(r.ID, "/") {
@@ -77,41 +80,183 @@ func (a *app) notifyStatus(id, old string, r rexapi.StatusRecord) {
 	if text == "" {
 		text = r.Title
 	}
-	a.notify(id, false, what, text)
+	a.notify(sid, id, false, what, text)
 }
 
-// notifyProgram passes on a notification that a program asked for.
-func (a *app) notifyProgram(id string, n rexapi.Notification) {
+// notifyProgram passes on a notification that a program in block id of
+// session sid asked for.
+func (a *app) notifyProgram(sid, id string, n rexapi.Notification) {
 	if n.Title == "" && n.Body == "" {
 		return
 	}
-	a.notify(id, true, n.Title, n.Body)
+	a.notify(sid, id, true, n.Title, n.Body)
 }
 
-// notify shows a notification about a block. The title starts with the place of
-// the block, so no program can speak for another one.
-func (a *app) notify(id string, asked bool, title, body string) {
-	w := a.windowOf(id)
+// notify shows a notification about block id of session sid. The title starts
+// with the place of the block, so no program can speak for another one.
+func (a *app) notify(sid, id string, asked bool, title, body string) {
 	body = plain(body, 300)
+	if sid != a.sid {
+		a.notifyOther(sid, id, asked, title, body)
+		return
+	}
+	w := a.windowOf(id)
 	if w == nil || a.looksAt(id) || !a.notices.allow(id, asked, body, time.Now()) {
 		return
 	}
-	n := slices.IndexFunc(a.view.Windows, func(o rexapi.Window) bool { return o.WindowID == w.WindowID }) + 1
-	place := fmt.Sprintf("%s %d:%s", a.view.Label, n, a.windowName(w))
+	title = a.noticeTitle(a.view, a.shownState(), w, asked, title)
+	a.ifUsedLast(sid, func() { _ = term.Notify(a.out, title, body) })
+}
+
+// noticeTitle puts the place of window w of view v in front of a title: the
+// session, the number of the window and its name.
+func (a *app) noticeTitle(v *rexapi.View, s *sessionState, w *rexapi.Window, asked bool, title string) string {
+	n := slices.IndexFunc(v.Windows, func(o rexapi.Window) bool { return o.WindowID == w.WindowID }) + 1
+	place := fmt.Sprintf("%s %d:%s", v.Label, n, s.windowName(w))
 	if asked && title != "" {
 		place += ":"
 	}
-	title = plain(place+" "+title, 100)
-	a.ifUsedLast(func() { _ = term.Notify(a.out, title, body) })
+	return plain(place+" "+title, 100)
+}
+
+// notifyOther notifies about block id of session sid, which trex does not
+// show. trex needs the view of that session, and must know whether a trex shows
+// it, so it reads them off the main loop.
+func (a *app) notifyOther(sid, id string, asked bool, title, body string) {
+	if !a.notifyOthers {
+		return
+	}
+	if a.c == nil { // tests without a server: the view that trex has
+		if v := a.session(sid).view; v != nil {
+			a.notifyIn(sid, v, false, "", id, asked, title, body)
+		}
+		return
+	}
+	// The checks below ask the server. When the limit refuses the
+	// notification anyway, they are work for nothing, and a busy session can
+	// cause many of them.
+	if a.notices.full(id, asked, body, time.Now()) {
+		return
+	}
+	v := a.session(sid).view
+	if v != nil && a.sessions[sid].revision > v.Revision {
+		v = nil // old
+	}
+	me := a.c.ClientID
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		// trex can run in a pane of the server. Its own notifications then
+		// come back as those of that pane, and must not go round again.
+		if id == session.SelfBlock() && session.IsSelf(ctx, c, sid, id) {
+			return func() {}
+		}
+		var err error
+		if v == nil {
+			v = &rexapi.View{}
+			err = c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v)
+		}
+		if err != nil {
+			return func() {}
+		}
+		shown, older := trexShows(ctx, c, me, sid)
+		if older {
+			return func() {} // that trex notifies for its session itself
+		}
+		// The name of a window that the user did not name is the program
+		// of its focused pane, which trex does not follow in other sessions.
+		program := ""
+		if w := windowIn(v, id); w != nil && w.AutoNamed() {
+			var p rexapi.ProcessChanged
+			args := map[string]any{"session_id": sid, "block_id": w.FocusedBlockID, "args": map[string]any{}}
+			if c.Call(ctx, rexapi.TerminalCreator+".process", args, &p) == nil && p.Foreground != nil {
+				program = programName(p.Foreground)
+			}
+		}
+		return func() { a.notifyIn(sid, v, shown, program, id, asked, title, body) }
+	})
+}
+
+// trexShows reports whether a trex other than client me shows session sid, and
+// whether one of them is an older trex, which does not know serverIdleAction.
+func trexShows(ctx context.Context, c *rexapi.Control, me, sid string) (shown, older bool) {
+	ids := otherTrex(ctx, c, me, map[string]any{"session_id": sid})
+	for _, id := range ids {
+		err := c.Call(ctx, "client.perform", map[string]any{"client_id": id, "action": serverIdleAction,
+			"session_id": sid, "timeout_ms": 1000}, nil)
+		var rerr *rexapi.Error
+		if errors.As(err, &rerr) && rerr.Code == "not_supported" {
+			return true, true
+		}
+	}
+	return len(ids) > 0, false
+}
+
+// notifyIn ends notifyOther on the main loop, with v, the view of session sid.
+// shown tells whether a trex shows the session. If one does, and the block is
+// in sight there, there is no notification. That trex has the same layout of
+// the panes, but maybe another size: trex uses its own. program is the program
+// in the focused pane of a window that the user did not name, if trex read it.
+func (a *app) notifyIn(sid string, v *rexapi.View, shown bool, program, id string, asked bool, title, body string) {
+	s := a.sessions[sid]
+	if s == nil || sid == a.sid { // the session ended, or trex shows it by now
+		return
+	}
+	if s.view == nil || v.Revision >= s.view.Revision {
+		s.view = v
+	}
+	w := windowIn(v, id)
+	if w == nil || shown && a.inSightOf(v, id) || !a.notices.allow(id, asked, body, time.Now()) {
+		return
+	}
+	if program != "" {
+		s.block(w.FocusedBlockID).program = program
+	}
+	title = a.noticeTitle(v, s, w, asked, title)
+	a.ifUsedLast(sid, func() { _ = term.Notify(a.out, title, body) })
+}
+
+// inSightOf reports whether block id is in sight in the active window of view
+// v, at the size of this trex.
+func (a *app) inSightOf(v *rexapi.View, id string) bool {
+	w := v.Active()
+	if w == nil {
+		return false
+	}
+	size := a.hostSize()
+	placed, boxes := layout.Place(w, size.Cols, a.paneRows(size.Rows))
+	return layout.InSight(placed, boxes, id)
+}
+
+// windowIn returns the window of view v with block id, or nil.
+func windowIn(v *rexapi.View, id string) *rexapi.Window {
+	for i := range v.Windows {
+		if w := &v.Windows[i]; slices.Contains(w.Blocks(), id) {
+			return w
+		}
+	}
+	return nil
 }
 
 // allow reports whether a notification of a block can come now, and counts it.
+// full reports whether allow would refuse a notification now. It counts only
+// the notifications that allow recorded: a check that still runs can end
+// without one, for a pane in sight, and must not take a place.
+func (n notices) full(block string, asked bool, body string, now time.Time) bool {
+	count := 0
+	for _, o := range n {
+		if now.Sub(o.at) >= noticeWindow {
+			continue
+		}
+		count++
+		if now.Sub(o.at) < sameNews && o.block == block && o.asked != asked && body != "" && o.body == body {
+			return true
+		}
+	}
+	return count >= noticeLimit
+}
+
 func (n *notices) allow(block string, asked bool, body string, now time.Time) bool {
 	*n = slices.DeleteFunc(*n, func(o notice) bool { return now.Sub(o.at) >= noticeWindow })
-	same := func(o notice) bool {
-		return now.Sub(o.at) < sameNews && o.block == block && o.asked != asked && body != "" && o.body == body
-	}
-	if len(*n) >= noticeLimit || slices.ContainsFunc(*n, same) {
+	if n.full(block, asked, body, now) {
 		return false
 	}
 	*n = append(*n, notice{now, block, asked, body})

@@ -394,3 +394,75 @@ func TestFloatingLayers(t *testing.T) {
 		t.Fatalf("after resize: bounds %v leaves %+v", w.Layers[1].Bounds, w.Layers[1].Layout.Leaves())
 	}
 }
+
+// TestAttachAll is the specification of session.attach_all, on which trex
+// builds its model of the whole server (#73). With the scope "all", the
+// client gets the block events of a session that it is not attached to; a
+// detach does not stop them; the client is not a client of the session;
+// and a resumed client keeps them.
+func TestAttachAll(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c, err := Dial(ctx, DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no server: %v", err)
+	}
+	defer func() { c.Close() }()
+	if err := c.Call(ctx, "session.attach_all", map[string]any{"event_scope": "all"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sid, _ := scriptSession(t, ctx, c, `while :; do printf '\033]9;ping\033\\'; sleep 0.2; done`)
+	notified := func(step string) {
+		t.Helper()
+		end := time.After(5 * time.Second)
+		for {
+			select {
+			case ev := <-c.Events:
+				var be BlockEvent
+				if ev.Type == "block_event" && ev.SessionID == sid && json.Unmarshal(ev.Payload, &be) == nil &&
+					be.Name == "desktop_notification" {
+					return
+				}
+			case <-end:
+				t.Fatalf("%s: no notification", step)
+			}
+		}
+	}
+	notified("not attached")
+
+	req := map[string]any{"session_id": sid}
+	if err := c.Call(ctx, "session.attach", req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Call(ctx, "session.detach", req, nil); err != nil {
+		t.Fatal(err)
+	}
+	for len(c.Events) > 0 {
+		<-c.Events
+	}
+	notified("after a detach")
+
+	var list struct {
+		Clients []struct {
+			ClientID string `json:"client_id"`
+		} `json:"clients"`
+	}
+	if err := c.Call(ctx, "client.list", req, &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, cl := range list.Clients {
+		if cl.ClientID == c.ClientID {
+			t.Fatal("attach_all made the client a client of the session")
+		}
+	}
+
+	token := c.Token
+	c.Drop()
+	if c, err = Dial(ctx, DefaultSocket(), "trex-test", "0", token); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Resumed {
+		t.Fatal("the server did not resume the client")
+	}
+	notified("after a resume")
+}

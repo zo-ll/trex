@@ -145,3 +145,68 @@ func TestCallForgetsTimedOutRequests(t *testing.T) {
 		t.Fatalf("connection unusable after late replies: %v", err)
 	}
 }
+
+// eventServer serves the control protocol on a Unix socket. When a request
+// comes, it sends the events, then the answer.
+func eventServer(t *testing.T, events []string) string {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"rex.control.v1"}})
+		if err != nil {
+			return
+		}
+		ctx := r.Context()
+		ws.Read(ctx) // hello
+		ws.Write(ctx, websocket.MessageText, []byte(`{"type":"welcome","protocol":"rex.control.v1","limits":{"max_message_bytes":65536}}`))
+		for {
+			_, b, err := ws.Read(ctx)
+			if err != nil {
+				return
+			}
+			var req struct{ ID string }
+			json.Unmarshal(b, &req)
+			for i, e := range events {
+				ws.Write(ctx, websocket.MessageText, []byte(fmt.Sprintf(`{"type":"event","seq":%d,"payload":%s}`, i+1, e)))
+			}
+			ws.Write(ctx, websocket.MessageText, []byte(`{"type":"response","id":"`+req.ID+`","seq":0,"payload":{}}`))
+		}
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return sock
+}
+
+// Events that the filter drops do not fill the buffer: the event after
+// them still comes, also when they are more than the buffer holds.
+func TestFilterDropsEventsBeforeTheBuffer(t *testing.T) {
+	title := `{"type":"session_event","payload":{"session_id":"s2","event":{"type":"block_event","payload":{"name":"title_changed"}}}}`
+	bell := `{"type":"session_event","payload":{"session_id":"s1","event":{"type":"block_event","payload":{"name":"bell"}}}}`
+	var events []string
+	for range 2000 {
+		events = append(events, title)
+	}
+	events = append(events, bell)
+	ctx := context.Background()
+	c, err := Dial(ctx, eventServer(t, events), "test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetFilter(func(ev Event) bool { return ev.SessionID == "s1" })
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := c.Call(cctx, "go", map[string]any{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Events) != 1 {
+		t.Fatalf("%d events in the buffer, want 1", len(c.Events))
+	}
+	if ev := <-c.Events; ev.SessionID != "s1" || ev.Type != "block_event" {
+		t.Fatalf("got %+v", ev)
+	}
+}

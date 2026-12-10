@@ -60,7 +60,8 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"window.close", nil, "session.close_window"},
 		{"session.rename", nil, "session.set_label"},
 		{"session.undo_close", nil, "client.undo_close"},
-		{"session.pick", nil, ""}, // needs a server: see the session tests
+		{"session.pick", nil, ""},       // needs a server: see the session tests
+		{"pane.focus_waiting", nil, ""}, // see TestGoToWaiting
 		{"session.new", nil, ""},
 		{"window.send", nil, ""},
 		{"session.destroy", nil, ""},

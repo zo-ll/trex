@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
 )
@@ -38,10 +39,67 @@ func Attach(ctx context.Context, c Caller, sid string) (*rexapi.View, error) {
 // The pane can also come later to a session that trex shows: an undo brings it
 // back, or another client moves it. So each new view needs this check.
 func HasSelf(ctx context.Context, c Caller, sid string, v *rexapi.View) bool {
-	block := os.Getenv("REX_BLOCK")
+	block := SelfBlock()
 	if block == "" || !slices.ContainsFunc(v.Windows, func(w rexapi.Window) bool { return slices.Contains(w.Blocks(), block) }) {
 		return false
 	}
+	return IsSelf(ctx, c, sid, block)
+}
+
+// InPane reports whether trex runs in a pane of the server of c. Its output,
+// such as a notification, then goes to that pane, not to a host terminal.
+// A trex that a new session starts can run before session.list shows that
+// session, so InPane tries again for some seconds while it finds no session
+// with the block.
+func InPane(ctx context.Context, c Caller) bool {
+	block := SelfBlock()
+	if block == "" {
+		return false
+	}
+	for range 20 {
+		in, found := inPane(ctx, c, block)
+		if found {
+			return in
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return false
+}
+
+// inPane reports whether trex runs in block, and whether a session has block.
+func inPane(ctx context.Context, c Caller, block string) (in, found bool) {
+	var list struct {
+		Sessions []struct {
+			ID string `json:"session_id"`
+		} `json:"sessions"`
+	}
+	if c.Call(ctx, "session.list", map[string]any{}, &list) != nil {
+		return false, false
+	}
+	for _, s := range list.Sessions {
+		var v rexapi.View
+		if c.Call(ctx, "session.view", map[string]any{"session_id": s.ID}, &v) != nil {
+			continue
+		}
+		if slices.ContainsFunc(v.Windows, func(w rexapi.Window) bool { return slices.Contains(w.Blocks(), block) }) {
+			return IsSelf(ctx, c, s.ID, block), true
+		}
+	}
+	return false, false
+}
+
+// SelfBlock returns the block in REX_BLOCK: the pane that trex can run in, or
+// "". IsSelf tells whether trex runs there.
+func SelfBlock() string { return os.Getenv("REX_BLOCK") }
+
+// IsSelf reports whether trex runs in block of session sid. Then the output of
+// trex, such as its notifications, comes back from the server as events of
+// that block.
+func IsSelf(ctx context.Context, c Caller, sid, block string) bool {
 	var p struct {
 		Child *struct {
 			PID int `json:"pid"`

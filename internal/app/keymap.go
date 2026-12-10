@@ -155,7 +155,8 @@ func keymapRequest() map[string]any {
 		decl = append(decl, map[string]any{"name": name, "kind": "client", "title": actions[name].title})
 	}
 	// Not for the keys, but a trex asks it of the others: see lastused.go.
-	decl = append(decl, map[string]any{"name": idleAction, "kind": "client", "title": "Time Since Last Use"})
+	decl = append(decl, map[string]any{"name": idleAction, "kind": "client", "title": "Time Since Last Use"},
+		map[string]any{"name": serverIdleAction, "kind": "client", "title": "Time Since Last Use, of a trex for All Sessions"})
 	return map[string]any{"actions": decl}
 }
 

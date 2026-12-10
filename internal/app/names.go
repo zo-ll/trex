@@ -9,11 +9,15 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// windowName is the name to show for window w: the label that the user
-// gave it, or else the program in the foreground of its focused pane.
-func (a *app) windowName(w *rexapi.Window) string {
+// windowName is the name to show for window w of the shown session.
+func (a *app) windowName(w *rexapi.Window) string { return a.shownState().windowName(w) }
+
+// windowName is the name to show for window w of the session: the label that
+// the user gave it, or else the program in the foreground of its focused pane,
+// if trex knows it.
+func (s *sessionState) windowName(w *rexapi.Window) string {
 	if w.AutoNamed() {
-		if b := a.blocks[w.FocusedBlockID]; b != nil && b.program != "" {
+		if b := s.blocks[w.FocusedBlockID]; b != nil && b.program != "" {
 			return b.program
 		}
 	}
@@ -27,7 +31,7 @@ func (a *app) windowName(w *rexapi.Window) string {
 // focused pane, with the colors of the host terminal.
 func (a *app) newShell() map[string]any {
 	cwd := ""
-	if b := a.blocks[a.focusedBlock()]; b != nil {
+	if b := a.shownState().blocks[a.focusedBlock()]; b != nil {
 		cwd = b.cwd
 	}
 	return session.NewShell(cwd, a.theme)
@@ -42,7 +46,7 @@ func (a *app) loadProcess(id string) {
 		a.sendHook(method, args)
 		return
 	}
-	b := a.blocks[id]
+	b := a.shownState().blocks[id]
 	n := b.processes
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		var p rexapi.ProcessChanged

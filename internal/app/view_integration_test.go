@@ -84,11 +84,11 @@ func TestReadViewForNewRevision(t *testing.T) {
 	step("close", 1, call(a.c, "session.close_window", map[string]any{"window_id": window}))
 
 	// A view read before the last event: trex reads again.
-	a.revisions[a.sid] = a.view.Revision
+	a.shownState().revision = a.view.Revision
 	old := *a.view
 	call(a.c, "session.set_label", map[string]any{"label": "newer"})()
 	a.fetchIn = true
-	for a.revisions[a.sid] == old.Revision {
+	for a.shownState().revision == old.Revision {
 		a.handleEvent(<-a.c.Events)
 	}
 	a.gotView(&old)

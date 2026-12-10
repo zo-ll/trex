@@ -36,8 +36,6 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 		panes:   map[string]*pane.Pane{},
 		opening: map[string]pendingOpen{},
 		owned:   map[string]bool{},
-		blocks:  map[string]*blockInfo{},
-		marks:   map[string]winMarks{},
 		stacks:  map[string]*stack{},
 		visited: map[string]time.Time{},
 		colors:  map[int]input.Color{},

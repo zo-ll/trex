@@ -44,6 +44,7 @@ func (a *app) startReconnect() {
 		newClient := false
 		for {
 			if c, err := session.Dial(a.ctx, a.sock, token, false); err == nil {
+				c.SetFilter(hasRoutes)
 				newClient = newClient || !c.Resumed
 				ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 				v, gone, err := session.Recover(ctx, c, a.sid, newClient)
@@ -95,9 +96,14 @@ func (a *app) finishReconnect(res reconnResult) {
 	// server resumed this client, so send every pane size again.
 	a.forgetPaneSizes()
 	a.sendOwed()
-	for _, b := range a.blocks {
+	for _, b := range a.shownState().blocks {
 		b.inView = false // read it again: events were lost
 	}
+	for _, s := range a.sessions {
+		s.loaded = false // the same for the other sessions
+	}
+	a.refreshOthers()
+	a.findInPane() // the server may have restarted
 	a.themed = map[string]bool{}
 	a.splitting, a.changed = 0, 0
 	if res.self {

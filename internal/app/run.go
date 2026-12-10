@@ -28,6 +28,7 @@ func Run(sock, label string) error {
 	if err != nil {
 		return err
 	}
+	c.SetFilter(hasRoutes)
 	var a *app
 	defer func() {
 		// Close the connection in use at the end, which a reconnect may
@@ -46,6 +47,9 @@ func Run(sock, label string) error {
 	if err != nil {
 		return fmt.Errorf("attach: %w", err)
 	}
+	// trex holds a model of all sessions. Without it, trex still shows its
+	// session, so an error does not count.
+	_ = session.WatchAll(ctx, c)
 
 	tt, err := term.Open(os.Stdin, os.Stdout)
 	if err != nil {
@@ -71,8 +75,7 @@ func Run(sock, label string) error {
 		panes:    map[string]*pane.Pane{},
 		opening:  map[string]pendingOpen{},
 		owned:    map[string]bool{},
-		blocks:   map[string]*blockInfo{},
-		marks:    map[string]winMarks{},
+		sessions: map[string]*sessionState{},
 		stacks:   map[string]*stack{},
 		colors:   map[int]input.Color{},
 		themed:   map[string]bool{},
@@ -82,6 +85,7 @@ func Run(sock, label string) error {
 		quitting: make(chan struct{}),
 	}
 	a.host = remoteHost()
+	a.notifyOthers = os.Getenv("TREX_NOTIFY_OTHER_SESSIONS") != "0"
 	a.visitsFile = statePath("visits.json")
 	a.savedFile = statePath("sessions.json")
 	a.visited = loadVisits(a.visitsFile)
@@ -121,6 +125,8 @@ func Run(sock, label string) error {
 	a.applyView(view)
 	a.tellFocus()
 	a.loadKeymap()
+	a.readOthers(func() {}) // for the notifications of other sessions
+	a.findInPane()
 	term.QueryColors(a.out)
 	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)
