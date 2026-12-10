@@ -145,7 +145,29 @@ A CPU profile (a build with `runtime/pprof`, not in the branch) shows where the 
 - With titles only, `rexapi.(*Control).readLoop` takes 72% of the trex CPU: the socket reads and the JSON decode of each event. The filter then drops the event. Each title change is one `block_event:title_changed`, so the server sends no extra events.
 - With a repeated status, `readLoop` takes 59%, and the status code of trex (`handleOtherStatus`) takes 4%. Most of the rest is the Go runtime, which gives each event from the read goroutine to the main loop.
 
-`session.attach_all` has only two scopes. `session` leaves out every `block_event`, but trex needs the block events for notifications and program status. So trex must read each event of each session, and the rest of the cost stays while the server has no finer scope. With the mixed load at 10 events/s from 32 sessions, trex now uses about 8% of one core.
+`session.attach_all` has only two scopes. `session` leaves out every `block_event`, but trex needs the block events for notifications and program status. So trex must read each event of each session. With the mixed load at 10 events/s from 32 sessions, trex used about 8% of one core after this fix. The next section takes it lower.
+
+### Two more corrections in trex
+
+Rex will not get a finer event scope, so the rest of the cost must go down in trex:
+
+- `2bf6c12` decodes each event once less in the read loop: the envelope and the type of the event come from one decode. Three runs of each build, mixed load: trex 2440, 2400, 2410 → 2240, 2380, 2220 ms.
+- The next commit sets `GOMAXPROCS` to 1, unless the environment sets it. Most work of trex runs on one main loop; the other threads of the Go runtime only woke up after each read to look for work. Mixed load: trex 2240, 2260 → 1600, 1440 ms.
+
+The `bench` tool, four runs of each setting (medians, default → `GOMAXPROCS=1`):
+
+| Measurement | default | `GOMAXPROCS=1` |
+| --- | --- | --- |
+| Key latency p50 / p99, ms | 1.75 / 2.67 | 1.77 / 2.77 |
+| With a busy pane p50 / p99, ms | 1.81 / 3.08 | 1.77 / 3.00 |
+| Output plain / color / wide, MiB/s | 65 / 57.5 / 63.5 | 65 / 56 / 59 |
+| trex CPU for 10 MiB plain output, ms | 90 | 54 |
+| Idle RSS with 1 / 10 / 50 windows, MiB | 13.3 / 15.1 / 19.1 | 10.8 / 12.1 / 15.4 |
+| Start, ms | 12.3 | 10.6 |
+
+The wide output varies from 155 to 173 ms in single runs of both settings. One run with `GOMAXPROCS=1` had a maximum key latency of 4.73 ms with a busy pane; the other three had 3.14 to 3.42 ms, and the default had 3.28 to 3.82 ms.
+
+So with the mixed load from 32 sessions, trex uses about 1.5 s of CPU in 30 s: 5% of one core, against 13% at `6111874`.
 
 ## Memory over time
 
