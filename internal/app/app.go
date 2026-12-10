@@ -37,24 +37,22 @@ type app struct {
 	opening    map[string]pendingOpen // streams being opened, by block
 	workers    int                    // last stream worker ID handed out
 	owned      map[string]bool
-	taking     map[string]bool       // the panes that takeBack took since the last view
-	actedAt    time.Time             // when the user last did something that can change the window
-	changedAt  time.Time             // when the user last did something that changes the view
-	laidOut    string                // the window of the last relayout
-	blocks     map[string]*blockInfo // status line state of the blocks in view
-	marks      map[string]winMarks   // by window, for windows not shown
-	visited    map[string]time.Time  // by window, when the user was last in it
-	shown      string                // the active window of the last view
-	visitsFile string                // keeps visited between runs, or ""
-	savedFile  string                // the saved sessions, or ""
-	restores   sync.WaitGroup        // running restores, waited for on quit
-	quitting   chan struct{}         // closed when the main loop ends
+	taking     map[string]bool      // the panes that takeBack took since the last view
+	actedAt    time.Time            // when the user last did something that can change the window
+	changedAt  time.Time            // when the user last did something that changes the view
+	laidOut    string               // the window of the last relayout
+	visited    map[string]time.Time // by window, when the user was last in it
+	shown      string               // the active window of the last view
+	visitsFile string               // keeps visited between runs, or ""
+	savedFile  string               // the saved sessions, or ""
+	restores   sync.WaitGroup       // running restores, waited for on quit
+	quitting   chan struct{}        // closed when the main loop ends
 	dataCh     chan paneMsg
 	viewCh     chan *rexapi.View
 	laterCh    chan func() // the main loop part of work started with later
 	fetchIn    bool
 	fetchMore  bool
-	revisions  map[string]int64 // by session, the newest that the server told of
+	sessions   map[string]*sessionState // by session ID
 
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout

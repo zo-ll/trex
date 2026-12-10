@@ -56,7 +56,7 @@ func (a *app) gotView(v *rexapi.View) {
 // viewIsOld reports whether the server told of a newer view. It sends a
 // session_view_changed event with the new revision for each change of the view.
 func (a *app) viewIsOld() bool {
-	return a.view == nil || a.revisions[a.sid] > a.view.Revision
+	return a.view == nil || a.shownState().revision > a.view.Revision
 }
 
 func (a *app) handleEvent(ev rexapi.Event) {
@@ -69,10 +69,8 @@ func (a *app) handleEvent(ev rexapi.Event) {
 			return
 		}
 		// Also for a session that trex enters now.
-		if a.revisions == nil {
-			a.revisions = map[string]int64{}
-		}
-		a.revisions[ev.SessionID] = max(a.revisions[ev.SessionID], p.Revision)
+		s := a.session(ev.SessionID)
+		s.revision = max(s.revision, p.Revision)
 		if ev.SessionID == a.sid && !a.fetchIn && a.viewIsOld() {
 			a.fetchView() // else gotView compares the revisions
 		}
@@ -81,7 +79,10 @@ func (a *app) handleEvent(ev rexapi.Event) {
 			SessionID string `json:"session_id"`
 		}
 		_ = json.Unmarshal(ev.Payload, &p)
-		if p.SessionID == a.sid || ev.SessionID == a.sid {
+		ended := p.SessionID == a.sid || ev.SessionID == a.sid
+		delete(a.sessions, p.SessionID)
+		delete(a.sessions, ev.SessionID)
+		if ended {
 			a.sessionEnded("session closed")
 		}
 	case ev.Type == "keymap_changed":

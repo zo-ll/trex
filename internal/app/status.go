@@ -30,11 +30,15 @@ type blockInfo struct {
 // winMarks tells what happened in a window since the user was last in it.
 type winMarks struct{ activity, bell bool }
 
-func (a *app) block(id string) *blockInfo {
-	b := a.blocks[id]
+// block returns the state of a block of the shown session, and makes it if it
+// is new.
+func (a *app) block(id string) *blockInfo { return a.shownState().block(id) }
+
+func (s *sessionState) block(id string) *blockInfo {
+	b := s.blocks[id]
 	if b == nil {
 		b = &blockInfo{states: map[string]rexapi.StatusRecord{}}
-		a.blocks[id] = b
+		s.blocks[id] = b
 	}
 	return b
 }
@@ -113,10 +117,11 @@ func (a *app) markWindow(blockID string, set func(*winMarks)) {
 		for _, l := range w.Layers {
 			for _, lf := range l.Layout.Leaves() {
 				if lf.BlockID == blockID {
-					m := a.marks[w.WindowID]
+					marks := a.shownState().marks
+					m := marks[w.WindowID]
 					set(&m)
-					if m != a.marks[w.WindowID] {
-						a.marks[w.WindowID] = m
+					if m != marks[w.WindowID] {
+						marks[w.WindowID] = m
 						a.dirty = true
 					}
 					return
@@ -131,24 +136,25 @@ func (a *app) markWindow(blockID string, set func(*winMarks)) {
 // whole state of each block that enters the view, because events only
 // report changes, and some came while the block was out of the view.
 func (a *app) trackView(inView map[string]bool) {
-	delete(a.marks, a.view.ActiveWindowID)
+	s := a.shownState()
+	delete(s.marks, a.view.ActiveWindowID)
 	if a.shown != a.view.ActiveWindowID {
 		a.saveVisits() // of the window before the switch
 		a.shown = a.view.ActiveWindowID
 		a.visited[a.shown] = time.Now()
 	}
-	for id := range a.marks {
+	for id := range s.marks {
 		if !slices.ContainsFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == id }) {
-			delete(a.marks, id)
+			delete(s.marks, id)
 		}
 	}
-	for id := range a.blocks {
+	for id := range s.blocks {
 		if !inView[id] {
-			delete(a.blocks, id)
+			delete(s.blocks, id)
 		}
 	}
 	for id := range inView {
-		if b := a.block(id); !b.inView {
+		if b := s.block(id); !b.inView {
 			b.inView = true
 			a.loadBlock(id)
 			a.loadProcess(id)
@@ -159,7 +165,7 @@ func (a *app) trackView(inView map[string]bool) {
 // loadBlock reads a block's program status. A block that is not a
 // terminal has none, and the call fails.
 func (a *app) loadBlock(id string) {
-	a.blocks[id].changed = map[string]bool{}
+	a.shownState().blocks[id].changed = map[string]bool{}
 	args := map[string]any{"session_id": a.sid, "block_id": id, "args": map[string]any{}}
 	if a.sendHook != nil {
 		a.sendHook(rexapi.TerminalCreator+".program_status", args)
@@ -184,7 +190,7 @@ func (a *app) loadBlock(id string) {
 // that the server read replace the block's records, except those that
 // events changed after the read began: those events are newer.
 func (a *app) applyStatus(id string, records []rexapi.StatusRecord, ok bool) {
-	b := a.blocks[id]
+	b := a.shownState().blocks[id]
 	if b == nil {
 		return
 	}
@@ -216,7 +222,7 @@ func (a *app) programState(w *rexapi.Window) string {
 	urgency := map[string]int{"done": 1, "working": 2, "error": 3, "blocked": 4}
 	state := ""
 	for _, id := range w.Blocks() {
-		b := a.blocks[id]
+		b := a.shownState().blocks[id]
 		if b == nil {
 			continue
 		}
@@ -250,7 +256,7 @@ func (a *app) windowMarks(w *rexapi.Window) []mark {
 	case "done":
 		ms = append(ms, mark{"✓", "\x1b[1;32m"})
 	}
-	m := a.marks[w.WindowID]
+	m := a.shownState().marks[w.WindowID]
 	if m.bell {
 		ms = append(ms, mark{"!", "\x1b[1;33m"})
 	}

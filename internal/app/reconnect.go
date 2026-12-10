@@ -95,7 +95,7 @@ func (a *app) finishReconnect(res reconnResult) {
 	// server resumed this client, so send every pane size again.
 	a.forgetPaneSizes()
 	a.sendOwed()
-	for _, b := range a.blocks {
+	for _, b := range a.shownState().blocks {
 		b.inView = false // read it again: events were lost
 	}
 	a.themed = map[string]bool{}

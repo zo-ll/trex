@@ -211,6 +211,9 @@ func (a *app) showSession(sid string, v *rexapi.View) string {
 	if empty && old != sid {
 		a.emptied = append(a.emptied, old)
 	}
+	if old != sid {
+		a.leftSession(old)
+	}
 	a.sid = sid
 	a.splitting, a.changed = 0, 0 // revisions belong to one session
 	a.actedAt = time.Now()
