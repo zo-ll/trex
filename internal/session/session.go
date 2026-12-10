@@ -127,8 +127,16 @@ type Caller interface {
 	Call(ctx context.Context, method string, payload, out any) error
 }
 
+// WatchAll makes the server send the client the events of all sessions, also of
+// the sessions that it is not attached to. A connection cannot stop this again,
+// and a resumed client keeps it.
+func WatchAll(ctx context.Context, c Caller) error {
+	return c.Call(ctx, "session.attach_all", map[string]any{"event_scope": "all"}, nil)
+}
+
 // Recover makes a reconnected client usable again. A client that is
-// not attached (attach is true) attaches to the session again. Every client then reads the view: the
+// not attached (attach is true) attaches to the session again, and calls
+// WatchAll. Every client then reads the view: the
 // server can resume a client whose session was destroyed meanwhile, and only
 // the view tells. gone reports a session that no longer exists; err is a
 // failure worth another reconnect, such as the connection dropping again.
@@ -145,6 +153,9 @@ func Recover(ctx context.Context, c Caller, sid string, attach bool) (v *rexapi.
 		if err != nil {
 			return nil, false, err
 		}
+		// A new client gets the events of all sessions again. Without them,
+		// trex still shows the session, so an error does not count.
+		_ = WatchAll(ctx, c)
 	}
 	v = &rexapi.View{}
 	err = c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v)

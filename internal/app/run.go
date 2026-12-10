@@ -47,6 +47,9 @@ func Run(sock, label string) error {
 	if err != nil {
 		return fmt.Errorf("attach: %w", err)
 	}
+	// trex holds a model of all sessions. Without it, trex still shows its
+	// session, so an error does not count.
+	_ = session.WatchAll(ctx, c)
 
 	tt, err := term.Open(os.Stdin, os.Stdout)
 	if err != nil {
