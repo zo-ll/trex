@@ -79,7 +79,7 @@ func Run(sock, label string) error {
 		stacks:   map[string]*stack{},
 		colors:   map[int]input.Color{},
 		themed:   map[string]bool{},
-		dataCh:   make(chan paneMsg, 256),
+		dataCh:   make(chan paneMsg, dataQueue),
 		viewCh:   make(chan *rexapi.View, 4),
 		laterCh:  make(chan func()),
 		quitting: make(chan struct{}),

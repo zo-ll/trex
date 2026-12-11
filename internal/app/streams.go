@@ -117,6 +117,12 @@ func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.S
 	}
 }
 
+// dataQueue is how many stream messages wait for the main loop. All panes share
+// it, so the answer to a key waits behind each message in it: with 256, a busy
+// pane made that 170 ms. Each pane has a goroutine that can wait in its turn.
+// With no queue at all, output is slower.
+const dataQueue = 4
+
 func (a *app) handlePane(m paneMsg) {
 	if m.opened || m.err != nil { // these can close a pane and lay out all
 		a.lockPanes()
