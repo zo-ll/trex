@@ -73,8 +73,9 @@ trex has no keys of its own. They are in the config file of Rex, by default
 `rex.bind("alt+h", "pane.focus", { direction = "left" })`.
 
 - `rex keymap` lists the keys of that file. Run it before you tell the user a key.
-- trex cannot use a binding on a physical key code, such as `alt+[BracketLeft]`, or on a
-  shifted US key, such as `shift+/`. Bind the character, such as `alt+[` or `?`.
+- Letters and digits work in each spelling. For punctuation, trex cannot use a physical key
+  code, such as `alt+[BracketLeft]`, or a shifted US key, such as `shift+/`. Bind the
+  character, such as `alt+[` or `?`.
 - `rex keymap --json | jq -r .config.path` tells which file it is. After a change, run
   `rex config reload`.
 - In trex, the action `client.keys` shows the keys to the user, and `client.palette` finds

@@ -72,7 +72,9 @@ main() {
   esac
   # A version without the skill cannot remove it later, so the one before does it now.
   if [ -x "$dir/trex" ] && ! "$tmp/trex" -skill show >/dev/null 2>&1; then
-    cp "$dir/trex" "$tmp/before" || true
+    # A link needs no space on the disk.
+    ln -L "$dir/trex" "$tmp/before" 2>/dev/null || cp "$dir/trex" "$tmp/before" ||
+      echo "The skill for agents stays: there is no space to remove it. Delete the folders skills/trex of your agents."
   fi
   mv -f "$tmp/trex" "$dir/trex" || fail "cannot write $dir/trex."
   if [ -x "$tmp/before" ]; then "$tmp/before" -skill remove 2>/dev/null || true; fi
