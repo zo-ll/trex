@@ -108,7 +108,8 @@ type barSpot struct {
 
 // drawLine draws the label, the windows and the news of other sessions before
 // column limit of row y. What does not fit goes in steps, the least important
-// first: the names of the news, and the label, unless it must stay. Then the longest names of the other windows become shorter.
+// first: the names of the news, and the label, unless it must stay. Then the
+// longest names of the other windows become shorter.
 func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	if limit > 0 && limit == f.Cols {
 		limit-- // as the space before the label
@@ -126,6 +127,7 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	for i := range a.view.Windows {
 		longest = max(longest, text.DisplayWidth(a.windowName(&a.view.Windows[i])))
 	}
+	longest = min(longest, max(limit, shortName)) // a longer name cannot fit
 	if !fits(true, true, longest) && !fits(true, false, longest) {
 		for !fits(false, false, longest) && longest > shortName {
 			longest--
