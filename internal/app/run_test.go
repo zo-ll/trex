@@ -9,47 +9,35 @@ import (
 	"github.com/zo-ll/tide/term"
 )
 
-// At the end, trex drops the reports that come before the last answer of the
-// terminal: the shell would show them as text.
+// At the end, trex drops all that comes before the position of the cursor: the
+// shell would show it as text. Answers about colors can come before it.
 func TestEndReports(t *testing.T) {
-	report := input.Event{Kind: input.EventMouse}
-	answer := input.Event{Kind: input.EventColor, Color: input.Color{Index: input.ColorBackground}}
-	known := map[int]input.Color{input.ColorBackground: answer.Color}
-	for _, c := range []struct {
-		name     string
-		colors   map[int]input.Color
-		asked    int
-		askedAgo time.Duration
-		events   []input.Event
-		question bool
-	}{
-		{"normal", known, 0, time.Minute, []input.Event{report, answer}, true},
-		{"after a theme change", known, 1, time.Minute, []input.Event{report, answer, report, answer}, true},
-		{"just after the start", nil, 1, 0, []input.Event{report, answer, report, answer}, true},
-		{"a terminal that does not answer", nil, 1, time.Minute, []input.Event{report}, false},
-	} {
-		var out strings.Builder
-		a := &app{tt: &term.Terminal{}, out: &out, colors: c.colors, asked: c.asked, askedAt: time.Now().Add(-c.askedAgo)}
-		events := make(chan input.Event)
-		ended := make(chan struct{})
-		go func() {
-			a.endReports(events)
-			close(ended)
-		}()
-		for i, ev := range c.events {
-			select {
-			case events <- ev:
-			case <-ended:
-				t.Errorf("%s: trex did not wait for event %d", c.name, i)
-			}
-		}
-		select {
-		case <-ended:
-		case <-time.After(time.Second):
-			t.Errorf("%s: trex still waits", c.name)
-		}
-		if got := strings.Contains(out.String(), "\x1b]11;?"); got != c.question {
-			t.Errorf("%s: trex wrote %q", c.name, out.String())
-		}
+	var out strings.Builder
+	a := &app{tt: &term.Terminal{}, out: &out}
+	src := make(chan byte)
+	ended := make(chan struct{})
+	go func() {
+		a.endReports(input.Decode(src))
+		close(ended)
+	}()
+	color := "\x1b]11;rgb:cccc/cccc/cccc\x1b\\"
+	for _, b := range []byte("\x1b[<32;5;5M" + color + "\x1b[I" + color + "x\x1b[?997;2n") {
+		src <- b
+	}
+	select {
+	case <-ended:
+		t.Fatal("trex did not wait for the position")
+	case <-time.After(50 * time.Millisecond):
+	}
+	for _, b := range []byte("\x1b[1;1R") {
+		src <- b
+	}
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Error("trex still waits")
+	}
+	if !strings.HasSuffix(out.String(), "\x1b[6n") {
+		t.Errorf("trex wrote %q", out.String())
 	}
 }

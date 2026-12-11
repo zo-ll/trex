@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/rexinput"
 )
 
@@ -16,7 +17,7 @@ func (a *app) handleInput(ev input.Event) {
 		a.hostFocus(ev.Focused)
 		return
 	case input.EventTheme:
-		a.queryColors()
+		term.QueryColors(a.out)
 		return
 	}
 	if isUse(ev) {

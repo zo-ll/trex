@@ -122,12 +122,8 @@ type app struct {
 	settled    int // how many of them the view has, if it was current then
 
 	colors map[int]input.Color // of the host terminal, by index
-	// asked counts the questions about them that have no complete answer yet, and
-	// askedAt is the time of the last one.
-	asked   int
-	askedAt time.Time
-	theme   map[string]any  // the same for set_theme, or nil
-	themed  map[string]bool // the blocks that got the theme
+	theme  map[string]any      // the same for set_theme, or nil
+	themed map[string]bool     // the blocks that got the theme
 
 	renderer *pane.Renderer
 	idle     []string // panes with scrollback to compress

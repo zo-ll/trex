@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/zo-ll/tide/input"
-	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
@@ -15,13 +14,6 @@ import (
 
 // colorWait is how long trex waits for the colors of the host.
 const colorWait = time.Second
-
-// queryColors asks the host for its colors.
-func (a *app) queryColors() {
-	term.QueryColors(a.out)
-	a.asked++
-	a.askedAt = time.Now()
-}
 
 // noHostColors runs after colorWait. If the host did not tell its colors, the
 // blocks get the built-in ones: those of the last host may not fit this one. An
@@ -39,7 +31,6 @@ func (a *app) hostColor(c input.Color) {
 	if c.Index != input.ColorBackground {
 		return
 	}
-	a.asked = max(a.asked-1, 0)
 	theme := map[string]any{}
 	hex := func(c input.Color) string { return fmt.Sprintf("%02x%02x%02x", c.R, c.G, c.B) }
 	for name, i := range map[string]int{"foreground": input.ColorForeground, "background": input.ColorBackground, "cursor": input.ColorCursor} {

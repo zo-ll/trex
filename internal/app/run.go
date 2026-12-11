@@ -127,7 +127,7 @@ func Run(sock, label string) error {
 	a.loadKeymap()
 	a.readOthers(func() {}) // for the notifications of other sessions
 	a.findInPane()
-	a.queryColors()
+	term.QueryColors(a.out)
 	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)
 	defer frameTimer.Stop()
@@ -211,30 +211,17 @@ func (a *app) endReports(events <-chan input.Event) {
 	a.tt.DisableMouse()
 	a.tt.DisableFocusReports()
 	a.tt.DisableThemeReports()
-	_, answers := a.colors[input.ColorBackground]
-	wait := 2 * time.Second
-	if !answers { // it does not know the question, or trex asked only now
-		wait = max(colorWait-time.Since(a.askedAt), 50*time.Millisecond)
-	}
-	if answers || wait > 50*time.Millisecond {
-		// A terminal answers in order: after the last answer, no report comes.
-		io.WriteString(a.out, "\x1b]11;?\x1b\\")
-		a.asked++
-	}
-	end := time.After(wait)
+	// Each terminal tells the position of its cursor, and answers in order: after
+	// that, no report comes. In row 1 and column 1 the answer is ESC [ 1 ; 1 R,
+	// which tide reads as F3. A user who presses F3 now only ends the wait.
+	io.WriteString(a.out, "\x1b[H\x1b[6n")
+	end := time.After(2 * time.Second)
 	for {
 		select {
 		case ev, ok := <-events:
-			if !ok {
+			if !ok || ev.Kind == input.EventKey && ev.Key.Name == "f3" {
 				return
 			}
-			if ev.Kind != input.EventColor || ev.Color.Index != input.ColorBackground {
-				continue
-			}
-			if a.asked--; a.asked <= 0 {
-				return
-			}
-			end = time.After(2 * time.Second) // this terminal does answer
 		case <-end:
 			return
 		}
