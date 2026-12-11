@@ -127,7 +127,7 @@ func Run(sock, label string) error {
 	a.loadKeymap()
 	a.readOthers(func() {}) // for the notifications of other sessions
 	a.findInPane()
-	term.QueryColors(a.out)
+	a.queryColors()
 	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)
 	defer frameTimer.Stop()
@@ -211,19 +211,30 @@ func (a *app) endReports(events <-chan input.Event) {
 	a.tt.DisableMouse()
 	a.tt.DisableFocusReports()
 	a.tt.DisableThemeReports()
-	wait := 50 * time.Millisecond
-	if _, ok := a.colors[input.ColorBackground]; ok {
-		// This terminal answers, and in order: after the answer, no report comes.
+	_, answers := a.colors[input.ColorBackground]
+	wait := 2 * time.Second
+	if !answers { // it does not know the question, or trex asked only now
+		wait = max(colorWait-time.Since(a.askedAt), 50*time.Millisecond)
+	}
+	if answers || wait > 50*time.Millisecond {
+		// A terminal answers in order: after the last answer, no report comes.
 		io.WriteString(a.out, "\x1b]11;?\x1b\\")
-		wait = 2 * time.Second
+		a.asked++
 	}
 	end := time.After(wait)
 	for {
 		select {
 		case ev, ok := <-events:
-			if !ok || ev.Kind == input.EventColor && ev.Color.Index == input.ColorBackground {
+			if !ok {
 				return
 			}
+			if ev.Kind != input.EventColor || ev.Color.Index != input.ColorBackground {
+				continue
+			}
+			if a.asked--; a.asked <= 0 {
+				return
+			}
+			end = time.After(2 * time.Second) // this terminal does answer
 		case <-end:
 			return
 		}
