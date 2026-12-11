@@ -3,7 +3,8 @@ package app
 // idleReady is always ready to receive from.
 var idleReady = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
 
-// findIdle finds the quiet panes whose scrollback can be compressed.
+// findIdle finds the panes whose scrollback can be compressed: the quiet ones,
+// and those that hold a lot of it.
 func (a *app) findIdle() {
 	a.idle = a.idle[:0]
 	for id, p := range a.panes {
@@ -13,9 +14,10 @@ func (a *app) findIdle() {
 	}
 }
 
-// idleWork returns a channel that is ready while there is idle work to do.
+// idleWork returns a channel that is ready while there is idle work to do and
+// no output waits.
 func (a *app) idleWork() <-chan struct{} {
-	if len(a.idle) == 0 {
+	if len(a.idle) == 0 || len(a.dataCh) > 0 {
 		return nil
 	}
 	return idleReady
