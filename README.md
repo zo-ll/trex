@@ -27,7 +27,8 @@ clone, run `scripts/install.sh`:
 | `--version 0.2.5` | Install this release, 0.2.4 or later |
 | `--dir FOLDER` | Use this folder and not `~/.local/bin` |
 | `--file BINARY` | Install a local build |
-| `--uninstall` | Remove trex. Your Rex config and saved sessions stay |
+| `--no-skill` | Do not tell your agents about trex |
+| `--uninstall` | Remove trex and its skill for agents. Your Rex config and saved sessions stay |
 
 Each [release](https://github.com/zo-ll/trex/releases) has static
 binaries for Linux, `trex-linux-amd64` and `trex-linux-arm64`, and their
@@ -296,6 +297,17 @@ rex.bind("alt+q>c>l", "client.palette")
 trex passes the links that programs print (OSC 8) on to your terminal. In foot,
 for example, `ctrl+shift+o` shows them and opens one.
 
+## Agents
+
+The installation gives your agents a skill, so that they know that they run in trex, what
+you see there, and how to get your attention. It goes to Claude Code, also for a second account in
+a folder such as `~/.claude-work`, and to `~/.agents/skills` for Codex, pi and OpenCode.
+A skill with the name `trex` that you wrote stays. An agent that runs already must start again.
+
+`trex -skill install` does the same later, for example for a new agent. `trex -skill remove`
+removes the skill, and `trex -skill show` prints it. The commands of Rex have a skill of
+their own: `rex skill setup`.
+
 ## Several clients
 
 A session can be open in several clients. The panes have the size of the one
@@ -376,6 +388,7 @@ attach again.
 | [`layout`](internal/layout) | Where the panes of a window go on the screen |
 | [`rexinput`](internal/rexinput) | Translate keys and the mouse for Rex |
 | [`rexapi`](internal/rexapi) | The Rex protocol: connections, streams and messages |
+| [`skill`](internal/skill) | The guide that tells agents about trex |
 
 The files of `app`:
 

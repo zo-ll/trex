@@ -4,6 +4,7 @@
 #   s=$(curl -q -fsSL https://raw.githubusercontent.com/zo-ll/trex/main/scripts/install.sh) && sh -c "$s" install.sh
 #   sh install.sh --version 0.2.5 --dir "$HOME/bin"
 #   sh install.sh --file ./trex     # a local build, as make install does
+#   sh install.sh --no-skill        # do not tell your agents about trex
 #   sh install.sh --uninstall
 #
 # The old binary stays until the new one has passed every check. Your Rex config
@@ -15,14 +16,15 @@ fail() { printf 'trex install: %s\n' "$1" >&2; exit 1; }
 # In a function, so that a download of this script that breaks off runs nothing.
 main() {
   base=${TREX_INSTALL_BASE_URL:-https://github.com/zo-ll/trex/releases}
-  version='' dir='' file='' uninstall=0
+  version='' dir='' file='' uninstall=0 skill=1
   while [ $# -gt 0 ]; do
     case $1 in
       --version) [ $# -ge 2 ] || fail "--version needs a value."; version=${2#v}; shift 2 ;;
       --dir) [ $# -ge 2 ] || fail "--dir needs a value."; dir=$2; shift 2 ;;
       --file) [ $# -ge 2 ] || fail "--file needs a value."; file=$2; shift 2 ;;
       --uninstall) uninstall=1; shift ;;
-      *) fail "unknown option $1. Options: --version <v>, --dir <folder>, --file <binary>, --uninstall." ;;
+      --no-skill) skill=0; shift ;;
+      *) fail "unknown option $1. Options: --version <v>, --dir <folder>, --file <binary>, --no-skill, --uninstall." ;;
     esac
   done
   [ -z "$version" ] || [ -z "$file" ] || fail "use --version or --file, not both."
@@ -41,6 +43,7 @@ main() {
     if [ ! -e "$dir/trex" ] && [ ! -L "$dir/trex" ]; then
       fail "there is no trex in $dir. Use --dir <folder> for another one."
     fi
+    "$dir/trex" -skill remove 2>/dev/null || true # versions before 0.2.14 have no skill
     rm -f "$dir/trex" || fail "cannot remove $dir/trex."
     echo "Removed $dir/trex."
     case ${XDG_STATE_HOME:-} in /*) state=$XDG_STATE_HOME/trex ;; *) state=${HOME:-}/.local/state/trex ;; esac
@@ -70,6 +73,8 @@ main() {
   mv -f "$tmp/trex" "$dir/trex" || fail "cannot write $dir/trex."
 
   echo "Installed $got at $dir/trex."
+  # It tells agents, such as Claude Code, that they run in trex.
+  if [ "$skill" = 1 ]; then "$dir/trex" -skill install 2>"$tmp/skill" || grep '^trex:' "$tmp/skill" || true; fi
   echo "A trex that still runs keeps its version until you detach and start it again."
   found=$(command -v trex || true)
   if [ -z "$found" ]; then
