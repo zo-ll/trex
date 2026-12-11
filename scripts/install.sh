@@ -70,16 +70,18 @@ main() {
     "trex "*) [ -z "$version" ] || fail "the new binary is '$got', not trex v$version. Nothing changed." ;;
     *) fail "the new binary is not trex. Nothing changed." ;;
   esac
-  # A version without the skill cannot remove it later, so the one before does it now.
-  removed=''
-  if [ -x "$dir/trex" ] && ! "$tmp/trex" -skill show >/dev/null 2>&1; then
-    removed=$("$dir/trex" -skill remove 2>/dev/null) || true
+  # A version without the skill cannot remove it later, so the one before does it. That
+  # one stays open, to run when the new one is in its place.
+  before=0
+  if [ -x "$dir/trex" ] && [ -r "$dir/trex" ] && ! "$tmp/trex" -skill show >/dev/null 2>&1; then
+    before=1
+    exec 3<"$dir/trex"
   fi
-  if ! mv -f "$tmp/trex" "$dir/trex"; then
-    [ -z "$removed" ] || "$dir/trex" -skill install >/dev/null 2>&1 || true
-    fail "cannot write $dir/trex."
+  mv -f "$tmp/trex" "$dir/trex" || fail "cannot write $dir/trex."
+  if [ "$before" = 1 ]; then
+    /proc/self/fd/3 -skill remove 2>/dev/null || true
+    exec 3<&-
   fi
-  [ -z "$removed" ] || echo "$removed"
 
   echo "Installed $got at $dir/trex."
   # It tells agents, such as Claude Code, that they run in trex.
