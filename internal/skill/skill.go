@@ -77,7 +77,11 @@ func check(dir string) (bool, error) {
 		return false, errOther
 	}
 	file := filepath.Join(dir, "SKILL.md")
-	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() { // a link to a file of the user
+	info, err = os.Lstat(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil // other files of the user are no skill
+	}
+	if err != nil || !info.Mode().IsRegular() { // a link to a file of the user
 		return false, errOther
 	}
 	old, err := os.ReadFile(file)

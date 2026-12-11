@@ -71,13 +71,15 @@ main() {
     *) fail "the new binary is not trex. Nothing changed." ;;
   esac
   # A version without the skill cannot remove it later, so the one before does it now.
+  removed=''
   if [ -x "$dir/trex" ] && ! "$tmp/trex" -skill show >/dev/null 2>&1; then
-    # A link needs no space on the disk.
-    ln -L "$dir/trex" "$tmp/before" 2>/dev/null || cp "$dir/trex" "$tmp/before" ||
-      echo "The skill for agents stays: there is no space to remove it. Delete the folders skills/trex of your agents."
+    removed=$("$dir/trex" -skill remove 2>/dev/null) || true
   fi
-  mv -f "$tmp/trex" "$dir/trex" || fail "cannot write $dir/trex."
-  if [ -x "$tmp/before" ]; then "$tmp/before" -skill remove 2>/dev/null || true; fi
+  if ! mv -f "$tmp/trex" "$dir/trex"; then
+    [ -z "$removed" ] || "$dir/trex" -skill install >/dev/null 2>&1 || true
+    fail "cannot write $dir/trex."
+  fi
+  [ -z "$removed" ] || echo "$removed"
 
   echo "Installed $got at $dir/trex."
   # It tells agents, such as Claude Code, that they run in trex.

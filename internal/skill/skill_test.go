@@ -116,6 +116,20 @@ func TestInstallBeforeFirstRun(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(home, ".*", "skills", "*")); len(left) != 0 {
 		t.Errorf("Remove left %v", left)
 	}
+
+	// Other files in the folder stay, and do not stop the next Install.
+	notes := filepath.Join(home, ".claude", "skills", "trex", "notes.md")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(notes), 0o755), os.WriteFile(notes, nil, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	for _, do := range []func() ([]string, error){Install, Remove, Install} {
+		if done, err := do(); len(done) != 2 || err != nil {
+			t.Errorf("with notes: %v, %v", done, err)
+		}
+	}
+	if _, err := os.Stat(notes); err != nil {
+		t.Error(err)
+	}
 }
 
 // Agents read the first lines as YAML, and trex knows its own guide by the mark.
