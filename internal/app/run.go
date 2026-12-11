@@ -135,8 +135,7 @@ func Run(sock, label string) error {
 	slowTick := time.NewTicker(500 * time.Millisecond)
 	defer slowTick.Stop()
 
-	a.compressor = startCompressor()
-	defer a.compressor.stop() // before the panes close
+	a.compressor = startCompressor() // until the loop ends, below
 	for a.quit == "" {
 		if a.dirty {
 			if wait := a.frameWait(time.Now()); wait <= 0 {
@@ -192,7 +191,7 @@ func Run(sock, label string) error {
 			a.unlockPanes()
 		}
 	}
-	a.compressor.stop()
+	a.compressor.stop() // from here on only this goroutine uses the panes
 	a.compressor = nil
 	a.saveVisits()
 	// Give the terminal back first: the network cleanup below can wait
