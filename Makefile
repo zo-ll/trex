@@ -86,7 +86,12 @@ $(LGV_SRC)/build.zig:
 	mkdir -p $(DEPS)/src
 	curl -fsSL https://release.files.ghostty.org/libghostty-vt/$(LGV_VERSION)/libghostty-vt-$(LGV_VERSION).tar.gz | tar -xz -C $(DEPS)/src
 
-$(DEPS)/lib/libghostty-vt.a: $(LGV_SRC)/build.zig
+# The .pc files have the path of .deps in them. In a .deps that came from
+# another folder that path is wrong, and the linker fails: build it again.
+LGV_PC := $(DEPS)/lib/pkgconfig/libghostty-vt-static.pc
+MOVED_DEPS := $(shell test ! -f '$(LGV_PC)' || grep -qxF 'prefix=$(DEPS)' '$(LGV_PC)' || echo FORCE)
+
+$(DEPS)/lib/libghostty-vt.a: $(LGV_SRC)/build.zig $(MOVED_DEPS)
 	$(ZIG_CHECK)
 	cd $(LGV_SRC) && $(LGV_GIT) zig build -Doptimize=ReleaseFast -Dcpu=$(LGV_CPU) --prefix $(DEPS)
 
