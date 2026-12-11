@@ -336,7 +336,8 @@ The status line shows the session in green, its windows, and the window that you
 in white. A click on a window goes there, and a click on the session lists all sessions.
 
 A window has the name of the program that runs in its focused pane, such
-as `vim`. A shell has the name of its folder, such as `trex`, or `~`. A name that you give with `window.rename` stays. To go
+as `vim`. A shell has the name of its folder, such as `trex`, but in your home folder
+it is `bash`. A name that you give with `window.rename` stays. To go
 back to the automatic name, rename the window to an empty name.
 
 Marks after a window label:
