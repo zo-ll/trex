@@ -11,7 +11,8 @@ import (
 )
 
 // windowName is the name to show for window w of the shown session. A shell has
-// the name of its folder: that tells more windows apart.
+// the name of its folder: that tells more windows apart. In the home folder it
+// keeps its own name, because ~ says less.
 func (a *app) windowName(w *rexapi.Window) string {
 	s := a.shownState()
 	if w.AutoNamed() {
@@ -41,13 +42,13 @@ func (s *sessionState) windowName(w *rexapi.Window) string {
 
 var shells = map[string]bool{"bash": true, "zsh": true, "fish": true, "sh": true, "dash": true, "ksh": true, "nu": true}
 
-// folderName is the short name of a folder: ~ for the home folder.
+// folderName is the short name of a folder, or "" for the home folder.
 func folderName(dir string) string {
 	if dir == "" {
 		return ""
 	}
 	if home, err := os.UserHomeDir(); err == nil && path.Clean(dir) == path.Clean(home) {
-		return "~"
+		return ""
 	}
 	return plain(path.Base(dir), 24)
 }

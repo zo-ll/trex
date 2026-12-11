@@ -115,7 +115,7 @@ func TestShellHasTheNameOfItsFolder(t *testing.T) {
 	t.Setenv("HOME", "/home/me")
 	a, _ := namedApp(t)
 	for _, c := range []struct{ program, cwd, want string }{
-		{"-bash", "/src/trex", "1 trex "}, {"-bash", "/home/me", "1 ~ "}, {"-bash", "/", "1 / "}, {"vim", "/src/trex", "1 vim "},
+		{"-bash", "/src/trex", "1 trex "}, {"-bash", "/home/me", "1 bash "}, {"-bash", "/", "1 / "}, {"vim", "/src/trex", "1 vim "},
 	} {
 		a.dirty = false
 		statusEvent(a, "left", "process_changed", `{"generation":1,"foreground":{"pid":1,"argv0":"`+c.program+`","cwd":"`+c.cwd+`"}}`)
