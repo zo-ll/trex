@@ -53,7 +53,7 @@ func folders() ([]string, error) {
 	// Most other agents share one folder.
 	if slices.ContainsFunc([]string{".agents", ".codex", ".pi", ".config/opencode"}, func(dir string) bool {
 		return isDir(filepath.Join(home, dir))
-	}) || slices.ContainsFunc([]string{"codex", "pi", "opencode"}, isProgram) {
+	}) || isDir(os.Getenv("CODEX_HOME")) || slices.ContainsFunc([]string{"codex", "pi", "opencode"}, isProgram) {
 		dirs = append(dirs, filepath.Join(home, ".agents", "skills"))
 	}
 	slices.Sort(dirs)

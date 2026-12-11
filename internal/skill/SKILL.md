@@ -48,26 +48,22 @@ Use the `rex` command. It changes what trex shows at once. `rex skill show` prin
 
 ## Get the attention of the user
 
-Some agents, such as Claude Code, report their state themselves. Then do nothing more.
+Ask your question in your normal reply. Some agents, such as Claude Code, also report
+their state to Rex themselves, and trex shows it as a mark.
 
-A script in a pane can send a notification (the mark `●`), or a state (the marks `?`, `…`,
-`✓` and `✗`):
+A script or program that runs in a pane can send a notification (the mark `●`), or its
+state (the marks `?`, `…`, `✓` and `✗`):
 
 ```sh
 printf '\033]9;The build is done\033\\'
-printf '\033]7501;id=build:state=blocked\033\\'  # working, blocked, done or error
+printf '\033]7501;id=build:state=blocked\033\\'  # working, blocked, done, error or idle
 ```
 
-- These bytes must reach the terminal of the pane. Your own tools capture the output of
-  a command, so there `printf` alone does nothing. Write to the terminal of your pane:
-
-  ```sh
-  pid=$(rex block call -b "$REX_BLOCK" process | jq .child.pid)
-  printf '\033]9;I need an answer\033\\' > "/dev/$(ps -o tty= -p "$pid")"
-  ```
-
-- A state stays until the next report with the same `id`. After `blocked`, always send
-  `state=done` with that `id`, or the user sees `?` for a question that is answered.
+- This works only for output that the pane shows. Your own tools capture the output of a
+  command, so there it does nothing.
+- A state stays until the next report with the same `id`. After the answer to a `blocked`,
+  report what is true then: `working`, or `idle` for no mark. `done` tells the user that the
+  work is complete.
 - trex gives no desktop notification about a pane that is in sight.
 
 ## Keys
@@ -76,10 +72,13 @@ trex has no keys of its own. They are in the config file of Rex, by default
 `~/.config/rex/init.lua`, such as
 `rex.bind("alt+h", "pane.focus", { direction = "left" })`.
 
-- `rex keymap` lists the keys that count now. Run it before you tell the user a key.
+- `rex keymap` lists the keys of that file. Run it before you tell the user a key.
+- trex cannot use a binding on a physical key code, such as `alt+[BracketLeft]`, or on a
+  shifted US key, such as `shift+/`. Bind the character, such as `alt+[` or `?`.
 - `rex keymap --json | jq -r .config.path` tells which file it is. After a change, run
   `rex config reload`.
-- In trex, the action `client.keys` lists the keys, and `client.palette` finds actions by
-  name. An action that needs arguments, such as `pane.focus`, is there only if it has a key.
+- In trex, the action `client.keys` shows the keys to the user, and `client.palette` finds
+  actions by name. An action that needs arguments, such as `pane.focus`, is there only if it
+  has a key.
 
 All actions and their arguments: https://github.com/zo-ll/trex#keys

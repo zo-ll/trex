@@ -24,9 +24,15 @@ func TestInstallAndRemove(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Setenv("CODEX_HOME", "")
 	if done, err := Install(); len(done) != 0 || err != nil {
 		t.Fatalf("without agents: %v, %v", done, err)
 	}
+	t.Setenv("CODEX_HOME", t.TempDir())
+	if done, err := Install(); len(done) != 1 || err != nil {
+		t.Fatalf("with CODEX_HOME: %v, %v", done, err)
+	}
+	t.Setenv("CODEX_HOME", "")
 
 	write(".claude/settings.json", "{}")
 	write(".claude-work/.claude.json", "{}") // a second account
@@ -91,6 +97,7 @@ func TestInstallBeforeFirstRun(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	t.Setenv("PATH", filepath.Join(home, "bin"))
 	if err := os.Mkdir(filepath.Join(home, "bin"), 0o755); err != nil {
 		t.Fatal(err)
