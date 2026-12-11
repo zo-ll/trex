@@ -1,25 +1,18 @@
 package app
 
-import (
-	"time"
-
-	"github.com/zo-ll/trex/internal/pane"
-)
-
-// lockedWait is how long the compressor sleeps when the main loop holds the
-// lock of each pane that it has work for.
-const lockedWait = 200 * time.Microsecond
+import "github.com/zo-ll/trex/internal/pane"
 
 // compressor compresses the scrollback of panes in a goroutine of its own, so
 // that the main loop goes on with keys, output and frames meanwhile (#71).
 // It holds the lock of one pane for one incremental step at a time. It takes
 // the panes in turn, so a large one does not hold back the others.
 //
-// It never waits for the lock of a pane: it goes on with the next pane, and
-// comes back on its next pass. During a burst the main loop gives the lock of
-// a pane back and takes it again at once, many times. Go's mutex hands such a
-// lock to a goroutine that waits only after 1 ms, so a compressor that waited
-// did about one step for each millisecond and fell behind.
+// It passes over a pane that the main loop uses, and waits for a lock only
+// when it can work on no other pane. During a burst the main loop gives the
+// lock of a pane back and takes it again at once, many times. Go's mutex hands
+// such a lock to a goroutine that waits only after 1 ms. A compressor that
+// always waited fell behind with many panes, and one that never waited did not
+// get the lock of a single one.
 type compressor struct {
 	in   chan *pane.Pane
 	done chan struct{}
@@ -84,10 +77,13 @@ func (c *compressor) run() {
 			}
 		}
 		next, stepped := work[:0], false
-		for _, p := range work {
+		for i, p := range work {
 			if !p.TryLock() {
-				next = append(next, p) // in use: the next pass
-				continue
+				if stepped || i < len(work)-1 {
+					next = append(next, p) // in use: the next pass
+					continue
+				}
+				p.Lock() // all are in use
 			}
 			more := !p.Closed() && p.CompressStep()
 			p.Unlock()
@@ -98,8 +94,5 @@ func (c *compressor) run() {
 		}
 		clear(work[len(next):])
 		work = next
-		if !stepped {
-			time.Sleep(lockedWait)
-		}
 	}
 }
