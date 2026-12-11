@@ -12,6 +12,10 @@ LGV_GIT := GIT_CEILING_DIRECTORIES='$(DEPS)/src'
 # The version in the path makes a version change rebuild the release libraries.
 RELEASE_DEPS := $(DEPS)/lgv-$(LGV_VERSION)
 export PKG_CONFIG_PATH := $(DEPS)/lib/pkgconfig
+# Go caches the path of libghostty-vt, but takes no notice when it changes: a
+# build could look for the library in another checkout, also one that is gone.
+# It does take notice of CGO_LDFLAGS, so each checkout gets its own cache.
+build ci check bench: export CGO_LDFLAGS := -O2 -g '-L$(DEPS)/lib'
 # VERSION is what trex -version prints: the tag of a release, or the last tag
 # and the commit after it. Without tags, it is only the commit.
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
