@@ -123,4 +123,9 @@ func TestShellHasTheNameOfItsFolder(t *testing.T) {
 			t.Errorf("%s in %s: %q, redraw %v", c.program, c.cwd, got, a.dirty)
 		}
 	}
+	// The title of a desktop notification has the name of the program.
+	a.setProcess(a.block("left"), &rexapi.Process{Name: "bash", Cwd: "/src/trex"})
+	if got := a.noticeTitle(a.view, a.shownState(), &a.view.Windows[0], true, "Build"); !strings.Contains(got, "1:bash: Build") {
+		t.Errorf("title %q", got)
+	}
 }

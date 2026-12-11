@@ -305,6 +305,31 @@ func TestNewsFromNewSession(t *testing.T) {
 		}
 	}
 	until("the news", func() bool { return strings.Contains(statusLine(a, 100), "● jobs") })
+	// The notification goes along when another client moves the window.
+	var v rexapi.View
+	if err := a.c.Call(a.ctx, "session.view", map[string]any{"session_id": created.SessionID}, &v); err != nil {
+		t.Fatal(err)
+	}
+	var dest struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := a.c.Call(a.ctx, "session.create", map[string]any{"label": "dest", "initial_windows": []any{map[string]any{"layout": s.pane}}}, &dest); err != nil {
+		t.Fatal(err)
+	}
+	// A session that loses its last window ends, so it gets another one first.
+	for _, r := range []struct {
+		method string
+		req    map[string]any
+	}{
+		{"session.new_window", map[string]any{"session_id": created.SessionID, "layout": s.pane}},
+		{"session.transfer_window", map[string]any{"session_id": created.SessionID, "to_session_id": dest.SessionID, "window_id": v.Windows[0].WindowID}},
+	} {
+		if err := a.c.Call(a.ctx, r.method, r.req, nil); err != nil {
+			t.Fatal(r.method, err)
+		}
+	}
+	until("the news in the other session", func() bool { return strings.Contains(statusLine(a, 100), "● dest") })
+	created.SessionID = dest.SessionID
 	spot := a.barSpots[0] // the line draws its right end first
 	if !a.clickBar(spot.from, spot.y) {
 		t.Fatal("no news at its place")

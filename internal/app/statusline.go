@@ -85,10 +85,12 @@ const (
 )
 
 // piece is some text of the status line, in one color. click is what a click on
-// it does, or nil.
+// it does, or nil. fixed is the length of the start of text that a cut must
+// leave, with some text after it.
 type piece struct {
 	text, sgr string
 	click     func()
+	fixed     int
 }
 
 func piecesWidth(ps []piece) int {
@@ -133,8 +135,17 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 			longest--
 		}
 	}
-	// The news can take half of the line at most, if not even this fits.
-	if w := piecesWidth(right); w > 0 && w <= limit/2 || w+piecesWidth(slices.Concat(left...)) <= limit {
+	at := len(left) - len(a.view.Windows) + slices.IndexFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == a.view.ActiveWindowID })
+	// The news shows if the window that the user is in keeps some of its name.
+	need := 0
+	if keep {
+		need = piecesWidth(left[0])
+	}
+	if at >= 0 && at < len(left) && len(left[at]) > 1 {
+		ps := left[at]
+		need += ps[0].fixed + 2 + piecesWidth(ps[1:len(ps)-1])
+	}
+	if w := piecesWidth(right); w+min(need, piecesWidth(slices.Concat(left...))) <= limit {
 		a.drawPieces(f, limit-w, y, limit, right)
 		limit -= w
 	}
@@ -143,7 +154,6 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	if keep {
 		from = 1
 	}
-	at := len(left) - len(a.view.Windows) + slices.IndexFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == a.view.ActiveWindowID })
 	for from < at && at < len(left) && piecesWidth(slices.Concat(left[:at+1]...)) > limit {
 		left = slices.Delete(left, from, from+1)
 		at--
@@ -151,14 +161,15 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	x := 0
 	for _, ps := range left {
 		// A window and its marks fit as one: the name is cut first, so a whole
-		// name never shows without its marks. Marks need their window number:
-		// where the number does not fit with them, the line ends.
-		if over := x + piecesWidth(ps) - limit; over > 0 && len(ps) > 1 {
-			w := text.DisplayWidth(ps[0].text) - over
-			if w < 3 {
+		// name never shows without its marks. Marks need their window number and
+		// some of its name: where these do not fit with them, the line ends. The
+		// space after a window can go.
+		if over := x + piecesWidth(ps[:len(ps)-1]) - limit; over > 0 && len(ps) > 1 {
+			whole := ps[0].text
+			ps[0].text = fit(whole, text.DisplayWidth(whole)-over)
+			if len(ps[0].text) <= ps[0].fixed {
 				break
 			}
-			ps[0].text = fit(ps[0].text, w)
 		}
 		x = a.drawPieces(f, x, y, limit, ps)
 	}
@@ -194,11 +205,12 @@ func (a *app) windowPieces(longest int) [][]piece {
 		if !active && text.DisplayWidth(name) > longest {
 			name = fit(name, longest-1) + "…"
 		}
-		label := fmt.Sprintf(" %d %s", i+1, name)
+		num := fmt.Sprintf(" %d ", i+1)
 		id := w.WindowID
-		ps := []piece{{label, sgr, func() { a.send("session.focus_window", map[string]any{"window_id": id}) }}}
+		click := func() { a.send("session.focus_window", map[string]any{"window_id": id}) }
+		ps := []piece{{num + name, sgr, click, len(num)}}
 		for _, m := range a.windowMarks(w) {
-			ps = append(ps, piece{text: m.text, sgr: m.sgr})
+			ps = append(ps, piece{text: m.text, sgr: m.sgr, click: click})
 		}
 		all = append(all, append(ps, piece{text: " ", sgr: quietText}))
 	}

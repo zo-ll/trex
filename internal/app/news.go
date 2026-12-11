@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -36,28 +37,54 @@ var (
 // run in a pane itself: its own notifications then come back as those of that
 // pane, and are no news.
 func (a *app) noteNotification(sid, id string) {
-	if id == session.SelfBlock() {
+	if a.inPane && id == session.SelfBlock() {
 		return
 	}
-	a.session(sid).block(id).notified = time.Now()
+	if a.notified == nil {
+		a.notified = map[string]time.Time{}
+	}
+	a.notified[id] = time.Now()
 	if sid == a.sid {
 		a.dirty = true
 	}
 }
 
+// forgetNotified drops the notifications of blocks that are gone. The server
+// reports a block as closed also when its window moves to another session, so
+// trex waits until no session has had the block for a while.
+func (a *app) forgetNotified(now time.Time) {
+	there := map[string]bool{}
+	views := []*rexapi.View{a.view}
+	for sid, s := range a.sessions {
+		if sid != a.sid {
+			views = append(views, s.view)
+		}
+	}
+	for _, v := range views {
+		if v == nil {
+			continue
+		}
+		for _, w := range v.Windows {
+			for _, id := range w.Blocks() {
+				there[id] = true
+			}
+		}
+	}
+	maps.DeleteFunc(a.notified, func(id string, at time.Time) bool { return !there[id] && now.Sub(at) > time.Hour })
+}
+
 // notifiedIn reports whether a program in window w sent a notification since
-// the user was last there. s and active are as for programStateIn.
-func (a *app) notifiedIn(s *sessionState, active string, w *rexapi.Window) bool {
+// the user was last there. active is as for programStateIn.
+func (a *app) notifiedIn(active string, w *rexapi.Window) bool {
 	return w.WindowID != active && slices.ContainsFunc(w.Blocks(), func(id string) bool {
-		b := s.blocks[id]
-		return b != nil && b.notified.After(a.visited[w.WindowID])
+		return a.notified[id].After(a.visited[w.WindowID])
 	})
 }
 
 // sessionNotified is notifiedIn for all windows of session sid.
 func (a *app) sessionNotified(sid string) bool {
-	v, s, active := a.sessionView(sid)
-	return v != nil && slices.ContainsFunc(v.Windows, func(w rexapi.Window) bool { return a.notifiedIn(s, active, &w) })
+	v, _, active := a.sessionView(sid)
+	return v != nil && slices.ContainsFunc(v.Windows, func(w rexapi.Window) bool { return a.notifiedIn(active, &w) })
 }
 
 // otherNews returns the news of the other sessions, the most urgent first.
@@ -70,11 +97,7 @@ func (a *app) otherNews() []news {
 		n := news{sid: sid, label: s.view.Label}
 		for _, w := range s.view.Windows {
 			for _, id := range w.Blocks() {
-				b := s.blocks[id]
-				if b == nil {
-					continue
-				}
-				if st := b.news(a.visited[w.WindowID]); newsUrgency[st] > newsUrgency[n.state] {
+				if st := a.blockNews(s, id, a.visited[w.WindowID]); newsUrgency[st] > newsUrgency[n.state] {
 					n.state, n.window, n.block = st, w.WindowID, id
 				}
 			}
@@ -104,12 +127,16 @@ func (a *app) otherNews() []news {
 	return all
 }
 
-// news returns the most urgent news of the block for a user who was last in its
-// window at visited, or "".
-func (b *blockInfo) news(visited time.Time) string {
+// blockNews returns the most urgent news of block id of session s for a user who
+// was last in its window at visited, or "".
+func (a *app) blockNews(s *sessionState, id string, visited time.Time) string {
 	state := ""
-	if b.notified.After(visited) {
+	if a.notified[id].After(visited) {
 		state = "notified"
+	}
+	b := s.blocks[id]
+	if b == nil {
+		return state
 	}
 	for _, r := range b.states {
 		if r.State != "blocked" && !r.UpdatedAt.After(visited) {
@@ -131,17 +158,20 @@ func (a *app) checkNews() {
 
 // newsPieces returns the news for the right end of the status line. Without
 // names, it is only the most urgent mark, with the number of sessions if there
-// are more.
+// are more, so that a long name cannot push the mark off the line.
 func (a *app) newsPieces(names bool) []piece {
 	var ps []piece
 	for _, n := range a.drawnNews {
 		m := newsMarks[n.state]
 		click := func() { a.goTo(n.sid, n.window, n.block) }
 		label := " " + plain(n.label, 24)
-		if !names && len(a.drawnNews) > 1 {
-			label = fmt.Sprintf(" %d", len(a.drawnNews))
+		if !names {
+			label = ""
+			if len(a.drawnNews) > 1 {
+				label = fmt.Sprintf(" %d", len(a.drawnNews))
+			}
 		}
-		ps = append(ps, piece{text: "  "}, piece{m.text, m.sgr, click}, piece{label, brightText, click})
+		ps = append(ps, piece{text: "  "}, piece{text: m.text, sgr: m.sgr, click: click}, piece{text: label, sgr: brightText, click: click})
 		if !names {
 			break
 		}

@@ -25,8 +25,6 @@ type blockInfo struct {
 	// foreground, or "" if not known. processes counts their changes.
 	program, cwd string
 	processes    int
-	// notified is when its program last sent a notification.
-	notified time.Time
 }
 
 // winMarks tells what happened in a window since the user was last in it.
@@ -312,7 +310,7 @@ func (a *app) windowMarks(w *rexapi.Window) []mark {
 	case "done":
 		ms = append(ms, mark{"✓", "\x1b[1;32m"})
 	}
-	if a.notifiedIn(a.shownState(), a.view.ActiveWindowID, w) {
+	if a.notifiedIn(a.view.ActiveWindowID, w) {
 		ms = append(ms, newsMarks["notified"])
 	}
 	m := a.shownState().marks[w.WindowID]

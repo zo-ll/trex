@@ -91,6 +91,22 @@ func TestClickBar(t *testing.T) {
 	if len(a.held) != 0 {
 		t.Fatal("the click on the line is held")
 	}
+	// The mark of a window is part of it.
+	setState(a, "other", "x", "blocked", "")
+	a.frame()
+	*log = nil
+	a.handleMouse(input.Mouse{X: col + len("2 agent"), Y: row, Press: true})
+	if len(*log) != 1 || (*log)[0].payload["window_id"] != "w2" {
+		t.Fatalf("a click on the mark of window 2: %v", *log)
+	}
+	// In a terminal that became one row high, the last layout still has a pane
+	// at the place of the line.
+	*log = nil
+	a.layout[0].R.H = row + 1
+	a.handleMouse(input.Mouse{X: col, Y: row, Press: true})
+	if len(*log) != 1 || (*log)[0].payload["window_id"] != "w2" || len(a.held) != 0 {
+		t.Fatalf("a click on the line above a pane: %v, held %v", *log, a.held)
+	}
 	last := a.barSpots[len(a.barSpots)-1]
 	a.reconnecting = true // a click then asks no server, which this test does not have
 	if !a.clickBar(last.from, row) || !a.clickBar(1, row) || a.clickBar(last.to, row) || a.clickBar(1, row-1) {
@@ -109,8 +125,9 @@ func TestLineInLessSpace(t *testing.T) {
 	}{
 		{40, " work  1 one  2 agent           ? build "},
 		{32, " work  1 one  2 agent   ? build "},
-		{26, " 1 one  2 agent   ? build "},
-		{25, " 1 one  2 age…   ? build "},
+		{26, " work  1 one  2 agent   ? "},
+		{20, " 1 one  2 agent   ? "},
+		{19, " 1 one  2 age…   ? "},
 	} {
 		if got := statusLine(a, c.cols); got != c.want {
 			t.Errorf("%d columns:\n got %q\nwant %q", c.cols, got, c.want)
@@ -127,13 +144,60 @@ func TestNotificationMarksWindow(t *testing.T) {
 		t.Fatalf("the active window: %q", got)
 	}
 	t.Setenv("REX_BLOCK", "other")
+	a.inPane = true
 	report(a, "other", "desktop_notification", `{"title":"","body":"ok"}`)
 	if got := statusLine(a, 80); strings.Contains(got, "●") {
 		t.Fatalf("the pane of trex: %q", got)
 	}
-	t.Setenv("REX_BLOCK", "")
+	// A terminal that was started from a pane has its REX_BLOCK too, but trex
+	// does not run in that pane.
+	a.inPane = false
 	report(a, "other", "desktop_notification", `{"title":"","body":"ok"}`)
 	if got := statusLine(a, 80); !strings.Contains(got, "2 agent●") {
 		t.Fatalf("another window: %q", got)
+	}
+}
+
+// In a very narrow terminal the active window keeps some of its name, and a
+// window never shows as a number only. The mark of the news stays, also that of
+// one session with a long name.
+func TestVeryNarrowLine(t *testing.T) {
+	a, _ := othersApp(t)
+	a.view.Windows[0].Label = "前端"
+	setState(a, "other", "x", "blocked", "")
+	for cols, want := range map[int]string{14: " 1 前端  2 a?", 8: " 1 前端", 6: " 1 前"} {
+		if got := strings.TrimRight(statusLine(a, cols), " "); got != want {
+			t.Errorf("%d columns: %q, want %q", cols, got, want)
+		}
+	}
+	a.view.ActiveWindowID = "w2"
+	a.view.Windows[1].Label = "縁"
+	if got := strings.TrimRight(statusLine(a, 7), " "); got != " 2 縁?" {
+		t.Errorf("7 columns: %q", got)
+	}
+	a.view.Windows = a.view.Windows[1:]
+	a.view.Windows[0].Label = "production-observability-dashboard"
+	a.session("session:o").view.Label = "batch-import-for-prod-us-east"
+	setOther(a, "b", "blocked", time.Now())
+	if got := statusLine(a, 8); got != " 1 pro? " {
+		t.Errorf("8 columns: %q", got)
+	}
+	if got := statusLine(a, 48); !strings.HasSuffix(got, "  ? ") {
+		t.Errorf("the mark of a session with a long name: %q", got)
+	}
+}
+
+// The notification of a block that no session has any more goes after a while.
+func TestForgetNotified(t *testing.T) {
+	a, _ := othersApp(t)
+	now := time.Now()
+	a.notified = map[string]time.Time{"left": now, "c": now, "gone": now}
+	a.forgetNotified(now.Add(time.Minute))
+	if len(a.notified) != 3 {
+		t.Fatalf("too early: %v", a.notified)
+	}
+	a.forgetNotified(now.Add(2 * time.Hour))
+	if len(a.notified) != 2 || !a.notified["gone"].IsZero() {
+		t.Fatalf("after two hours: %v", a.notified)
 	}
 }

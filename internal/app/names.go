@@ -10,19 +10,26 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// windowName is the name to show for window w of the shown session.
-func (a *app) windowName(w *rexapi.Window) string { return a.shownState().windowName(w) }
+// windowName is the name to show for window w of the shown session. A shell has
+// the name of its folder: that tells more windows apart.
+func (a *app) windowName(w *rexapi.Window) string {
+	s := a.shownState()
+	if w.AutoNamed() {
+		if b := s.blocks[w.FocusedBlockID]; b != nil && shells[b.program] {
+			if folder := folderName(b.cwd); folder != "" {
+				return folder
+			}
+		}
+	}
+	return s.windowName(w)
+}
 
-// windowName is the name to show for window w of the session: the label that
+// windowName is the name of window w of the session: the label that
 // the user gave it, or else the program in the foreground of its focused pane,
-// if trex knows it. A shell has the name of its folder: that tells more windows
-// apart.
+// if trex knows it.
 func (s *sessionState) windowName(w *rexapi.Window) string {
 	if w.AutoNamed() {
 		if b := s.blocks[w.FocusedBlockID]; b != nil && b.program != "" {
-			if folder := folderName(b.cwd); folder != "" && shells[b.program] {
-				return folder
-			}
 			return b.program
 		}
 	}

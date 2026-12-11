@@ -32,7 +32,7 @@ func TestEventsOfOtherSessions(t *testing.T) {
 			if out.Len() != 0 || a.dirty || len(a.shownState().marks) != 0 {
 				t.Fatalf("out %q, dirty %v, marks %v", out.String(), a.dirty, a.shownState().marks)
 			}
-			if _, ok := a.sessions["session:other"]; ok != (c.name == "program_status_changed" || c.name == "desktop_notification") {
+			if _, ok := a.sessions["session:other"]; ok != (c.name == "program_status_changed") {
 				t.Fatalf("state of the session: %v", ok)
 			}
 		})

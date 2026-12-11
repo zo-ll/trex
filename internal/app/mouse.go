@@ -55,7 +55,7 @@ func (a *app) handleMouse(m input.Mouse) {
 		}
 	case m.Press && !m.Motion:
 		d := mouseDest{}
-		if m.Button == 0 && !inPane && a.clickBar(m.X, m.Y) {
+		if m.Button == 0 && a.clickBar(m.X, m.Y) {
 			return
 		}
 		if inPane {
