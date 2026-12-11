@@ -120,7 +120,8 @@ type app struct {
 	themed map[string]bool     // the blocks that got the theme
 
 	renderer *pane.Renderer
-	idle     []string // quiet panes with scrollback to compress
+	idle     []string // panes with scrollback to compress
+	fed      int      // bytes of output since the last findIdle
 }
 
 // control returns the current control connection. Stream goroutines call

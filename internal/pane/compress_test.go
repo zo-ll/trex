@@ -2,6 +2,7 @@ package pane
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,11 +28,12 @@ func TestCompressKeepsTheScrollback(t *testing.T) {
 	if !before.CompressionSupported {
 		t.Skip("no compression on this platform")
 	}
-	if p.WantsCompress() {
-		t.Error("wants to compress right after output")
+	if p.WantsCompress(false) {
+		t.Error("wants to compress in a flood")
 	}
-	if !p.WantsCompress() {
-		t.Fatal("does not want to compress a quiet pane")
+	term.VTWrite([]byte("more\r\n"))
+	if !p.WantsCompress(true) {
+		t.Fatal("does not want to compress a pane with a lot of scrollback")
 	}
 	steps, longest := 1, time.Duration(0)
 	for {
@@ -52,7 +54,7 @@ func TestCompressKeepsTheScrollback(t *testing.T) {
 	if is > was/4 {
 		t.Errorf("%d bytes before, %d after", was, is)
 	}
-	if p.WantsCompress() || p.WantsCompress() {
+	if p.WantsCompress(true) || p.WantsCompress(true) {
 		t.Error("wants to compress again without a change")
 	}
 	// The first row of the scrollback is still there.
@@ -63,9 +65,64 @@ func TestCompressKeepsTheScrollback(t *testing.T) {
 	if g, err := ref.Graphemes(); err != nil || len(g) != 1 || g[0] != 'l' {
 		t.Errorf("the first cell is %v, %v", g, err)
 	}
-	// New output in a step ends the pass; a later one takes it up.
+	// A little new output waits until the pane is quiet again.
 	term.VTWrite([]byte("more\r\n"))
-	if p.CompressStep() {
-		t.Error("goes on although the pane changed")
+	if p.WantsCompress(true) {
+		t.Error("wants to compress right after a little output")
+	}
+	if !p.WantsCompress(true) {
+		t.Error("does not want to compress a quiet pane")
+	}
+}
+
+// Output that does not stop: the pane is never quiet between two ticks, and
+// still does not keep its scrollback uncompressed. Every line stays.
+func TestCompressWhileOutputGoesOn(t *testing.T) {
+	term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24), libghostty.WithMaxScrollbackBytes(500<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New("", 1, nil)
+	p.SetTerminal(term)
+	defer p.Close()
+	if m, err := term.MemoryUsage(); err != nil || !m.CompressionSupported {
+		t.Skip("no compression on this platform")
+	}
+	const ticks, perTick = 40, 2500
+	var most uint64
+	for tick := range ticks {
+		work := false
+		for i := range perTick {
+			term.VTWrite(fmt.Appendf(nil, "line %06d\r\n", tick*perTick+i))
+			if work && i%10 == 0 { // the free time between two messages
+				work = p.CompressStep()
+			}
+			if i == 0 {
+				work = p.WantsCompress(true)
+			}
+		}
+		most = max(most, p.uncompressed())
+	}
+	t.Logf("at most %d KiB uncompressed", most>>10)
+	if most > 4*busyLimit {
+		t.Errorf("%d KiB uncompressed while the output goes on", most>>10)
+	}
+	f, err := libghostty.NewFormatter(term)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	text, err := f.FormatString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) != ticks*perTick {
+		t.Fatalf("%d lines, want %d", len(lines), ticks*perTick)
+	}
+	for i, l := range lines {
+		if want := fmt.Sprintf("line %06d", i); strings.TrimSpace(l) != want {
+			t.Fatalf("line %d is %q, want %q", i, l, want)
+		}
 	}
 }

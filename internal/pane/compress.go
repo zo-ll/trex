@@ -5,7 +5,11 @@ import "go.mitchellh.com/libghostty"
 // Scrollback takes most of the memory of a pane: about 70 MiB after a lot of
 // output. libghostty can compress it without a change of its contents, and
 // restores what the user scrolls to. It does so only when asked, which is
-// when a pane is quiet.
+// when a pane is quiet, or holds more than busyLimit uncompressed: output that
+// does not stop, such as a long build log, would keep all of it otherwise.
+
+// busyLimit is how much a pane with output can hold uncompressed.
+const busyLimit = 8 << 20
 
 // compression is how far the scrollback of a pane is compressed. The numbers
 // are activity tokens of libghostty, which change with the contents.
@@ -15,9 +19,10 @@ type compression struct {
 	any  bool   // a pass was complete, so done is valid
 }
 
-// WantsCompress reports whether the pane has scrollback to compress and did
-// not change since the last call. Call it at regular times.
-func (p *Pane) WantsCompress() bool {
+// WantsCompress reports whether the pane has scrollback to compress, and did
+// not change since the last call or, with busy, holds a lot. Call it at regular
+// times.
+func (p *Pane) WantsCompress(busy bool) bool {
 	if !p.Ready() {
 		return false
 	}
@@ -27,22 +32,29 @@ func (p *Pane) WantsCompress() bool {
 	}
 	quiet := now == p.compress.seen
 	p.compress.seen = now
-	return quiet
+	return quiet || busy && p.uncompressed() > busyLimit
+}
+
+// uncompressed returns how many bytes the pane holds uncompressed, or 0 when
+// the platform cannot compress them.
+func (p *Pane) uncompressed() uint64 {
+	m, err := p.Term.MemoryUsage()
+	if err != nil || !m.CompressionSupported {
+		return 0
+	}
+	t := m.Total()
+	return t.ResidentBytes - t.CompressedBytes
 }
 
 // CompressStep does a small part of the compression. It reports whether there
-// is more to do now; there is not when the pane changed meanwhile.
+// is more to do now. Output between two steps does not stop it.
 func (p *Pane) CompressStep() (more bool) {
-	now, err := p.Term.CompressionActivity()
-	if err != nil || now != p.compress.seen {
-		return false
-	}
 	res, err := p.Term.Compress(libghostty.TerminalCompressionIncremental)
 	if err == nil && res == libghostty.TerminalCompressionPending {
 		return true
 	}
 	// Complete, not supported, or failed: nothing to do until a change.
-	if now, err = p.Term.CompressionActivity(); err == nil {
+	if now, err := p.Term.CompressionActivity(); err == nil {
 		p.compress.done, p.compress.any = now, true
 	}
 	return false
