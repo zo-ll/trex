@@ -212,14 +212,15 @@ func (a *app) endReports(events <-chan input.Event) {
 	a.tt.DisableFocusReports()
 	a.tt.DisableThemeReports()
 	// Each terminal tells the position of its cursor, and answers in order: after
-	// that, no report comes. In row 1 and column 1 the answer is ESC [ 1 ; 1 R,
-	// which tide reads as F3. A user who presses F3 now only ends the wait.
-	io.WriteString(a.out, "\x1b[H\x1b[6n")
+	// that, no report comes. In row 1 and column 16 the answer is ESC [ 1 ; 16 R,
+	// which tide reads as F3 with four modifiers. No user presses that by chance.
+	io.WriteString(a.out, "\x1b[1;16H\x1b[6n")
+	position := input.Key{Name: "f3", Mods: input.ModShift | input.ModAlt | input.ModCtrl | input.ModSuper}
 	end := time.After(2 * time.Second)
 	for {
 		select {
 		case ev, ok := <-events:
-			if !ok || ev.Kind == input.EventKey && ev.Key.Name == "f3" {
+			if !ok || ev.Kind == input.EventKey && ev.Key == position {
 				return
 			}
 		case <-end:
