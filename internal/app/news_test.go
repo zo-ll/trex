@@ -44,7 +44,11 @@ func TestNewsOfOtherSessions(t *testing.T) {
 	end("  ? build") // it still waits
 	a.session("session:o").blocks["b"].states = map[string]rexapi.StatusRecord{}
 	end("  ● build")
-	a.visited["window:0000beef"] = later
+	old := a.view
+	a.view = otherView() // the user goes to that window, and back
+	a.view.ActiveWindowID = "window:0000beef"
+	a.seeNotified()
+	a.view = old
 	if got := statusLine(a, 80); got != quiet {
 		t.Fatalf("the user saw all: %q", got)
 	}
@@ -172,13 +176,18 @@ func TestVeryNarrowLine(t *testing.T) {
 	}
 	a.view.ActiveWindowID = "w2"
 	a.view.Windows[1].Label = "縁"
-	if got := strings.TrimRight(statusLine(a, 7), " "); got != " 2 縁?" {
-		t.Errorf("7 columns: %q", got)
+	for cols, want := range map[int]string{7: " 2 縁?", 6: "2 縁?"} {
+		if got := strings.TrimRight(statusLine(a, cols), " "); got != want {
+			t.Errorf("%d columns: %q, want %q", cols, got, want)
+		}
 	}
 	a.view.Windows = a.view.Windows[1:]
 	a.view.Windows[0].Label = "production-observability-dashboard"
 	a.session("session:o").view.Label = "batch-import-for-prod-us-east"
 	setOther(a, "b", "blocked", time.Now())
+	if got := strings.TrimRight(statusLine(a, 6), " "); got != " 1 p?" {
+		t.Errorf("6 columns: %q", got)
+	}
 	if got := statusLine(a, 8); got != " 1 pro? " {
 		t.Errorf("8 columns: %q", got)
 	}
@@ -199,5 +208,21 @@ func TestForgetNotified(t *testing.T) {
 	a.forgetNotified(now.Add(2 * time.Hour))
 	if len(a.notified) != 2 || !a.notified["gone"].IsZero() {
 		t.Fatalf("after two hours: %v", a.notified)
+	}
+}
+
+// A notification that the user saw does not come back when its pane moves to
+// another window.
+func TestSeenNotificationDoesNotMove(t *testing.T) {
+	a, _ := othersApp(t)
+	report(a, "other", "desktop_notification", `{"title":"","body":"ok"}`)
+	a.view.ActiveWindowID = "w2"
+	a.applyView(a.view)
+	a.view.ActiveWindowID = a.view.Windows[0].WindowID
+	a.applyView(a.view)
+	a.view.Windows[1].WindowID = "w3" // a window that the user never saw has the pane now
+	a.applyView(a.view)
+	if got := statusLine(a, 80); strings.Contains(got, "●") {
+		t.Fatalf("the mark came back: %q", got)
 	}
 }

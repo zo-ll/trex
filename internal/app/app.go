@@ -55,8 +55,9 @@ type app struct {
 	sessions   map[string]*sessionState // by session ID
 	order      []string                 // the session IDs, in the order of session.list
 	reading    *openRead                // a read of the other sessions, or nil
-	// notified is when the program in a block last sent a notification. It is
-	// not part of the session, because a window can move to another one.
+	// notified holds the blocks whose program sent a notification that the user
+	// did not see yet, and when. It is not part of the session, because a window
+	// can move to another one.
 	notified  map[string]time.Time
 	drawnNews []news    // of the other sessions, as the status line shows it
 	barSpots  []barSpot // where the status line takes a click

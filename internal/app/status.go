@@ -183,6 +183,7 @@ func (a *app) markWindow(blockID string, set func(*winMarks)) {
 func (a *app) trackView(inView map[string]bool) {
 	s := a.shownState()
 	delete(s.marks, a.view.ActiveWindowID)
+	a.seeNotified()
 	if a.shown != a.view.ActiveWindowID {
 		a.saveVisits() // of the window before the switch
 		a.shown = a.view.ActiveWindowID
@@ -310,7 +311,7 @@ func (a *app) windowMarks(w *rexapi.Window) []mark {
 	case "done":
 		ms = append(ms, mark{"✓", "\x1b[1;32m"})
 	}
-	if a.notifiedIn(a.view.ActiveWindowID, w) {
+	if a.notifiedIn(w) {
 		ms = append(ms, newsMarks["notified"])
 	}
 	m := a.shownState().marks[w.WindowID]

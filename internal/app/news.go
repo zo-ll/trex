@@ -35,17 +35,28 @@ var (
 
 // noteNotification marks a block whose program sent a notification. trex can
 // run in a pane itself: its own notifications then come back as those of that
-// pane, and are no news.
+// pane, and are no news. Nor is one of the window that the user is in.
 func (a *app) noteNotification(sid, id string) {
-	if a.inPane && id == session.SelfBlock() {
+	w := a.view.Active()
+	if a.inPane && id == session.SelfBlock() || sid == a.sid && w != nil && slices.Contains(w.Blocks(), id) {
 		return
 	}
+	a.forgetNotified(time.Now())
 	if a.notified == nil {
 		a.notified = map[string]time.Time{}
 	}
 	a.notified[id] = time.Now()
 	if sid == a.sid {
 		a.dirty = true
+	}
+}
+
+// seeNotified drops the notifications of the window that the user is in now.
+func (a *app) seeNotified() {
+	if w := a.view.Active(); w != nil {
+		for _, id := range w.Blocks() {
+			delete(a.notified, id)
+		}
 	}
 }
 
@@ -73,18 +84,16 @@ func (a *app) forgetNotified(now time.Time) {
 	maps.DeleteFunc(a.notified, func(id string, at time.Time) bool { return !there[id] && now.Sub(at) > time.Hour })
 }
 
-// notifiedIn reports whether a program in window w sent a notification since
-// the user was last there. active is as for programStateIn.
-func (a *app) notifiedIn(active string, w *rexapi.Window) bool {
-	return w.WindowID != active && slices.ContainsFunc(w.Blocks(), func(id string) bool {
-		return a.notified[id].After(a.visited[w.WindowID])
-	})
+// notifiedIn reports whether a program in window w sent a notification that the
+// user did not see yet.
+func (a *app) notifiedIn(w *rexapi.Window) bool {
+	return slices.ContainsFunc(w.Blocks(), func(id string) bool { return !a.notified[id].IsZero() })
 }
 
 // sessionNotified is notifiedIn for all windows of session sid.
 func (a *app) sessionNotified(sid string) bool {
-	v, _, active := a.sessionView(sid)
-	return v != nil && slices.ContainsFunc(v.Windows, func(w rexapi.Window) bool { return a.notifiedIn(active, &w) })
+	v, _, _ := a.sessionView(sid)
+	return v != nil && slices.ContainsFunc(v.Windows, func(w rexapi.Window) bool { return a.notifiedIn(&w) })
 }
 
 // otherNews returns the news of the other sessions, the most urgent first.
@@ -131,7 +140,7 @@ func (a *app) otherNews() []news {
 // was last in its window at visited, or "".
 func (a *app) blockNews(s *sessionState, id string, visited time.Time) string {
 	state := ""
-	if a.notified[id].After(visited) {
+	if !a.notified[id].IsZero() {
 		state = "notified"
 	}
 	b := s.blocks[id]

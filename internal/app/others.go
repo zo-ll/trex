@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
 )
@@ -100,9 +99,6 @@ func (a *app) endRead(listed bool, sessions []sessionItem, got map[string]sessio
 	}
 	for sid, r := range got {
 		a.applySession(sid, r)
-	}
-	if listed {
-		a.forgetNotified(time.Now())
 	}
 	fs, again := a.reading.then, a.reading.again
 	a.reading = nil

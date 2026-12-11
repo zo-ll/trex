@@ -143,7 +143,11 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	}
 	if at >= 0 && at < len(left) && len(left[at]) > 1 {
 		ps := left[at]
-		need += ps[0].fixed + 2 + piecesWidth(ps[1:len(ps)-1])
+		char := 1
+		if fit(ps[0].text[ps[0].fixed:], 1) == "" {
+			char = 2 // the name starts with a wide character
+		}
+		need += ps[0].fixed + char + piecesWidth(ps[1:len(ps)-1])
 	}
 	if w := piecesWidth(right); w+min(need, piecesWidth(slices.Concat(left...))) <= limit {
 		a.drawPieces(f, limit-w, y, limit, right)
@@ -157,6 +161,11 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	for from < at && at < len(left) && piecesWidth(slices.Concat(left[:at+1]...)) > limit {
 		left = slices.Delete(left, from, from+1)
 		at--
+	}
+	// In the last resort the space before the window goes too.
+	if at == 0 && len(left[0]) > 1 && need > limit {
+		left[0][0].text = left[0][0].text[1:]
+		left[0][0].fixed--
 	}
 	x := 0
 	for _, ps := range left {
