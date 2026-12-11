@@ -266,3 +266,48 @@ func fakeTrex(t *testing.T, sock string, current bool) *rexapi.Control {
 	}()
 	return c
 }
+
+// The status line names a session that another client made while trex runs,
+// when its program sends a notification. A click on the name goes there.
+func TestNewsFromNewSession(t *testing.T) {
+	s := newStackServer(t)
+	a := s.a
+	a.laterCh = make(chan func())
+	a.out = &strings.Builder{}
+	a.c.SetFilter(hasRoutes)
+	if err := session.WatchAll(a.ctx, a.c); err != nil {
+		t.Fatal(err)
+	}
+	var created struct {
+		SessionID string `json:"session_id"`
+	}
+	err := a.c.Call(a.ctx, "session.create", map[string]any{"label": "jobs", "initial_windows": []any{map[string]any{
+		"window_label": "job", "layout": map[string]any{"block": map[string]any{"flavor": session.ShellFlavor,
+			"options": map[string]any{"shell": "none", "command": []string{"sh", "-c", `sleep 1; printf '\033]9;done\033\\'; sleep 60`}}}}}}}, &created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		end := time.After(10 * time.Second)
+		for !ok() {
+			select {
+			case ev := <-a.c.Events:
+				a.handleEvent(ev)
+			case then := <-a.laterCh:
+				then()
+			case <-a.dataCh:
+			case v := <-a.viewCh:
+				a.gotView(v)
+			case <-end:
+				t.Fatalf("not in time: %s", what)
+			}
+		}
+	}
+	until("the news", func() bool { return strings.Contains(statusLine(a, 100), "● jobs") })
+	spot := a.newsSpots[0]
+	if !a.clickNews(spot.from, spot.y) {
+		t.Fatal("no news at its place")
+	}
+	until("the switch", func() bool { return a.sid == created.SessionID })
+}

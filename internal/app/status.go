@@ -25,6 +25,8 @@ type blockInfo struct {
 	// foreground, or "" if not known. processes counts their changes.
 	program, cwd string
 	processes    int
+	// notified is when its program last sent a notification.
+	notified time.Time
 }
 
 // winMarks tells what happened in a window since the user was last in it.
@@ -103,6 +105,9 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 // handleOtherStatus keeps the program status of a block in session sid, which
 // trex does not show, and tells the user about it.
 func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
+	if s := a.sessions[sid]; s == nil || s.view == nil {
+		a.refreshOthers() // the status line shows news only with the view
+	}
 	switch be.Name {
 	case "desktop_notification":
 		var n rexapi.Notification
@@ -293,7 +298,8 @@ func (a *app) programStateIn(s *sessionState, active string, w *rexapi.Window) s
 type mark struct{ text, sgr string }
 
 // windowMarks returns the markers after window w's label: its program
-// status, then a bell (!) and activity (#) since the user was last there.
+// status, then a notification (●), a bell (!) and activity (#) since the user
+// was last there.
 func (a *app) windowMarks(w *rexapi.Window) []mark {
 	var ms []mark
 	switch a.programState(w) {
@@ -305,6 +311,9 @@ func (a *app) windowMarks(w *rexapi.Window) []mark {
 		ms = append(ms, mark{"…", "\x1b[36m"})
 	case "done":
 		ms = append(ms, mark{"✓", "\x1b[1;32m"})
+	}
+	if a.notifiedIn(a.shownState(), a.view.ActiveWindowID, w) {
+		ms = append(ms, newsMarks["notified"])
 	}
 	m := a.shownState().marks[w.WindowID]
 	if m.bell {

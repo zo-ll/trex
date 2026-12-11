@@ -6,6 +6,8 @@ import (
 
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/text"
+
+	"github.com/zo-ll/trex/internal/rexapi"
 )
 
 func (a *app) drawStatus(f *screen.Frame) {
@@ -65,23 +67,27 @@ func (a *app) drawStatus(f *screen.Frame) {
 		f.Text(start, y, right, "\x1b[33m")
 		limit = start - 1
 	}
+	windows := text.DisplayWidth(label + "│ ")
+	for i, w := range a.view.Windows {
+		num, _ := a.windowNumber(i, &w)
+		windows += text.DisplayWidth(num+a.windowName(&w)) + marksWidth(a.windowMarks(&w)) + 1
+	}
+	limit = a.drawNews(f, y, limit, windows)
 	x := textUpTo(f, 0, y, limit, label, labelSGR)
 	x = textUpTo(f, x, y, limit, "│ ", base)
 	for i, w := range a.view.Windows {
 		name := a.windowName(&w)
-		sgr, num := base, fmt.Sprintf(" %d:", i+1)
-		if w.WindowID == a.view.ActiveWindowID {
-			sgr, num = "\x1b[1;37m", " •"+num
+		num, active := a.windowNumber(i, &w)
+		sgr := base
+		if active {
+			sgr = "\x1b[1;37m"
 		}
 		// A label and its marks fit as one: the label is cut first, so a
 		// whole label never shows without its marks. Marks need their
 		// window number: where the number does not fit with them, the
 		// list ends, so no mark shows beside another window's label.
 		marks := a.windowMarks(&w)
-		mw := 0
-		for _, m := range marks {
-			mw += text.DisplayWidth(m.text)
-		}
+		mw := marksWidth(marks)
 		if x+text.DisplayWidth(num)+mw > limit {
 			break
 		}
@@ -91,6 +97,24 @@ func (a *app) drawStatus(f *screen.Frame) {
 		}
 		x = textUpTo(f, x, y, limit, " ", sgr)
 	}
+}
+
+// windowNumber returns what is before the name of window w, the one with index
+// i, and whether w is the active window.
+func (a *app) windowNumber(i int, w *rexapi.Window) (num string, active bool) {
+	num = fmt.Sprintf(" %d:", i+1)
+	if w.WindowID == a.view.ActiveWindowID {
+		return " •" + num, true
+	}
+	return num, false
+}
+
+func marksWidth(marks []mark) int {
+	w := 0
+	for _, m := range marks {
+		w += text.DisplayWidth(m.text)
+	}
+	return w
 }
 
 // textUpTo writes the longest prefix of s that ends before column limit,

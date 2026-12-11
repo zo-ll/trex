@@ -55,6 +55,8 @@ type app struct {
 	sessions   map[string]*sessionState // by session ID
 	order      []string                 // the session IDs, in the order of session.list
 	reading    *openRead                // a read of the other sessions, or nil
+	drawnNews  []news                   // of the other sessions, as the status line shows it
+	newsSpots  []newsSpot               // where it shows them
 
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout

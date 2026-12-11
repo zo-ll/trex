@@ -64,6 +64,9 @@ func (a *app) openSessionPicker(title string, others bool, sessions []sessionIte
 		if m := a.sessionMark(s.ID); m != "" {
 			item += "  " + m
 		}
+		if a.sessionNotified(s.ID) {
+			item += "  " + newsMarks["notified"].text
+		}
 		if s.ID == a.sid {
 			item += "  (this one)"
 		}

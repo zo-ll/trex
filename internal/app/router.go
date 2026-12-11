@@ -89,6 +89,7 @@ func (a *app) handleEvent(e rexapi.Event) {
 			r.handle(a, ev)
 		}
 	}
+	a.checkNews()
 }
 
 // viewChanged notes the newest revision of a session's view, also for a
@@ -104,6 +105,9 @@ func (a *app) viewChanged(ev event) {
 	s.revision = max(s.revision, p.Revision)
 	if ev.SessionID == a.sid && !a.fetchIn && a.viewIsOld() {
 		a.fetchView() // else gotView compares the revisions
+	}
+	if ev.SessionID != a.sid {
+		a.refreshOthers() // news can be in a new window, and go with one
 	}
 }
 
