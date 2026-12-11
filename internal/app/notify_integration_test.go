@@ -305,8 +305,8 @@ func TestNewsFromNewSession(t *testing.T) {
 		}
 	}
 	until("the news", func() bool { return strings.Contains(statusLine(a, 100), "● jobs") })
-	spot := a.newsSpots[0]
-	if !a.clickNews(spot.from, spot.y) {
+	spot := a.barSpots[0] // the line draws its right end first
+	if !a.clickBar(spot.from, spot.y) {
 		t.Fatal("no news at its place")
 	}
 	until("the switch", func() bool { return a.sid == created.SessionID })

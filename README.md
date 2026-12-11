@@ -332,10 +332,11 @@ the built-in ones, also a pane that a script gave its own colors.
 
 ## Status line
 
-The status line shows the session and its windows.
+The status line shows the session in green, its windows, and the window that you are in
+in white. A click on a window goes there, and a click on the session lists all sessions.
 
 A window has the name of the program that runs in its focused pane, such
-as `bash` or `vim`. A name that you give with `window.rename` stays. To go
+as `vim`. A shell has the name of its folder, such as `trex`, or `~`. A name that you give with `window.rename` stays. To go
 back to the automatic name, rename the window to an empty name.
 
 Marks after a window label:
@@ -351,11 +352,14 @@ Marks after a window label:
 | `#` | A pane wrote output since you were last in the window |
 
 The right end of the line names the other sessions of the server that have news for
-you, such as `? agents  ● build`. The marks are `?`, `✗`, `✓` and `●`, and each session
-has only the most urgent one. A click on a name goes to the pane that has the news. The
-mark goes when you visit its window, but `?` stays until the program has its answer. If
-the names do not fit beside your windows, the line shows the most urgent mark and the
-number of sessions, such as `? 3`.
+you, such as `? agents Deploy to staging?  ● build`. The marks are `?`, `✗`, `✓` and `●`.
+Each session has only its most urgent one, and the first one has its text. A click goes to
+the pane that has the news. The mark goes when you visit its window, but `?` stays until
+the program has its answer.
+
+In less space, first the text goes, then the names of those sessions, the names of the
+other windows, and the name of your session. The numbers and marks of the windows stay,
+and so does the most urgent mark with the number of sessions, such as `? 3`.
 
 trex saves when you were last in each window, in
 `~/.local/state/trex/visits.json`, so that old marks do not come back when you

@@ -26,7 +26,9 @@ type blockInfo struct {
 	program, cwd string
 	processes    int
 	// notified is when its program last sent a notification.
+	// notice is its text.
 	notified time.Time
+	notice   string
 }
 
 // winMarks tells what happened in a window since the user was last in it.

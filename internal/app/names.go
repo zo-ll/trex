@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"os"
 	"path"
 	"strings"
 
@@ -14,10 +15,14 @@ func (a *app) windowName(w *rexapi.Window) string { return a.shownState().window
 
 // windowName is the name to show for window w of the session: the label that
 // the user gave it, or else the program in the foreground of its focused pane,
-// if trex knows it.
+// if trex knows it. A shell has the name of its folder: that tells more windows
+// apart.
 func (s *sessionState) windowName(w *rexapi.Window) string {
 	if w.AutoNamed() {
 		if b := s.blocks[w.FocusedBlockID]; b != nil && b.program != "" {
+			if folder := folderName(b.cwd); folder != "" && shells[b.program] {
+				return folder
+			}
 			return b.program
 		}
 	}
@@ -25,6 +30,19 @@ func (s *sessionState) windowName(w *rexapi.Window) string {
 		return "win"
 	}
 	return w.Label
+}
+
+var shells = map[string]bool{"bash": true, "zsh": true, "fish": true, "sh": true, "dash": true, "ksh": true, "nu": true}
+
+// folderName is the short name of a folder: ~ for the home folder.
+func folderName(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil && path.Clean(dir) == path.Clean(home) {
+		return "~"
+	}
+	return plain(path.Base(dir), 24)
 }
 
 // newShell is the layout node for a new shell. It starts in the folder of the
@@ -66,8 +84,9 @@ func (a *app) setProcess(b *blockInfo, p *rexapi.Process) {
 	if p == nil {
 		return
 	}
-	if p.Cwd != "" {
+	if p.Cwd != "" && p.Cwd != b.cwd {
 		b.cwd = p.Cwd
+		a.dirty = true // it can be the name of a window
 	}
 	if name := programName(p); name != "" && name != b.program {
 		b.program = name

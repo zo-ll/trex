@@ -20,7 +20,7 @@ func TestNewsOfOtherSessions(t *testing.T) {
 	}
 	end := func(want string) {
 		t.Helper()
-		if got := statusLine(a, 80); !strings.HasSuffix(strings.TrimRight(got, " "), want) || !strings.Contains(got, "2:agent") {
+		if got := statusLine(a, 80); !strings.HasSuffix(strings.TrimRight(got, " "), want) || !strings.Contains(got, "2 agent") {
 			t.Fatalf("%q does not end with %q", got, want)
 		}
 	}
@@ -33,7 +33,7 @@ func TestNewsOfOtherSessions(t *testing.T) {
 	if !a.dirty {
 		t.Fatal("no redraw after a notification")
 	}
-	end("  ● build")
+	end("  ● build ok")
 	setOther(a, "a", "done", time.Now())
 	end("  ✓ build")
 	setOther(a, "b", "blocked", time.Now())
@@ -43,7 +43,7 @@ func TestNewsOfOtherSessions(t *testing.T) {
 	a.visited["o1"] = later
 	end("  ? build") // it still waits
 	a.session("session:o").blocks["b"].states = map[string]rexapi.StatusRecord{}
-	end("  ● build")
+	end("  ● build ok")
 	a.visited["window:0000beef"] = later
 	if got := statusLine(a, 80); got != quiet {
 		t.Fatalf("the user saw all: %q", got)
@@ -62,7 +62,7 @@ func TestNewsWithoutSpace(t *testing.T) {
 	if got := statusLine(a, 80); !strings.HasSuffix(strings.TrimRight(got, " "), "  ? deploy  ✓ build") {
 		t.Fatalf("wide: %q", got)
 	}
-	if got := statusLine(a, 34); !strings.HasSuffix(strings.TrimRight(got, " "), "  ? 2") || !strings.Contains(got, "1:one") || !strings.Contains(got, "2:agent") {
+	if got := statusLine(a, 34); !strings.HasSuffix(strings.TrimRight(got, " "), "  ? 2") || !strings.Contains(got, "1 one") || !strings.Contains(got, "2 agent") {
 		t.Fatalf("narrow: %q", got)
 	}
 	for cols := 1; cols < 40; cols++ {
@@ -70,25 +70,53 @@ func TestNewsWithoutSpace(t *testing.T) {
 	}
 }
 
-// A click on news goes to its pane.
-func TestClickNews(t *testing.T) {
-	a, _ := othersApp(t)
+// A click on news goes to its pane, on a window to that window, and on the
+// session to the list of sessions.
+func TestClickBar(t *testing.T) {
+	a, log := othersApp(t)
 	setOther(a, "b", "blocked", time.Now())
 	a.frame()
-	if len(a.newsSpots) != 1 {
-		t.Fatalf("spots %v", a.newsSpots)
+	if n := a.drawnNews; len(n) != 1 || n[0].sid != "session:o" || n[0].window != "o1" || n[0].block != "b" {
+		t.Fatalf("news %+v", n)
 	}
-	s := a.newsSpots[0]
-	if s.news.sid != "session:o" || s.news.window != "o1" || s.news.block != "b" {
-		t.Fatalf("news %+v", s.news)
+	row := a.barSpots[0].y
+	line := []rune(statusLine(a, 80))
+	a.frame()
+	col := strings.Index(string(line), "2 agent")
+	*log = nil
+	a.handleMouse(input.Mouse{X: col, Y: row, Press: true})
+	if len(*log) != 1 || (*log)[0].method != "session.focus_window" || (*log)[0].payload["window_id"] != "w2" {
+		t.Fatalf("a click on window 2: %v", *log)
 	}
-	a.reconnecting = true // the click asks no server, which this test does not have
-	if !a.clickNews(s.from, s.y) || !a.clickNews(s.to-1, s.y) || a.clickNews(s.to, s.y) || a.clickNews(s.from, s.y-1) {
-		t.Fatalf("wrong place: %+v", s)
-	}
-	a.handleMouse(input.Mouse{X: s.from, Y: s.y, Press: true})
 	if len(a.held) != 0 {
-		t.Fatal("the click on news is held")
+		t.Fatal("the click on the line is held")
+	}
+	last := a.barSpots[len(a.barSpots)-1]
+	a.reconnecting = true // a click then asks no server, which this test does not have
+	if !a.clickBar(last.from, row) || !a.clickBar(1, row) || a.clickBar(last.to, row) || a.clickBar(1, row-1) {
+		t.Fatalf("wrong places: %+v", a.barSpots)
+	}
+}
+
+// The line shows the question of a program where there is space for it. In less
+// space, first the text goes, then the names of the news, then the names of the
+// other windows, and last the session. Each window and the mark stay.
+func TestLineInLessSpace(t *testing.T) {
+	a, _ := othersApp(t)
+	a.session("session:o").block("b").states["x"] = rexapi.StatusRecord{ID: "x", State: "blocked", Msg: "Deploy to staging?"}
+	for _, c := range []struct {
+		cols int
+		want string
+	}{
+		{60, " work  1 one  2 agent            ? build Deploy to staging? "},
+		{46, " work  1 one  2 agent   ? build Deploy to st… "},
+		{32, " work  1 one  2 agent   ? build "},
+		{26, " work  1 one  2   ? build "},
+		{20, " 1 one  2   ? build "},
+	} {
+		if got := statusLine(a, c.cols); got != c.want {
+			t.Errorf("%d columns:\n got %q\nwant %q", c.cols, got, c.want)
+		}
 	}
 }
 
@@ -107,7 +135,7 @@ func TestNotificationMarksWindow(t *testing.T) {
 	}
 	t.Setenv("REX_BLOCK", "")
 	report(a, "other", "desktop_notification", `{"title":"","body":"ok"}`)
-	if got := statusLine(a, 80); !strings.Contains(got, "2:agent●") {
+	if got := statusLine(a, 80); !strings.Contains(got, "2 agent●") {
 		t.Fatalf("another window: %q", got)
 	}
 }

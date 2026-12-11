@@ -89,7 +89,7 @@ func (a *app) notifyProgram(sid, id string, n rexapi.Notification) {
 	if n.Title == "" && n.Body == "" {
 		return
 	}
-	a.noteNotification(sid, id)
+	a.noteNotification(sid, id, n)
 	a.notify(sid, id, true, n.Title, n.Body)
 }
 

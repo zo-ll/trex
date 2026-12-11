@@ -2,10 +2,11 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
-	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/text"
 
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -21,6 +22,7 @@ import (
 type news struct {
 	sid, label, state string
 	window, block     string
+	text              string // what the program said, or ""
 }
 
 // newsMarks are the marks of the news, and newsUrgency their order: the higher,
@@ -35,20 +37,18 @@ var (
 	newsUrgency = map[string]int{"notified": 1, "done": 2, "error": 3, "blocked": 4}
 )
 
-// newsSpot is where the status line shows news, for the mouse.
-type newsSpot struct {
-	from, to, y int // the columns from <= x < to of row y
-	news        news
-}
-
 // noteNotification marks a block whose program sent a notification. trex can
 // run in a pane itself: its own notifications then come back as those of that
 // pane, and are no news.
-func (a *app) noteNotification(sid, id string) {
+func (a *app) noteNotification(sid, id string, n rexapi.Notification) {
 	if id == session.SelfBlock() {
 		return
 	}
-	a.session(sid).block(id).notified = time.Now()
+	b := a.session(sid).block(id)
+	b.notified, b.notice = time.Now(), n.Title
+	if n.Title == "" || n.Body != "" {
+		b.notice = strings.TrimPrefix(n.Title+": "+n.Body, ": ")
+	}
 	if sid == a.sid {
 		a.dirty = true
 	}
@@ -83,8 +83,8 @@ func (a *app) otherNews() []news {
 				if b == nil {
 					continue
 				}
-				if st := b.news(a.visited[w.WindowID]); newsUrgency[st] > newsUrgency[n.state] {
-					n.state, n.window, n.block = st, w.WindowID, id
+				if st, said := b.news(a.visited[w.WindowID]); newsUrgency[st] > newsUrgency[n.state] {
+					n.state, n.text, n.window, n.block = st, said, w.WindowID, id
 				}
 			}
 		}
@@ -114,21 +114,24 @@ func (a *app) otherNews() []news {
 }
 
 // news returns the most urgent news of the block for a user who was last in its
-// window at visited, or "".
-func (b *blockInfo) news(visited time.Time) string {
-	state := ""
+// window at visited, or "", and what the program said about it.
+func (b *blockInfo) news(visited time.Time) (state, said string) {
 	if b.notified.After(visited) {
-		state = "notified"
+		state, said = "notified", b.notice
 	}
-	for _, r := range b.states {
+	for _, id := range slices.Sorted(maps.Keys(b.states)) { // the same one each time
+		r := b.states[id]
 		if r.State != "blocked" && !r.UpdatedAt.After(visited) {
 			continue
 		}
 		if newsUrgency[r.State] > newsUrgency[state] {
-			state = r.State
+			state, said = r.State, r.Msg
+			if said == "" {
+				said = r.Title
+			}
 		}
 	}
-	return state
+	return state, plain(said, 100)
 }
 
 // checkNews redraws the status line if the news of the other sessions changed.
@@ -138,54 +141,33 @@ func (a *app) checkNews() {
 	}
 }
 
-// drawNews draws the news so that it ends before column limit of row y, and
-// returns the column where the rest of the line must end. windows is the space
-// that the session and its windows need. If the names do not fit beside them,
-// it shows only the most urgent mark and the number of sessions.
-func (a *app) drawNews(f *screen.Frame, y, limit, windows int) int {
-	a.newsSpots = nil
-	a.drawnNews = a.otherNews()
-	if len(a.drawnNews) == 0 {
-		return limit
-	}
-	const gap = 2 // between two sessions, and before the first one
-	labels := make([]string, len(a.drawnNews))
-	width := 0
+// newsPieces returns the news for the right end of the status line. Without
+// names, it is only the most urgent mark, with the number of sessions if there
+// are more. The text of the most urgent news comes too, if enough of it fits in
+// free columns.
+func (a *app) newsPieces(names bool, free int) []piece {
+	const enough = 10
+	var ps []piece
 	for i, n := range a.drawnNews {
-		labels[i] = " " + plain(n.label, 24)
-		width += gap + text.DisplayWidth(newsMarks[n.state].text+labels[i])
-	}
-	shown := a.drawnNews
-	if windows+width > limit-1 {
-		shown, labels = shown[:1], []string{fmt.Sprintf(" %d", len(shown))}
-		width = gap + text.DisplayWidth(newsMarks[shown[0].state].text+labels[0])
-		if width > limit/2 { // there is hardly a status line
-			return limit
-		}
-	}
-	start := limit - 1 - width
-	x := start
-	for i, n := range shown {
-		x += gap
 		m := newsMarks[n.state]
-		from := x
-		x = f.Text(x, y, m.text, m.sgr)
-		x = f.Text(x, y, labels[i], "\x1b[37m")
-		a.newsSpots = append(a.newsSpots, newsSpot{from, x, y, n})
-	}
-	return start
-}
-
-// clickNews goes to the pane whose news the status line shows at x, y. It
-// reports whether there is one.
-func (a *app) clickNews(x, y int) bool {
-	for _, s := range a.newsSpots {
-		if y == s.y && x >= s.from && x < s.to {
-			if !a.reconnecting {
-				a.goTo(s.news.sid, s.news.window, s.news.block)
+		click := func() { a.goTo(n.sid, n.window, n.block) }
+		label := " " + plain(n.label, 24)
+		if !names && len(a.drawnNews) > 1 {
+			label = fmt.Sprintf(" %d", len(a.drawnNews))
+		}
+		ps = append(ps, piece{text: "  "}, piece{m.text, m.sgr, click}, piece{label, brightText, click})
+		if !names {
+			break
+		}
+		if i == 0 && n.text != "" {
+			t := " " + n.text
+			if text.DisplayWidth(t) > free {
+				t = fit(t, free-1) + "…"
 			}
-			return true
+			if free >= enough {
+				ps = append(ps, piece{t, quietText, click})
+			}
 		}
 	}
-	return false
+	return ps
 }
