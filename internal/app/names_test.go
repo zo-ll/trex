@@ -41,19 +41,19 @@ func TestWindowNameFollowsTheFocusedProgram(t *testing.T) {
 	a, _ := namedApp(t)
 	a.setProcess(a.block("left"), &rexapi.Process{Name: "bash"})
 	a.setProcess(a.block("right"), &rexapi.Process{Name: "pi"})
-	if got := statusLine(a, 60); !strings.Contains(got, "1:bash") {
+	if got := statusLine(a, 60); !strings.Contains(got, "1 bash") {
 		t.Fatalf("status %q, want bash", got)
 	}
 	a.setProcess(a.block("left"), &rexapi.Process{Name: "claude"})
-	if got := statusLine(a, 60); !strings.Contains(got, "1:claude") {
+	if got := statusLine(a, 60); !strings.Contains(got, "1 claude") {
 		t.Fatalf("status %q, want claude", got)
 	}
 	a.view.Windows[0].FocusedBlockID = "right"
-	if got := statusLine(a, 60); !strings.Contains(got, "1:pi") {
+	if got := statusLine(a, 60); !strings.Contains(got, "1 pi") {
 		t.Fatalf("status %q, want pi", got)
 	}
 	a.view.Windows[0].Label = "mine" // the user's own name stays
-	if got := statusLine(a, 60); !strings.Contains(got, "1:mine") {
+	if got := statusLine(a, 60); !strings.Contains(got, "1 mine") {
 		t.Fatalf("status %q, want mine", got)
 	}
 }
@@ -66,7 +66,7 @@ func TestProcessEvent(t *testing.T) {
 	event := func(payload string) { statusEvent(a, "left", "process_changed", payload) }
 	event(`{"generation":1,"foreground":{"pid":1,"name":"vim","argv0":"vim","cwd":"/src/trex"}}`)
 	event(`{"generation":2,"foreground":null}`) // it cannot be read: keep the last one
-	if got := statusLine(a, 60); !strings.Contains(got, "1:vim") {
+	if got := statusLine(a, 60); !strings.Contains(got, "1 vim") {
 		t.Errorf("status %q, want vim", got)
 	}
 	*log = nil
@@ -104,7 +104,28 @@ func TestProcessReadOnce(t *testing.T) {
 	if n := count(*log, method); n != 4 {
 		t.Errorf("%d reads after a reconnect, want 4", n)
 	}
-	if got := statusLine(a, 60); !strings.Contains(got, "1:vim") {
+	if got := statusLine(a, 60); !strings.Contains(got, "1 vim") {
 		t.Errorf("status %q lost the name", got)
+	}
+}
+
+// A shell has the name of its folder, so that several shells have several
+// names. A change of the folder comes as an event.
+func TestShellHasTheNameOfItsFolder(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	a, _ := namedApp(t)
+	for _, c := range []struct{ program, cwd, want string }{
+		{"-bash", "/src/trex", "1 trex "}, {"-bash", "/home/me", "1 ~ "}, {"-bash", "/", "1 / "}, {"vim", "/src/trex", "1 vim "},
+	} {
+		a.dirty = false
+		statusEvent(a, "left", "process_changed", `{"generation":1,"foreground":{"pid":1,"argv0":"`+c.program+`","cwd":"`+c.cwd+`"}}`)
+		if got := statusLine(a, 60); !strings.Contains(got, c.want) || !a.dirty {
+			t.Errorf("%s in %s: %q, redraw %v", c.program, c.cwd, got, a.dirty)
+		}
+	}
+	// The title of a desktop notification has the name of the program.
+	a.setProcess(a.block("left"), &rexapi.Process{Name: "bash", Cwd: "/src/trex"})
+	if got := a.noticeTitle(a.view, a.shownState(), &a.view.Windows[0], true, "Build"); !strings.Contains(got, "1:bash: Build") {
+		t.Errorf("title %q", got)
 	}
 }

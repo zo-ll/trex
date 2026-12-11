@@ -67,7 +67,7 @@ func TestDoesNotShowItself(t *testing.T) {
 
 	// The session that it shows ends, and only that of its pane is left.
 	block = start("viewed")
-	shows(block, "viewed │")
+	shows(block, "viewed  1 ")
 	id := viewed()
 	call("session.attach", map[string]any{"session_id": id}, nil)
 	call("session.destroy", map[string]any{"session_id": id}, nil)
@@ -75,7 +75,7 @@ func TestDoesNotShowItself(t *testing.T) {
 
 	// The same while its pane is closed. An undo then brings the pane back.
 	block = start("viewed")
-	shows(block, "viewed │")
+	shows(block, "viewed  1 ")
 	call("block.close", undoable(map[string]any{"session_id": a.sid, "block_id": block}), nil)
 	id = viewed()
 	call("session.attach", map[string]any{"session_id": id}, nil)

@@ -122,6 +122,7 @@ func (a *app) frame() *screen.Frame {
 	if cursorLayer >= 0 && a.covered(cursorLayer, f.Cursor.X, f.Cursor.Y) {
 		f.Cursor.Visible = false
 	}
+	a.barSpots = nil
 	if !a.passing {
 		a.drawStatus(f)
 	}

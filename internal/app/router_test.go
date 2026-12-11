@@ -14,8 +14,8 @@ func blockEvent(sid, block, name, payload string) rexapi.Event {
 		`","creator_name":"` + rexapi.TerminalCreator + `","name":"` + name + `","payload":` + payload + `}`)}
 }
 
-// The block events of a session that trex does not show change nothing: no
-// mark, no notification, no copy to the host clipboard.
+// The block events of a session that trex does not show change nothing in the
+// shown one: no mark, no notification, no copy to the host clipboard.
 func TestEventsOfOtherSessions(t *testing.T) {
 	for _, c := range []struct{ name, payload string }{
 		{"bell", `{}`},

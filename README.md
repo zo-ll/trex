@@ -240,7 +240,7 @@ To get notifications only for the session that trex shows, start trex with
 `TREX_NOTIFY_OTHER_SESSIONS=0`.
 
 The session picker (`session.pick`) marks each session with the most urgent status of
-its programs, with the marks of the status line: `?`, `✗`, `…` or `✓`.
+its programs, with the marks of the status line: `?`, `✗`, `…` or `✓`, and `●` after a notification.
 `pane.focus_waiting` goes to the next pane where a program waits for you: first in
 the session that trex shows, then in the other sessions.
 
@@ -332,10 +332,11 @@ the built-in ones, also a pane that a script gave its own colors.
 
 ## Status line
 
-The status line shows the session and its windows.
+The status line shows the session in green, its windows, and the window that you are in
+in white. A click on a window goes there, and a click on the session lists all sessions.
 
 A window has the name of the program that runs in its focused pane, such
-as `bash` or `vim`. A name that you give with `window.rename` stays. To go
+as `vim`. A shell has the name of its folder, such as `trex`, or `~`. A name that you give with `window.rename` stays. To go
 back to the automatic name, rename the window to an empty name.
 
 Marks after a window label:
@@ -346,8 +347,17 @@ Marks after a window label:
 | `…` | A program works (it reported "working" with OSC 7501) |
 | `✓` | A program is done since you were last in the window ("done" with OSC 7501) |
 | `✗` | A program failed since you were last in the window ("error" with OSC 7501) |
+| `●` | A program sent a notification since you were last in the window (OSC 9 or OSC 777) |
 | `!` | A program rang the bell since you were last in the window |
 | `#` | A pane wrote output since you were last in the window |
+
+The right end of the line names the other sessions of the server that have news for
+you, such as `? agents  ● build`. The marks are `?`, `✗`, `✓` and `●`.
+Each session has only its most urgent one. A click goes to the pane that has the news. The mark goes when you visit its window, but `?` stays until
+the program has its answer.
+
+In less space, first the names of those sessions go, and then the name of your session. After that, the longest names of the other windows become shorter. The most
+urgent mark stays, with the number of sessions, such as `? 3`.
 
 trex saves when you were last in each window, in
 `~/.local/state/trex/visits.json`, so that old marks do not come back when you
@@ -379,7 +389,7 @@ The files of `app`:
 | Saved sessions | `saved.go` |
 | Undo of a close | `undo.go` |
 | Notifications and the focus of the host terminal | `notify.go`, `lastused.go` |
-| Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `names.go`, `theme.go`, `visits.go` |
+| Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `news.go`, `names.go`, `theme.go`, `visits.go` |
 | Work while idle | `idle.go` |
 
 ## Developing

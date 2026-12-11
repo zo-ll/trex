@@ -2,31 +2,34 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/text"
+
+	"github.com/zo-ll/trex/internal/rexapi"
 )
 
 func (a *app) drawStatus(f *screen.Frame) {
+	a.barSpots = nil
 	y := f.Rows - 1
-	base := "\x1b[38;5;245m"
 	for x := 0; x < f.Cols; x++ {
-		f.Set(x, y, screen.Cell{SGR: base})
+		f.Set(x, y, screen.Cell{SGR: quietText})
 	}
-	// Reverse video takes the text color from the host's background, so
-	// the label is as readable as green text in any theme. The name of a
-	// mode takes the place of the session's, in another color.
-	label, labelSGR := " "+a.view.Label+" ", "\x1b[7;32m"
+	// Only the color of the text tells things apart: the session is
+	// green, and the window that the user is in is white. The name of a mode
+	// takes the place of the session's, in another color.
+	label, labelSGR := " "+a.view.Label+" ", "\x1b[32m"
 	if a.host != "" { // a trex in a pane of another trex shows its own status line
-		label, labelSGR = " "+a.host+":"+a.view.Label+" ", "\x1b[7;35m"
+		label, labelSGR = " "+a.host+":"+a.view.Label+" ", "\x1b[35m"
 	}
 	mode := a.modeName()
 	if a.copy != nil {
 		mode = "copy" // it takes the keys before a key mode does
 	}
 	if mode != "" {
-		label, labelSGR = " "+mode+" ", "\x1b[7;33m"
+		label, labelSGR = " "+mode+" ", "\x1b[1;33m"
 	}
 	// The right side gets its space first, so a long window list cannot
 	// push it off a narrow screen. The indicators (mode, reconnect state,
@@ -65,32 +68,176 @@ func (a *app) drawStatus(f *screen.Frame) {
 		f.Text(start, y, right, "\x1b[33m")
 		limit = start - 1
 	}
-	x := textUpTo(f, 0, y, limit, label, labelSGR)
-	x = textUpTo(f, x, y, limit, "│ ", base)
-	for i, w := range a.view.Windows {
-		name := a.windowName(&w)
-		sgr, num := base, fmt.Sprintf(" %d:", i+1)
-		if w.WindowID == a.view.ActiveWindowID {
-			sgr, num = "\x1b[1;37m", " •"+num
-		}
-		// A label and its marks fit as one: the label is cut first, so a
-		// whole label never shows without its marks. Marks need their
-		// window number: where the number does not fit with them, the
-		// list ends, so no mark shows beside another window's label.
-		marks := a.windowMarks(&w)
-		mw := 0
-		for _, m := range marks {
-			mw += text.DisplayWidth(m.text)
-		}
-		if x+text.DisplayWidth(num)+mw > limit {
-			break
-		}
-		x = textUpTo(f, x, y, limit-mw, num+name, sgr)
-		for _, m := range marks {
-			x = textUpTo(f, x, y, limit, m.text, m.sgr)
-		}
-		x = textUpTo(f, x, y, limit, " ", sgr)
+	a.drawnNews = a.otherNews()
+	first := piece{text: label, sgr: labelSGR}
+	if mode == "" {
+		first.click = a.pickSession
 	}
+	a.drawLine(f, y, limit, first, mode != "")
+}
+
+// The colors of the status line. Bright text is the host's own text color, so
+// it is easy to read on a light background too.
+const (
+	quietText  = "\x1b[38;5;245m"
+	brightText = "\x1b[39m"
+	hereText   = "\x1b[1;37m"
+)
+
+// piece is some text of the status line, in one color. click is what a click on
+// it does, or nil. fixed is the length of the start of text that a cut must
+// leave, with some text after it.
+type piece struct {
+	text, sgr string
+	click     func()
+	fixed     int
+}
+
+func piecesWidth(ps []piece) int {
+	w := 0
+	for _, p := range ps {
+		w += text.DisplayWidth(p.text)
+	}
+	return w
+}
+
+// barSpot is a place on the status line that takes a click: the columns
+// from <= x < to of row y.
+type barSpot struct {
+	from, to, y int
+	click       func()
+}
+
+// drawLine draws the label, the windows and the news of other sessions before
+// column limit of row y. What does not fit goes in steps, the least important
+// first: the names of the news, and the label, unless it must stay. Then the
+// longest names of the other windows become shorter.
+func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
+	if limit > 0 && limit == f.Cols {
+		limit-- // as the space before the label
+	}
+	var left [][]piece
+	var right []piece
+	fits := func(withLabel, news bool, longest int) bool {
+		left, right = a.windowPieces(longest), a.newsPieces(news)
+		if withLabel || keep {
+			left = append([][]piece{{label}}, left...)
+		}
+		return piecesWidth(slices.Concat(left...))+piecesWidth(right) <= limit
+	}
+	longest := 0
+	for i := range a.view.Windows {
+		longest = max(longest, text.DisplayWidth(a.windowName(&a.view.Windows[i])))
+	}
+	longest = min(longest, max(limit, shortName)) // a longer name cannot fit
+	if !fits(true, true, longest) && !fits(true, false, longest) {
+		for !fits(false, false, longest) && longest > shortName {
+			longest--
+		}
+	}
+	at := len(left) - len(a.view.Windows) + slices.IndexFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == a.view.ActiveWindowID })
+	// The news shows if the window that the user is in keeps some of its name.
+	need := 0
+	if keep {
+		need = piecesWidth(left[0])
+	}
+	if at >= 0 && at < len(left) && len(left[at]) > 1 {
+		ps := left[at]
+		char := 1
+		if fit(ps[0].text[ps[0].fixed:], 1) == "" {
+			char = 2 // the name starts with a wide character
+		}
+		need += ps[0].fixed + char + piecesWidth(ps[1:len(ps)-1])
+	}
+	if w := piecesWidth(right); w+min(need, piecesWidth(slices.Concat(left...))) <= limit {
+		a.drawPieces(f, limit-w, y, limit, right)
+		limit -= w
+	}
+	// The window that the user is in must show: those before it go first.
+	from := 0
+	if keep {
+		from = 1
+	}
+	for from < at && at < len(left) && piecesWidth(slices.Concat(left[:at+1]...)) > limit {
+		left = slices.Delete(left, from, from+1)
+		at--
+	}
+	// In the last resort the space before the window goes too.
+	if at == 0 && len(left[0]) > 1 && need > limit {
+		left[0][0].text = left[0][0].text[1:]
+		left[0][0].fixed--
+	}
+	x := 0
+	for _, ps := range left {
+		// A window and its marks fit as one: the name is cut first, so a whole
+		// name never shows without its marks. Marks need their window number and
+		// some of its name: where these do not fit with them, the line ends. The
+		// space after a window can go.
+		if over := x + piecesWidth(ps[:len(ps)-1]) - limit; over > 0 && len(ps) > 1 {
+			whole := ps[0].text
+			ps[0].text = fit(whole, text.DisplayWidth(whole)-over)
+			if len(ps[0].text) <= ps[0].fixed {
+				break
+			}
+		}
+		x = a.drawPieces(f, x, y, limit, ps)
+	}
+}
+
+// drawPieces draws pieces from column x, up to column limit, and returns the
+// column after them.
+func (a *app) drawPieces(f *screen.Frame, x, y, limit int, ps []piece) int {
+	for _, p := range ps {
+		to := textUpTo(f, x, y, limit, p.text, p.sgr)
+		if p.click != nil && to > x {
+			a.barSpots = append(a.barSpots, barSpot{x, to, y, p.click})
+		}
+		x = to
+	}
+	return x
+}
+
+// shortName is the width to which the line can shorten the name of a window.
+const shortName = 4
+
+// windowPieces returns the pieces of each window: its number, its name, and its
+// marks. A name wider than longest is cut, but not that of the active window.
+func (a *app) windowPieces(longest int) [][]piece {
+	var all [][]piece
+	for i := range a.view.Windows {
+		w := &a.view.Windows[i]
+		sgr, active := quietText, w.WindowID == a.view.ActiveWindowID
+		if active {
+			sgr = hereText
+		}
+		name := a.windowName(w)
+		if !active && text.DisplayWidth(name) > longest {
+			name = fit(name, longest-1) + "…"
+		}
+		num := fmt.Sprintf(" %d ", i+1)
+		id := w.WindowID
+		click := func() { a.send("session.focus_window", map[string]any{"window_id": id}) }
+		ps := []piece{{num + name, sgr, click, len(num)}}
+		for _, m := range a.windowMarks(w) {
+			ps = append(ps, piece{text: m.text, sgr: m.sgr, click: click})
+		}
+		all = append(all, append(ps, piece{text: " ", sgr: quietText}))
+	}
+	return all
+}
+
+// clickBar does what a click at x, y on the status line does. It reports
+// whether there is something.
+func (a *app) clickBar(x, y int) bool {
+	for _, s := range a.barSpots {
+		if y == s.y && x >= s.from && x < s.to {
+			if !a.reconnecting {
+				s.click()
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // textUpTo writes the longest prefix of s that ends before column limit,

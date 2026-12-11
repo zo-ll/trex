@@ -31,19 +31,19 @@ func twoWindows(t *testing.T) (*app, *[]sent) {
 // is removed. A blocked record wins over a working one.
 func TestProgramStatusMarksWindow(t *testing.T) {
 	a, _ := twoWindows(t)
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent ") {
 		t.Fatalf("status %q: want an unmarked window 2", got)
 	}
 	statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"working"}}`)
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent… ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent… ") {
 		t.Fatalf("status %q: want window 2 marked working", got)
 	}
 	statusEvent(a, "other", "program_status_changed", `{"id":"x","record":{"id":"x","state":"blocked"}}`)
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent? ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent? ") {
 		t.Fatalf("status %q: want window 2 marked blocked", got)
 	}
 	statusEvent(a, "other", "program_status_removed", `{"ids":["","x"],"reason":"prompt"}`)
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent ") {
 		t.Fatalf("status %q: want the marker gone", got)
 	}
 }
@@ -69,22 +69,22 @@ func TestNewsMarksWindow(t *testing.T) {
 		}
 	}
 	report("left", "done")
-	check("done in the shown window", " 1:win ")
+	check("done in the shown window", " 1 win ")
 	report("other", "done")
-	check("done", " 2:agent✓ ")
+	check("done", " 2 agent✓ ")
 	report("other", "error")
-	check("an error", " 2:agent✗ ")
+	check("an error", " 2 agent✗ ")
 	report("other", "working")
-	check("working again", " 2:agent… ")
+	check("working again", " 2 agent… ")
 	report("other", "done")
 	show("w2")
-	check("the user is there", " 2:agent ")
+	check("the user is there", " 2 agent ")
 	show("w")
-	check("the user was there", " 2:agent ")
+	check("the user was there", " 2 agent ")
 	report("other", "done")
-	check("done again", " 2:agent✓ ")
+	check("done again", " 2 agent✓ ")
 	a.finishReconnect(reconnResult{c: &rexapi.Control{}, view: a.view})
-	check("after a reconnect", " 2:agent✓ ")
+	check("after a reconnect", " 2 agent✓ ")
 }
 
 // Events report only changes, so trex reads the status of each block it
@@ -144,26 +144,26 @@ func TestActivityAndBellMarkWindow(t *testing.T) {
 	a, _ := twoWindows(t)
 	a.panes["other"] = &pane.Pane{BlockID: "other", Snap: []byte{}} // its snapshot is not complete
 	a.handlePane(paneMsg{blockID: "other", data: []byte("GHOSTSNP")})
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent ") {
 		t.Fatalf("status %q: a snapshot marked the window", got)
 	}
 	a.panes["other"] = testPane(t, "")
 	a.panes["left"] = testPane(t, "")
 	a.handlePane(paneMsg{blockID: "left", data: []byte("shown")})
 	statusEvent(a, "left", "bell", `{}`)
-	if got := statusLine(a, 60); !strings.Contains(got, " 1:win ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 1 win ") {
 		t.Fatalf("status %q: the shown window got a mark", got)
 	}
 	statusEvent(a, "other", "bell", `{}`)
 	a.handlePane(paneMsg{blockID: "other", data: []byte("output")})
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent!# ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent!# ") {
 		t.Fatalf("status %q: want bell and activity on window 2", got)
 	}
 	a.view.ActiveWindowID = "w2" // the user goes to window 2, and back
 	a.applyView(a.view)
 	a.view.ActiveWindowID = "w"
 	a.applyView(a.view)
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent ") {
 		t.Fatalf("status %q: the visit did not clear the marks", got)
 	}
 	a.handlePane(paneMsg{blockID: "other", data: []byte("output")})
@@ -181,11 +181,11 @@ func TestResizeMessageIsNotActivity(t *testing.T) {
 	a.panes["other"] = testPane(t, "")
 	resize := "\x1b_rex1;1;{\"type\":\"resize\",\"cols\":93,\"rows\":30}\x1b\\"
 	a.handlePane(paneMsg{blockID: "other", data: []byte(resize)})
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent ") {
 		t.Fatalf("status %q: a resize marked the window", got)
 	}
 	a.handlePane(paneMsg{blockID: "other", data: []byte(resize + "output")})
-	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent# ") {
+	if got := statusLine(a, 60); !strings.Contains(got, " 2 agent# ") {
 		t.Fatalf("status %q: output after a resize did not mark the window", got)
 	}
 }
@@ -261,20 +261,17 @@ func TestStatusReadKeepsLaterEvents(t *testing.T) {
 	}
 }
 
-// On a narrow screen a window label is cut before its marks, so a whole
-// label never shows without the ? of an agent that waits.
+// On a narrow screen the name of a window is cut, not its marks, so it never
+// shows without the ? of an agent that waits.
 func TestNarrowStatusKeepsMarksWithTheLabel(t *testing.T) {
 	a, _ := twoWindows(t)
 	a.view.Label = "trex-test-r2-wd"
 	statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"blocked"}}`)
 	for cols := 20; cols <= 45; cols++ {
 		got := statusLine(a, cols)
-		if strings.Contains(got, "2:agent") && !strings.Contains(got, "2:agent?") {
-			t.Errorf("%d columns: status %q shows the label without its mark", cols, got)
+		if !strings.Contains(got, " 2 agent? ") && !strings.Contains(got, " 2 age…? ") {
+			t.Errorf("%d columns: status %q does not show window 2 with its mark", cols, got)
 		}
-	}
-	if got := statusLine(a, 36); !strings.HasSuffix(got, " 2:agen?") {
-		t.Errorf("36 columns: status %q, want the label cut before the mark", got)
 	}
 }
 
@@ -286,7 +283,7 @@ func TestMarksNeedTheirWindowNumber(t *testing.T) {
 	a.view.Windows[0].Label = "frontend-dev"
 	a.shownState().marks["w2"] = winMarks{activity: true, bell: true}
 	statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"blocked"}}`)
-	numbered := regexp.MustCompile(`\d:[^ ]*[?…!#]+ `)
+	numbered := regexp.MustCompile(`\d( [^ ]*)?[?…!#]+ `)
 	for cols := 10; cols <= 60; cols++ {
 		got := statusLine(a, cols)
 		rest := numbered.ReplaceAllString(got+" ", "")

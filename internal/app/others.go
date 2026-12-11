@@ -17,6 +17,7 @@ type openRead struct {
 	gone    map[string]bool            // sessions that ended
 	seen    map[string]bool            // sessions that events tell of
 	then    []func()                   // to run when the read ends
+	again   bool                       // read again after it
 }
 
 func newOpenRead() *openRead {
@@ -72,7 +73,7 @@ func (a *app) readOthers(then func()) {
 // refreshOthers reads the other sessions again, after a read that is open now.
 func (a *app) refreshOthers() {
 	if a.reading != nil {
-		a.reading.then = append(a.reading.then, a.refreshOthers)
+		a.reading.again = true
 		return
 	}
 	a.readOthers(func() {})
@@ -99,11 +100,15 @@ func (a *app) endRead(listed bool, sessions []sessionItem, got map[string]sessio
 	for sid, r := range got {
 		a.applySession(sid, r)
 	}
-	fs := a.reading.then
+	fs, again := a.reading.then, a.reading.again
 	a.reading = nil
 	for _, f := range fs {
 		f()
 	}
+	if again {
+		a.refreshOthers()
+	}
+	a.checkNews()
 }
 
 // readSession reads the view of session sid and the program status of its
@@ -164,15 +169,24 @@ func (a *app) touch(sid, block string) {
 	a.reading.touched[sid][block] = true
 }
 
+// sessionView returns the view and the state of session sid, and the window
+// that the user sees in it, or "". The view is nil if trex does not know it.
+func (a *app) sessionView(sid string) (v *rexapi.View, s *sessionState, active string) {
+	if sid == a.sid {
+		return a.view, a.shownState(), a.view.ActiveWindowID
+	}
+	if s = a.sessions[sid]; s == nil {
+		return nil, nil, ""
+	}
+	return s.view, s, ""
+}
+
 // sessionMark returns the most urgent program status of session sid as a
 // mark, or "" if there is none, or trex does not know the session.
 func (a *app) sessionMark(sid string) string {
-	v, s, active := a.view, a.shownState(), a.view.ActiveWindowID
-	if sid != a.sid {
-		if s = a.sessions[sid]; s == nil || s.view == nil {
-			return ""
-		}
-		v, active = s.view, ""
+	v, s, active := a.sessionView(sid)
+	if v == nil {
+		return ""
 	}
 	state := ""
 	for i := range v.Windows {
@@ -189,26 +203,32 @@ func (a *app) sessionMark(sid string) string {
 func (a *app) goToWaiting() {
 	a.readOthers(func() {
 		sid, window, block := a.nextWaiting()
-		switch {
-		case block == "":
+		if block == "" {
 			a.status("no program waits for you")
-		case sid == a.sid:
-			a.send("session.focus_window", map[string]any{"window_id": window})
-			a.send("session.focus_block", map[string]any{"block_id": block})
-		default:
-			a.later(func(ctx context.Context, c *rexapi.Control) func() {
-				err := c.Call(ctx, "session.focus_window", map[string]any{"session_id": sid, "window_id": window}, nil)
-				if err == nil {
-					err = c.Call(ctx, "session.focus_block", map[string]any{"session_id": sid, "block_id": block}, nil)
-				}
-				return func() {
-					if err != nil {
-						a.status("go to the waiting pane: " + err.Error())
-						return
-					}
-					a.switchSession(sid)
-				}
-			})
+			return
+		}
+		a.goTo(sid, window, block)
+	})
+}
+
+// goTo gives the focus to a pane, also of a session that trex does not show.
+func (a *app) goTo(sid, window, block string) {
+	if sid == a.sid {
+		a.send("session.focus_window", map[string]any{"window_id": window})
+		a.send("session.focus_block", map[string]any{"block_id": block})
+		return
+	}
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		err := c.Call(ctx, "session.focus_window", map[string]any{"session_id": sid, "window_id": window}, nil)
+		if err == nil {
+			err = c.Call(ctx, "session.focus_block", map[string]any{"session_id": sid, "block_id": block}, nil)
+		}
+		return func() {
+			if err != nil {
+				a.status("go to the pane: " + err.Error())
+				return
+			}
+			a.switchSession(sid)
 		}
 	})
 }
