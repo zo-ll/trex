@@ -11,7 +11,15 @@ bin=$HOME/.local/bin/trex
 release() { # folder version
   mkdir -p "$t/releases/$1"
   for arch in amd64 arm64; do
-    printf '#!/bin/sh\n[ "$1" != -skill ] || { echo "$2" >> "%s/skill"; exit 1; }\necho trex %s\n' "$t" "$2" > "$t/releases/$1/trex-linux-$arch"
+    cat > "$t/releases/$1/trex-linux-$arch" <<EOF
+#!/bin/sh
+if [ "\$1" = -skill ]; then
+  case $2 in v1.*) exit 2 ;; esac # an old version does not know it
+  [ "\$2" = show ] || echo "\$2" >> "$t/skill"
+  exit
+fi
+echo trex $2
+EOF
   done
   (cd "$t/releases/$1" && sha256sum trex-linux-* > SHA256SUMS)
 }
@@ -23,11 +31,12 @@ clean() { [ "$(ls -A "$HOME/.local/bin")" = "${1-trex}" ] || die "files stay: $(
 release latest/download v2.0.0
 release download/v1.0.0 v1.0.0
 release download/v0.2.3 v0.2.3
-run || die "install"; is v2.0.0; clean # also with an error of -skill, as in old versions
+run || die "install"; is v2.0.0; clean
 [ "$(cat "$t/skill")" = install ] || die "no skill for agents"
 run --no-skill || die "install without the skill"; is v2.0.0; clean
 [ "$(cat "$t/skill")" = install ] || die "a skill with --no-skill"
 run --version v1.0.0 || die "install of a version"; is v1.0.0; clean
+[ "$(tail -n 1 "$t/skill")" = remove ] || die "the skill stays with a version that cannot remove it"
 
 # Each failure keeps the old binary.
 if run --version 0.2.3; then die "a version that is too old"; fi; is v1.0.0; clean
@@ -43,7 +52,9 @@ printf '#!/bin/sh\necho trex abc-dirty\n' > "$t/build"
 run --file "$t/build" || die "install of a file"; is abc-dirty; clean
 
 mkdir -p "$HOME/.local/state/trex"
-run --version 1.0.0 || die "install before the uninstall"
+release download/v2.1.0 v2.1.0
+run --version 2.1.0 || die "install before the uninstall"
+[ "$(tail -n 1 "$t/skill")" = install ] || die "no skill after the old version"
 run --uninstall || die "uninstall"; clean ""
 [ "$(tail -n 1 "$t/skill")" = remove ] || die "the skill stays"
 [ -d "$HOME/.local/state/trex" ] || die "the saved sessions are gone"

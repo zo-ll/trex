@@ -70,6 +70,10 @@ main() {
     "trex "*) [ -z "$version" ] || fail "the new binary is '$got', not trex v$version. Nothing changed." ;;
     *) fail "the new binary is not trex. Nothing changed." ;;
   esac
+  # An older version cannot remove the skill later, so this one does it now.
+  if [ -x "$dir/trex" ] && ! "$tmp/trex" -skill show >/dev/null 2>&1; then
+    "$dir/trex" -skill remove 2>/dev/null || true
+  fi
   mv -f "$tmp/trex" "$dir/trex" || fail "cannot write $dir/trex."
 
   echo "Installed $got at $dir/trex."

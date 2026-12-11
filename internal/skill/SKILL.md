@@ -12,8 +12,11 @@ for tmux. Rex runs the programs, and trex is only a view of them.
 ## Are you in trex?
 
 1. If `REX_BLOCK` is not set, you are not in a Rex pane. Stop here.
-2. Run `rex client ls -s "$REX_BLOCK"`. It lists the clients that show your session.
-   `trex` in the column CLIENT means that the user sees you in trex.
+2. Run `rex client ls -s "$REX_BLOCK"`. It lists the clients that are attached to your
+   session. `trex` in the column CLIENT means that the user can see you in trex.
+
+That does not tell that the user looks at your pane now: they can be in another window,
+or in another program.
 
 Rex also has desktop apps. What its guide says about the app, such as menus or a
 sidebar, is not in trex.
@@ -45,22 +48,38 @@ Use the `rex` command. It changes what trex shows at once. `rex skill show` prin
 
 ## Get the attention of the user
 
-Some agents, such as Claude Code, report their state themselves. A script writes to the
-terminal:
+Some agents, such as Claude Code, report their state themselves. Then do nothing more.
+
+A script in a pane can send a notification (the mark `●`), or a state (the marks `?`, `…`,
+`✓` and `✗`):
 
 ```sh
-printf '\033]9;The build is done\033\\'                # a notification, the mark ●
-printf '\033]7501;id=build:state=blocked\033\\'        # the mark ?, until the next state
+printf '\033]9;The build is done\033\\'
+printf '\033]7501;id=build:state=blocked\033\\'  # working, blocked, done or error
 ```
 
-The states are `working`, `blocked`, `done` and `error`. trex gives no notification
-about a pane that is in sight.
+- These bytes must reach the terminal of the pane. Your own tools capture the output of
+  a command, so there `printf` alone does nothing. Write to the terminal of your pane:
+
+  ```sh
+  pid=$(rex block call -b "$REX_BLOCK" process | jq .child.pid)
+  printf '\033]9;I need an answer\033\\' > "/dev/$(ps -o tty= -p "$pid")"
+  ```
+
+- A state stays until the next report with the same `id`. After `blocked`, always send
+  `state=done` with that `id`, or the user sees `?` for a question that is answered.
+- trex gives no desktop notification about a pane that is in sight.
 
 ## Keys
 
-trex has no keys of its own. They are in `~/.config/rex/init.lua`, such as
-`rex.bind("alt+h", "pane.focus", { direction = "left" })`. Read that file before you tell
-the user a key. After a change, run `rex config reload`. In trex, the action
-`client.keys` lists the keys, and `client.palette` finds each action.
+trex has no keys of its own. They are in the config file of Rex, by default
+`~/.config/rex/init.lua`, such as
+`rex.bind("alt+h", "pane.focus", { direction = "left" })`.
+
+- `rex keymap` lists the keys that count now. Run it before you tell the user a key.
+- `rex keymap --json | jq -r .config.path` tells which file it is. After a change, run
+  `rex config reload`.
+- In trex, the action `client.keys` lists the keys, and `client.palette` finds actions by
+  name. An action that needs arguments, such as `pane.focus`, is there only if it has a key.
 
 All actions and their arguments: https://github.com/zo-ll/trex#keys

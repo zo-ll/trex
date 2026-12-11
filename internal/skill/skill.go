@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,7 +21,8 @@ var Text string
 // mark is in each guide that trex wrote. trex leaves other files alone.
 const mark = "<!-- Installed by trex."
 
-// folders returns the skill folders of the agents that this user has.
+// folders returns the skill folders of the agents that this user has: an agent
+// that has a folder for its settings, or a program that never ran yet.
 func folders() ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -30,25 +32,29 @@ func folders() ([]string, error) {
 		info, err := os.Stat(path)
 		return err == nil && info.IsDir()
 	}
+	isProgram := func(name string) bool {
+		_, err := exec.LookPath(name)
+		return err == nil
+	}
 	var dirs []string
 	// A user can have more than one Claude Code account, each with a folder of
 	// its own. Their names often start like that of the first.
-	claude := []string{filepath.Join(home, ".claude"), os.Getenv("CLAUDE_CONFIG_DIR")}
+	first := filepath.Join(home, ".claude")
+	claude := []string{first, os.Getenv("CLAUDE_CONFIG_DIR")}
 	more, _ := filepath.Glob(filepath.Join(home, ".claude-*", ".claude.json"))
 	for _, file := range more {
 		claude = append(claude, filepath.Dir(file))
 	}
 	for _, dir := range claude {
-		if dir != "" && isDir(dir) {
+		if dir != "" && (isDir(dir) || dir == first && isProgram("claude")) {
 			dirs = append(dirs, filepath.Join(filepath.Clean(dir), "skills"))
 		}
 	}
 	// Most other agents share one folder.
-	for _, dir := range []string{".agents", ".codex", ".pi", ".config/opencode"} {
-		if isDir(filepath.Join(home, dir)) {
-			dirs = append(dirs, filepath.Join(home, ".agents", "skills"))
-			break
-		}
+	if slices.ContainsFunc([]string{".agents", ".codex", ".pi", ".config/opencode"}, func(dir string) bool {
+		return isDir(filepath.Join(home, dir))
+	}) || slices.ContainsFunc([]string{"codex", "pi", "opencode"}, isProgram) {
+		dirs = append(dirs, filepath.Join(home, ".agents", "skills"))
 	}
 	slices.Sort(dirs)
 	return slices.Compact(dirs), nil
@@ -70,7 +76,11 @@ func check(dir string) (bool, error) {
 	if !info.IsDir() { // also a link to the folder of another skill
 		return false, errOther
 	}
-	old, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	file := filepath.Join(dir, "SKILL.md")
+	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() { // a link to a file of the user
+		return false, errOther
+	}
+	old, err := os.ReadFile(file)
 	if err != nil || !strings.Contains(string(old), mark) {
 		return false, errOther
 	}

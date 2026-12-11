@@ -1,6 +1,7 @@
 package skill
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 func TestInstallAndRemove(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("PATH", filepath.Join(home, "bin"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "other"))
 	write := func(name, text string) {
 		t.Helper()
@@ -62,13 +64,50 @@ func TestInstallAndRemove(t *testing.T) {
 			t.Errorf("got %v, %v", done, err)
 		}
 	}
-	for name, text := range map[string]string{".claude/skills/trex/SKILL.md": "mine", "mine/SKILL.md": Text} {
+	if err := os.WriteFile(filepath.Join(home, "linked"), []byte(Text+"more"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, want[0], "SKILL.md")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Symlink(filepath.Join(home, "linked"), link)); err != nil {
+		t.Fatal(err)
+	}
+	for _, do := range []func() ([]string, error){Install, Remove} {
+		if _, err := do(); err == nil || strings.Count(err.Error(), errOther.Error()) != 3 {
+			t.Errorf("with a linked file: %v", err)
+		}
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Error(err)
+	}
+	for name, text := range map[string]string{"linked": Text + "more", ".claude/skills/trex/SKILL.md": "mine", "mine/SKILL.md": Text} {
 		if got, _ := os.ReadFile(filepath.Join(home, name)); string(got) != text {
 			t.Errorf("%s changed", name)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(home, want[0])); !os.IsNotExist(err) {
-		t.Errorf("Remove left %s: %v", want[0], err)
+}
+
+// An agent that never ran has no folder yet, but its program is there.
+func TestInstallBeforeFirstRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	if err := os.Mkdir(filepath.Join(home, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(home, "bin", name), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if done, err := Install(); len(done) != i+1 || err != nil {
+			t.Errorf("with %s: %v, %v", name, done, err)
+		}
+	}
+	if done, err := Remove(); len(done) != 2 || err != nil {
+		t.Errorf("remove: %v, %v", done, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, ".*", "skills", "*")); len(left) != 0 {
+		t.Errorf("Remove left %v", left)
 	}
 }
 
