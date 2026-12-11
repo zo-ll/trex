@@ -181,6 +181,9 @@ func Run(sock, label string) error {
 	a.saveVisits()
 	// Give the terminal back first: the network cleanup below can wait
 	// for the server, and the user should not sit in raw mode meanwhile.
+	if a.quit != "input closed" {
+		a.endReports(events)
+	}
 	io.WriteString(os.Stdout, "\x1b[0 q\x1b[0m")
 	term.ShowCursor(os.Stdout)
 	tt.Close()
@@ -200,4 +203,29 @@ func Run(sock, label string) error {
 	// with a close frame, so the server ends that client at once.
 	a.reconnWG.Wait()
 	return nil
+}
+
+// endReports stops the reports of the host terminal and drops those that are on
+// the way. The shell would show them as text after trex ends.
+func (a *app) endReports(events <-chan input.Event) {
+	a.tt.DisableMouse()
+	a.tt.DisableFocusReports()
+	a.tt.DisableThemeReports()
+	wait := 50 * time.Millisecond
+	if _, ok := a.colors[input.ColorBackground]; ok {
+		// This terminal answers, and in order: after the answer, no report comes.
+		io.WriteString(a.out, "\x1b]11;?\x1b\\")
+		wait = 2 * time.Second
+	}
+	end := time.After(wait)
+	for {
+		select {
+		case ev, ok := <-events:
+			if !ok || ev.Kind == input.EventColor && ev.Color.Index == input.ColorBackground {
+				return
+			}
+		case <-end:
+			return
+		}
+	}
 }
