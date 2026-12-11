@@ -20,8 +20,9 @@ type compression struct {
 }
 
 // WantsCompress reports whether the pane has scrollback to compress, and did
-// not change since the last call or holds a lot. Call it at regular times.
-func (p *Pane) WantsCompress() bool {
+// not change since the last call or, with busy, holds a lot. Call it at regular
+// times.
+func (p *Pane) WantsCompress(busy bool) bool {
 	if !p.Ready() {
 		return false
 	}
@@ -31,7 +32,7 @@ func (p *Pane) WantsCompress() bool {
 	}
 	quiet := now == p.compress.seen
 	p.compress.seen = now
-	return quiet || p.uncompressed() > busyLimit
+	return quiet || busy && p.uncompressed() > busyLimit
 }
 
 // uncompressed returns how many bytes the pane holds uncompressed, or 0 when

@@ -121,6 +121,7 @@ type app struct {
 
 	renderer *pane.Renderer
 	idle     []string // panes with scrollback to compress
+	fed      int      // bytes of output since the last findIdle
 }
 
 // control returns the current control connection. Stream goroutines call
