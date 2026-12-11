@@ -99,8 +99,8 @@ func TestClickBar(t *testing.T) {
 }
 
 // The line shows the question of a program where there is space for it. In less
-// space, first the text goes, then the names of the news, then the names of the
-// other windows, and last the session. Each window and the mark stay.
+// space, first the text goes, then the names of the news, then the session. Then
+// the names of the windows become shorter, but each window keeps one.
 func TestLineInLessSpace(t *testing.T) {
 	a, _ := othersApp(t)
 	a.session("session:o").block("b").states["x"] = rexapi.StatusRecord{ID: "x", State: "blocked", Msg: "Deploy to staging?"}
@@ -111,8 +111,8 @@ func TestLineInLessSpace(t *testing.T) {
 		{60, " work  1 one  2 agent            ? build Deploy to staging? "},
 		{46, " work  1 one  2 agent   ? build Deploy to st… "},
 		{32, " work  1 one  2 agent   ? build "},
-		{26, " work  1 one  2   ? build "},
-		{20, " 1 one  2   ? build "},
+		{26, " 1 one  2 agent   ? build "},
+		{25, " 1 one  2 age…   ? build "},
 	} {
 		if got := statusLine(a, c.cols); got != c.want {
 			t.Errorf("%d columns:\n got %q\nwant %q", c.cols, got, c.want)

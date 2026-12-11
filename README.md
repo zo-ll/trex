@@ -357,9 +357,9 @@ Each session has only its most urgent one, and the first one has its text. A cli
 the pane that has the news. The mark goes when you visit its window, but `?` stays until
 the program has its answer.
 
-In less space, first the text goes, then the names of those sessions, the names of the
-other windows, and the name of your session. The numbers and marks of the windows stay,
-and so does the most urgent mark with the number of sessions, such as `? 3`.
+In less space, first the text goes, then the names of those sessions, and then the name of
+your session. After that, the longest names of the other windows become shorter. The most
+urgent mark stays, with the number of sessions, such as `? 3`.
 
 trex saves when you were last in each window, in
 `~/.local/state/trex/visits.json`, so that old marks do not come back when you

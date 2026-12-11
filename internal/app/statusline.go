@@ -108,29 +108,33 @@ type barSpot struct {
 
 // drawLine draws the label, the windows and the news of other sessions before
 // column limit of row y. What does not fit goes in steps, the least important
-// first: the text of the news, the names of the news, the names of the other
-// windows, and the label, unless it must stay.
+// first: the text of the news, the names of the news, and the label, unless it
+// must stay. Then the longest names of the other windows become shorter.
 func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	if limit > 0 && limit == f.Cols {
 		limit-- // as the space before the label
 	}
 	var left [][]piece
 	var right []piece
-	for _, show := range []struct{ names, label, news bool }{
-		{true, true, true}, {true, true, false}, {false, true, true}, {false, true, false}, {false, false, false},
-	} {
-		left, right = a.windowPieces(show.names), a.newsPieces(show.news, 0)
-		if show.label || keep {
+	fits := func(withLabel, news bool, longest int) bool {
+		left, right = a.windowPieces(longest), a.newsPieces(news, 0)
+		if withLabel || keep {
 			left = append([][]piece{{label}}, left...)
 		}
 		free := limit - piecesWidth(slices.Concat(left...)) - piecesWidth(right)
-		if free < 0 {
-			continue
-		}
-		if show.news {
+		if news && free >= 0 {
 			right = a.newsPieces(true, free)
 		}
-		break
+		return free >= 0
+	}
+	longest := 0
+	for i := range a.view.Windows {
+		longest = max(longest, text.DisplayWidth(a.windowName(&a.view.Windows[i])))
+	}
+	if !fits(true, true, longest) && !fits(true, false, longest) {
+		for !fits(false, false, longest) && longest > shortName {
+			longest--
+		}
 	}
 	// The news can take half of the line at most, if not even this fits.
 	if w := piecesWidth(right); w > 0 && w <= limit/2 || w+piecesWidth(slices.Concat(left...)) <= limit {
@@ -176,9 +180,12 @@ func (a *app) drawPieces(f *screen.Frame, x, y, limit int, ps []piece) int {
 	return x
 }
 
+// shortName is the width to which the line can shorten the name of a window.
+const shortName = 4
+
 // windowPieces returns the pieces of each window: its number, its name, and its
-// marks. Without names, only the window that the user is in has one.
-func (a *app) windowPieces(names bool) [][]piece {
+// marks. A name wider than longest is cut, but not that of the active window.
+func (a *app) windowPieces(longest int) [][]piece {
 	var all [][]piece
 	for i := range a.view.Windows {
 		w := &a.view.Windows[i]
@@ -186,10 +193,11 @@ func (a *app) windowPieces(names bool) [][]piece {
 		if active {
 			sgr = hereText
 		}
-		label := fmt.Sprintf(" %d", i+1)
-		if names || active {
-			label += " " + a.windowName(w)
+		name := a.windowName(w)
+		if !active && text.DisplayWidth(name) > longest {
+			name = fit(name, longest-1) + "…"
 		}
+		label := fmt.Sprintf(" %d %s", i+1, name)
 		id := w.WindowID
 		ps := []piece{{label, sgr, func() { a.send("session.focus_window", map[string]any{"window_id": id}) }}}
 		for _, m := range a.windowMarks(w) {

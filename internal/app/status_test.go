@@ -261,7 +261,7 @@ func TestStatusReadKeepsLaterEvents(t *testing.T) {
 	}
 }
 
-// On a narrow screen a window loses its name before its marks, so it never
+// On a narrow screen the name of a window is cut, not its marks, so it never
 // shows without the ? of an agent that waits.
 func TestNarrowStatusKeepsMarksWithTheLabel(t *testing.T) {
 	a, _ := twoWindows(t)
@@ -269,7 +269,7 @@ func TestNarrowStatusKeepsMarksWithTheLabel(t *testing.T) {
 	statusEvent(a, "other", "program_status_changed", `{"id":"","record":{"state":"blocked"}}`)
 	for cols := 20; cols <= 45; cols++ {
 		got := statusLine(a, cols)
-		if !strings.Contains(got, " 2 agent? ") && !strings.Contains(got, " 2? ") {
+		if !strings.Contains(got, " 2 agent? ") && !strings.Contains(got, " 2 age…? ") {
 			t.Errorf("%d columns: status %q does not show window 2 with its mark", cols, got)
 		}
 	}
