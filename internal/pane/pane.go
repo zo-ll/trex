@@ -105,7 +105,10 @@ func (p *Pane) ShowsHistory() bool {
 // Lock gives the caller the use of the terminal of the pane until Unlock.
 func (p *Pane) Lock() { p.mu.Lock() }
 
-// Unlock ends the use that Lock gave.
+// TryLock is Lock when nobody holds the lock, and reports whether it took it.
+func (p *Pane) TryLock() bool { return p.mu.TryLock() }
+
+// Unlock ends the use that Lock or TryLock gave.
 func (p *Pane) Unlock() { p.mu.Unlock() }
 
 // Closed reports whether Close freed the terminal. Call it with the lock.

@@ -1,12 +1,25 @@
 package app
 
-import "github.com/zo-ll/trex/internal/pane"
+import (
+	"time"
+
+	"github.com/zo-ll/trex/internal/pane"
+)
+
+// lockedWait is how long the compressor sleeps when the main loop holds the
+// lock of each pane that it has work for.
+const lockedWait = 200 * time.Microsecond
 
 // compressor compresses the scrollback of panes in a goroutine of its own, so
 // that the main loop goes on with keys, output and frames meanwhile (#71).
-// It holds the lock of one pane for one incremental step at a time, and it
-// never waits for a lock while it holds one. It takes the panes in turn, so
-// a large one does not hold back the others.
+// It holds the lock of one pane for one incremental step at a time. It takes
+// the panes in turn, so a large one does not hold back the others.
+//
+// It never waits for the lock of a pane: it goes on with the next pane, and
+// comes back on its next pass. During a burst the main loop gives the lock of
+// a pane back and takes it again at once, many times. Go's mutex hands such a
+// lock to a goroutine that waits only after 1 ms, so a compressor that waited
+// did about one step for each millisecond and fell behind.
 type compressor struct {
 	in   chan *pane.Pane
 	done chan struct{}
@@ -70,16 +83,23 @@ func (c *compressor) run() {
 				break more
 			}
 		}
-		next := work[:0]
+		next, stepped := work[:0], false
 		for _, p := range work {
-			p.Lock()
+			if !p.TryLock() {
+				next = append(next, p) // in use: the next pass
+				continue
+			}
 			more := !p.Closed() && p.CompressStep()
 			p.Unlock()
+			stepped = true
 			if more {
 				next = append(next, p)
 			}
 		}
 		clear(work[len(next):])
 		work = next
+		if !stepped {
+			time.Sleep(lockedWait)
+		}
 	}
 }

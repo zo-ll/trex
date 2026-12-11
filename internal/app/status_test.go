@@ -10,6 +10,7 @@ import (
 
 	"github.com/zo-ll/trex/internal/pane"
 	"github.com/zo-ll/trex/internal/rexapi"
+	"go.mitchellh.com/libghostty"
 )
 
 // statusEvent delivers a terminal block event, as the server sends it.
@@ -293,5 +294,40 @@ func TestMarksNeedTheirWindowNumber(t *testing.T) {
 		if strings.ContainsAny(rest, "?…!#") {
 			t.Errorf("%d columns: status %q shows marks without their window number", cols, got)
 		}
+	}
+}
+
+// trex feeds a large stream message in slices. A Rex message that crosses
+// the border of two slices still applies, and the output before and after it
+// arrives whole.
+func TestLargeMessageInSlices(t *testing.T) {
+	a, _ := twoWindows(t)
+	p := testPane(t, "")
+	a.panes["other"] = p
+	resize := "\x1b_rex1;1;{\"type\":\"resize\",\"cols\":93,\"rows\":30}\x1b\\"
+	var data []byte
+	for i := 0; len(data) < pane.FeedChunk-10; i++ {
+		data = fmt.Appendf(data, "line %d\r\n", i)
+	}
+	data = append(data[:pane.FeedChunk-10], resize...) // the message starts 10 bytes before the border
+	data = append(data, "after\r\n"...)
+	for len(data) < 3*pane.FeedChunk {
+		data = append(data, "more output\r\n"...)
+	}
+	data = append(data, "the end"...)
+	a.handlePane(paneMsg{blockID: "other", data: data})
+	if cols, _ := p.Term.Cols(); cols != 93 {
+		t.Errorf("%d columns: the resize across the border did not apply", cols)
+	}
+	if got := statusLine(a, 60); !strings.Contains(got, " 2:agent# ") {
+		t.Errorf("status %q: the output did not mark the window", got)
+	}
+	row, _ := p.Term.CursorY()
+	ref, err := p.Term.GridRef(libghostty.Point{Tag: libghostty.PointTagActive, X: 0, Y: uint32(row)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := ref.Graphemes(); len(g) == 0 || rune(g[0]) != 't' {
+		t.Errorf("the last line starts with %v, want the end", g)
 	}
 }
