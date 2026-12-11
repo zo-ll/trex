@@ -352,13 +352,11 @@ Marks after a window label:
 | `#` | A pane wrote output since you were last in the window |
 
 The right end of the line names the other sessions of the server that have news for
-you, such as `? agents Deploy to staging?  ● build`. The marks are `?`, `✗`, `✓` and `●`.
-Each session has only its most urgent one, and the first one has its text. A click goes to
-the pane that has the news. The mark goes when you visit its window, but `?` stays until
+you, such as `? agents  ● build`. The marks are `?`, `✗`, `✓` and `●`.
+Each session has only its most urgent one. A click goes to the pane that has the news. The mark goes when you visit its window, but `?` stays until
 the program has its answer.
 
-In less space, first the text goes, then the names of those sessions, and then the name of
-your session. After that, the longest names of the other windows become shorter. The most
+In less space, first the names of those sessions go, and then the name of your session. After that, the longest names of the other windows become shorter. The most
 urgent mark stays, with the number of sessions, such as `? 3`.
 
 trex saves when you were last in each window, in

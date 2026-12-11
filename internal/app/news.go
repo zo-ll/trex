@@ -2,12 +2,8 @@ package app
 
 import (
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 	"time"
-
-	"github.com/zo-ll/tide/text"
 
 	"github.com/zo-ll/trex/internal/rexapi"
 	"github.com/zo-ll/trex/internal/session"
@@ -22,7 +18,6 @@ import (
 type news struct {
 	sid, label, state string
 	window, block     string
-	text              string // what the program said, or ""
 }
 
 // newsMarks are the marks of the news, and newsUrgency their order: the higher,
@@ -40,15 +35,11 @@ var (
 // noteNotification marks a block whose program sent a notification. trex can
 // run in a pane itself: its own notifications then come back as those of that
 // pane, and are no news.
-func (a *app) noteNotification(sid, id string, n rexapi.Notification) {
+func (a *app) noteNotification(sid, id string) {
 	if id == session.SelfBlock() {
 		return
 	}
-	b := a.session(sid).block(id)
-	b.notified, b.notice = time.Now(), n.Title
-	if n.Title == "" || n.Body != "" {
-		b.notice = strings.TrimPrefix(n.Title+": "+n.Body, ": ")
-	}
+	a.session(sid).block(id).notified = time.Now()
 	if sid == a.sid {
 		a.dirty = true
 	}
@@ -83,8 +74,8 @@ func (a *app) otherNews() []news {
 				if b == nil {
 					continue
 				}
-				if st, said := b.news(a.visited[w.WindowID]); newsUrgency[st] > newsUrgency[n.state] {
-					n.state, n.text, n.window, n.block = st, said, w.WindowID, id
+				if st := b.news(a.visited[w.WindowID]); newsUrgency[st] > newsUrgency[n.state] {
+					n.state, n.window, n.block = st, w.WindowID, id
 				}
 			}
 		}
@@ -114,24 +105,21 @@ func (a *app) otherNews() []news {
 }
 
 // news returns the most urgent news of the block for a user who was last in its
-// window at visited, or "", and what the program said about it.
-func (b *blockInfo) news(visited time.Time) (state, said string) {
+// window at visited, or "".
+func (b *blockInfo) news(visited time.Time) string {
+	state := ""
 	if b.notified.After(visited) {
-		state, said = "notified", b.notice
+		state = "notified"
 	}
-	for _, id := range slices.Sorted(maps.Keys(b.states)) { // the same one each time
-		r := b.states[id]
+	for _, r := range b.states {
 		if r.State != "blocked" && !r.UpdatedAt.After(visited) {
 			continue
 		}
 		if newsUrgency[r.State] > newsUrgency[state] {
-			state, said = r.State, r.Msg
-			if said == "" {
-				said = r.Title
-			}
+			state = r.State
 		}
 	}
-	return state, plain(said, 100)
+	return state
 }
 
 // checkNews redraws the status line if the news of the other sessions changed.
@@ -143,12 +131,10 @@ func (a *app) checkNews() {
 
 // newsPieces returns the news for the right end of the status line. Without
 // names, it is only the most urgent mark, with the number of sessions if there
-// are more. The text of the most urgent news comes too, if enough of it fits in
-// free columns.
-func (a *app) newsPieces(names bool, free int) []piece {
-	const enough = 10
+// are more.
+func (a *app) newsPieces(names bool) []piece {
 	var ps []piece
-	for i, n := range a.drawnNews {
+	for _, n := range a.drawnNews {
 		m := newsMarks[n.state]
 		click := func() { a.goTo(n.sid, n.window, n.block) }
 		label := " " + plain(n.label, 24)
@@ -158,15 +144,6 @@ func (a *app) newsPieces(names bool, free int) []piece {
 		ps = append(ps, piece{text: "  "}, piece{m.text, m.sgr, click}, piece{label, brightText, click})
 		if !names {
 			break
-		}
-		if i == 0 && n.text != "" {
-			t := " " + n.text
-			if text.DisplayWidth(t) > free {
-				t = fit(t, free-1) + "…"
-			}
-			if free >= enough {
-				ps = append(ps, piece{t, quietText, click})
-			}
 		}
 	}
 	return ps

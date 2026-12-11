@@ -33,7 +33,7 @@ func TestNewsOfOtherSessions(t *testing.T) {
 	if !a.dirty {
 		t.Fatal("no redraw after a notification")
 	}
-	end("  ● build ok")
+	end("  ● build")
 	setOther(a, "a", "done", time.Now())
 	end("  ✓ build")
 	setOther(a, "b", "blocked", time.Now())
@@ -43,7 +43,7 @@ func TestNewsOfOtherSessions(t *testing.T) {
 	a.visited["o1"] = later
 	end("  ? build") // it still waits
 	a.session("session:o").blocks["b"].states = map[string]rexapi.StatusRecord{}
-	end("  ● build ok")
+	end("  ● build")
 	a.visited["window:0000beef"] = later
 	if got := statusLine(a, 80); got != quiet {
 		t.Fatalf("the user saw all: %q", got)
@@ -98,18 +98,16 @@ func TestClickBar(t *testing.T) {
 	}
 }
 
-// The line shows the question of a program where there is space for it. In less
-// space, first the text goes, then the names of the news, then the session. Then
-// the names of the windows become shorter, but each window keeps one.
+// In less space, first the names of the news go, then the session. Then the
+// names of the windows become shorter, but each window keeps one.
 func TestLineInLessSpace(t *testing.T) {
 	a, _ := othersApp(t)
-	a.session("session:o").block("b").states["x"] = rexapi.StatusRecord{ID: "x", State: "blocked", Msg: "Deploy to staging?"}
+	setOther(a, "b", "blocked", time.Now())
 	for _, c := range []struct {
 		cols int
 		want string
 	}{
-		{60, " work  1 one  2 agent            ? build Deploy to staging? "},
-		{46, " work  1 one  2 agent   ? build Deploy to st… "},
+		{40, " work  1 one  2 agent           ? build "},
 		{32, " work  1 one  2 agent   ? build "},
 		{26, " 1 one  2 agent   ? build "},
 		{25, " 1 one  2 age…   ? build "},
