@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -20,20 +21,28 @@ import (
 //	TREX_SEARCH_PROBE=1 GOMAXPROCS=1 go test -count=1 -v -run '^TestSearchProbe$' ./internal/app
 //
 // For each case: the longest Feed and Tick and their total, the copy of all
-// matches (Matches) and their conversion to points, with the Go bytes of
-// both, and then the same after one more line of output. Last, SelectNext,
-// which steps from the selected match without a copy of the list, and the
-// conversion of the one match it selects.
+// entries (Matches) and their conversion to points, with the Go bytes of
+// both, and then the same after one more line of output. After the timed
+// parts, it counts the distinct start points of the entries and the places
+// where they are not in order from the newest (the bottom) to the oldest.
+// Then, with the search open: 100 writes to the pane, and 10 times
+// SelectNext, which first brings the search up to date with the terminal,
+// each followed by a read of the selected match (SelectedMatch) and its
+// point. With no match, SelectNext must give ErrNoValue; any other error,
+// or no selection where there are matches, fails the probe.
 func TestSearchProbe(t *testing.T) {
-	if os.Getenv("TREX_SEARCH_PROBE") == "" {
+	if os.Getenv("TREX_SEARCH_PROBE") != "1" {
 		t.Skip("set TREX_SEARCH_PROBE=1 to run the search probe")
 	}
 	log := strings.Repeat("error: request failed; retrying\r\n", 50000)
-	for _, c := range []struct{ name, out, find string }{
-		{"no match, 50,000 lines", log, "absent"},
-		{"common (e), 50,000 lines", log, "e"},
-		{"dense (x), 50,000 lines", strings.Repeat(strings.Repeat("x ", 21)+"\r\n", 50000), "x"},
-		{"text of 4,097 x, a line of 64,000 x", strings.Repeat("x", 64000), strings.Repeat("x", 4097)},
+	for _, c := range []struct {
+		name, out, find string
+		found           bool // the text is in the output
+	}{
+		{"no match, 50,000 lines", log, "absent", false},
+		{"common (e), 50,000 lines", log, "e", true},
+		{"dense (x), 50,000 lines", strings.Repeat(strings.Repeat("x ", 21)+"\r\n", 50000), "x", true},
+		{"text of 4,097 x, a line of 64,000 x", strings.Repeat("x", 64000), strings.Repeat("x", 4097), true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24), libghostty.WithMaxScrollbackBytes(64<<20))
@@ -93,25 +102,54 @@ func TestSearchProbe(t *testing.T) {
 					}
 					pts = append(pts, matchAt{int32(pt.X), int32(pt.Y)})
 				}
-				t.Logf("pass %d: feeds %s; ticks %s; %d matches: Matches %v, %d bytes; points %v, %d bytes",
-					pass, feeds, ticks, len(pts), copied, mid-before, time.Since(start), probeAlloc()-mid)
-			}
-			var steps probeTimes
-			for range 100 {
-				start := time.Now()
-				if err := s.SelectNext(); err != nil {
-					break
+				converted, after := time.Since(start), probeAlloc()
+				// Not timed: the distinct starts, and the breaks of the order.
+				starts := make(map[matchAt]bool, len(pts))
+				breaks := 0
+				for i, m := range pts {
+					starts[m] = true
+					if i > 0 && (m.y > pts[i-1].y || m.y == pts[i-1].y && m.x > pts[i-1].x) {
+						if breaks++; breaks <= 3 {
+							t.Logf("pass %d: entry %d at %v comes after %v: not newest first", pass, i, m, pts[i-1])
+						}
+					}
 				}
+				t.Logf("pass %d: feeds %s; ticks %s; %d entries, %d distinct starts, %d breaks of order: Matches %v, %d bytes; points %v, %d bytes",
+					pass, feeds, ticks, len(pts), len(starts), breaks, copied, mid-before, converted, after-mid)
+			}
+
+			// With the search open, a write to the pane does not bring it up
+			// to date; the next call that does (Run, Feed, SelectNext) pays.
+			start := time.Now()
+			for range 100 {
+				p.Feed([]byte("w"))
+			}
+			writes := time.Since(start)
+			var reads, steps probeTimes
+			for range 10 {
+				start := time.Now()
+				err := s.SelectNext()
+				steps = append(steps, time.Since(start))
+				if !c.found {
+					if !errors.Is(err, libghostty.ErrNoValue) {
+						t.Fatalf("SelectNext with no match: %v, want ErrNoValue", err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("SelectNext: %v", err)
+				}
+				start = time.Now()
 				sel, err := s.SelectedMatch()
 				if err != nil || sel == nil {
-					break
+					t.Fatalf("SelectedMatch after SelectNext: %v, %v", sel, err)
 				}
 				if _, err := term.PointFromGridRef(&sel.Start, libghostty.PointTagScreen); err != nil {
 					t.Fatal(err)
 				}
-				steps = append(steps, time.Since(start))
+				reads = append(reads, time.Since(start))
 			}
-			t.Logf("SelectNext and its point: %s", steps)
+			t.Logf("100 writes with the search open: %v; SelectNext: %s; SelectedMatch and its point: %s", writes, steps, reads)
 		})
 	}
 }

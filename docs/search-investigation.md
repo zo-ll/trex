@@ -4,7 +4,7 @@ This note records the investigation of zo-ll/trex#102: the first search in
 copy mode, and the first repeat after output, run on the UI loop of trex
 and can stop it for a long time. It gives the measurements, the approaches
 that were tried and why they were rejected, and the smallest upstream API
-that would let trex fix the stall. **trex has no production change from
+that trex needs to fix the stall. **trex has no production change from
 this work.** The upstream work stays open in #102.
 
 ## Decision
@@ -31,14 +31,30 @@ TREX_SEARCH_PROBE=1 GOMAXPROCS=1 go test -count=1 -v -run '^TestSearchProbe$' ./
 
 | Case | Longest Feed | Ticks (total / longest) | Matches() | Points | Go bytes | After one more line |
 |---|---|---|---|---|---|---|
-| no match | 1.1–1.4 ms (45 ms total) | 1.3–1.6 ms / 41–167 µs | 0 | 0 | 0 | Feed 0.1–0.4 ms |
-| common `e`, 250,000 matches | 8.8 ms | 62 ms / 0.8–1.1 ms | 15–18 ms | 27–30 ms | 14.0 MB | Feed 8.6–9.1 ms, Matches 14–16 ms, points 27–29 ms |
-| dense `x`, 1,050,000 matches | 35.5–36.7 ms | 178–225 ms / 4.3–4.4 ms | 64–69 ms | 110–115 ms | 58.8 MB | Feed 35–37 ms, Matches 72–77 ms, points 107–117 ms |
-| 4,097 x in one line of 64,000 x, 101,648 matches | 621–628 ms | 332–340 ms / 255–263 ms | 4.3–5.7 ms | 6.5–8.6 ms | 5.7 MB | Feed 311–312 ms |
+| no match | 1.3–1.6 ms (45–54 ms total) | 1.4–1.5 ms / 84–97 µs | 0 | 0 | 0 | Feed 0.1–0.4 ms |
+| common `e`, 250,000 entries | 9.1–9.3 ms | 40–41 ms / 0.5–0.7 ms | 16–18 ms | 26–27 ms | 14.0 MB | Feed 9.1–9.2 ms, Matches 15–17 ms, points 29–31 ms |
+| dense `x`, 1,050,000 entries | 35.0–35.3 ms | 259–267 ms / 4.6–4.8 ms | 64–68 ms | 107–109 ms | 58.8 MB | Feed 37 ms, Matches 75–81 ms, points 109–111 ms |
+| 4,097 x in one line of 64,000 x, 101,648 entries | 615–625 ms | 330–332 ms / 253–255 ms | 4.2–4.5 ms | 6.4–6.5 ms | 5.7 MB | Feed 309–310 ms |
 
-`SelectNext` and the point of its one match, which avoid the copy of the
-whole list: 17–18 ms each (common), 71–72 ms (dense), 314–316 ms (long
-text). `SelectNext` updates the search from the terminal on each call.
+The table counts **entries**, the selections that `Matches` returns, not
+distinct matches. The probe counts them after the timed parts:
+
+- In the first three cases, each entry has its own start, and they are in
+  order from the newest (the bottom) to the oldest.
+- For 4,097 x in a line of 64,000 x, the 101,648 entries have only 59,904
+  distinct starts (64,000 − 4,097 + 1). At entry 41,744 the order breaks:
+  (63,748) comes after (0,0). This is the same in both passes and in both
+  runs. So a list of these entries, reversed, is not in order, and a binary
+  search on it can go wrong.
+
+With the search open, after the passes:
+
+- 100 writes to the pane took 7–13 µs in all. A write does not bring the
+  search up to date.
+- `SelectNext` does bring it up to date first: 17–18 ms each (common),
+  71–72 ms (dense), 310–312 ms (long text), and 0.06–0.2 ms with no match.
+- `SelectedMatch` only reads the selection: with the conversion of its point,
+  4–14 µs each.
 
 End to end on c7bf1b6, `find` took 186–187 ms (common) and 449–539 ms
 (dense) for the first search, and 55–58 ms and 196–220 ms after one line of
@@ -47,23 +63,33 @@ a 4,097-byte text on a line of 250,000 x.
 
 ## Native API that was evaluated
 
-- **`Run`, or `Feed` and `Tick`.** The work is bounded per call. But a
-  `Feed` after output calls `Screen.pruneHistory`, which is O(matches in the
-  history): 9 ms (common) and 36 ms (dense) for one appended line. A text
-  much longer than a row makes single feeds of over 600 ms.
-- **`Matches`.** It copies all matches, or returns `out_of_space` if the
-  buffer is smaller (`c/search.zig`), so it cannot be paged. The matches are
-  grid references (pins). Any terminal change can make them invalid, so
-  trex must convert each one to a point at once with `PointFromGridRef`.
-  That conversion is the largest single cost (27–117 ms).
-- **`SelectNext` / `SelectPrevious` / `SelectedMatch`.** They step from the
-  selected match, not from the copy cursor, and each call feeds the search
-  first (17–316 ms above).
+- **`Run`.** It loops until the search is complete (`c/search.zig`), so one
+  call has no bound.
+- **`Feed` and `Tick`.** Each call does one portion of the work, but a
+  portion has no time bound: up to 625 ms for a `Feed` and 255 ms for a
+  `Tick` in the long-text case, and 35 ms for a `Feed` in the dense case. A
+  `Feed` after output calls `Screen.pruneHistory`, which is O(entries in the
+  history): 9 ms (common) and 37 ms (dense) after one appended line.
+- **`Matches`.** It copies all entries, or returns `out_of_space` if the
+  buffer is smaller (`c/search.zig`), so it cannot be paged. The entries are
+  grid references (pins). A terminal change can make them invalid, so trex
+  must convert each one to a point at once with `PointFromGridRef`. In the
+  common and dense cases that conversion is the largest single cost
+  (26–111 ms). The entries can repeat a start and break the order (see
+  above).
+- **`SelectNext` / `SelectPrevious`.** They bring the search up to date
+  with the terminal first (a feed, `search/terminal.zig`), and then step
+  from the selected match, not from the copy cursor: 17–312 ms each above.
+- **`SelectedMatch`.** It only reads the selection (`c/search.zig`,
+  `search/screen.zig`): microseconds. But it gives only the match that
+  `SelectNext` or `SelectPrevious` chose.
 - **`MatchCount`, `ViewportMatches`.** The count does not locate a match.
   Visible highlighting is zo-ll/trex#99.
-- **A search kept open across copy mode.** Each output then pays
-  `pruneHistory`. On c7bf1b6 the search is open only while copy mode needs
-  it.
+- **A search kept open.** trex keeps the search open in copy mode, and calls
+  `Run` only when the pane's Gen changed (`internal/app/search.go`). Writes
+  stay cheap while it is open. The cost of output moves to the next call
+  that brings the search up to date (`Run`, `Feed`, `SelectNext`), which pays
+  the feed and `pruneHistory` for all output since the last one.
 
 ## Why the trex-side scan was rejected
 
@@ -127,8 +153,8 @@ The root causes:
   compressed history). Text can be read only as whole formats. So exact
   answers for long lines or long texts cost work that grows with the line
   or the text.
-- **The native search** itself has dense worst cases (over 600 ms feeds),
-  so a fallback to it is not a bound.
+- **The native search** itself has worst cases of over 600 ms in one
+  feed, so a fallback to it is not a bound.
 
 Other approaches that were rejected:
 - Row overlap between parts instead of a stream: still loses the blank
@@ -139,20 +165,35 @@ Other approaches that were rejected:
 
 ## The smallest upstream change
 
-In order of need. One of the first two is enough for trex to remove the
-stall:
+Two problems need upstream changes. Paging alone solves only the second one:
 
-1. **Paged matches as screen points:** for example
-   `ghostty_search_matches_points(search, offset, cap, out)` over the
-   existing `matchAt(i)`, with points instead of pins, and in order from the
-   top. This removes the copy and the conversion of all matches. trex can
-   then do a binary search to the cursor in O(log n) reads.
-2. **A search from a point in a direction,** with a work budget:
-   `ghostty_search_next_from(search, point, direction, budget, out)`. It
-   returns a screen point, "more work", or "none". With a stamp of the
-   contents, trex can drop a stale answer.
-3. **An incremental `pruneHistory`,** O(rows removed) and not O(matches),
-   so that the `Feed` after output stays bounded.
+- **The work before any result.** `Run` has no bound, and one `Feed` or
+  `Tick`, or the refresh after output (feed and `pruneHistory`), can block
+  for hundreds of milliseconds. A bound on the UI needs work that can stop
+  after a budget and go on later. That covers the first search, the refresh,
+  and pruning.
+- **The transfer of the result.** All entries are copied and converted to
+  points at once.
+
+The changes, in order of need:
+
+1. **Budgeted, resumable work:** a `Feed`/`Tick` (and the refresh that
+   `SelectNext` and `Run` do) that takes a work budget, stops when it is
+   used up, and goes on at the next call. This includes an incremental
+   `pruneHistory`, O(rows removed) and not O(entries). Without this, no API
+   for the result can bound the stall.
+2. **Ordered, valid points for one generation, in pages:** for example
+   `ghostty_search_matches_points(search, offset, cap, out)`. It would give
+   screen points instead of pins, one for each distinct start, in one global
+   order, and with a stamp of the terminal state that they belong to. A
+   paged wrapper over the current `matchAt(i)` is not enough: its entries
+   can repeat a start and break the order (59,904 distinct of 101,648
+   entries, and an order break at entry 41,744). With item 1, trex could then
+   do a binary search to the copy cursor in O(log n) reads.
+3. **Or, instead of 2, a search from a point in a direction,** with the same
+   budget: `ghostty_search_next_from(search, point, direction, budget, out)`.
+   It returns a screen point, "more work", or "none", with the stamp, so trex
+   can drop a stale answer.
 4. **Point map fixes:** `appendBlankPoints` gives the spaces of a blank run
    in reverse order, and it stops at the first cell of a page for a run over
    a page edge (trex measured (1,518) for a match at (0,20000)).
@@ -162,7 +203,8 @@ changes to Tide and upstream repositories.
 
 ## Next step
 
-Ask upstream for item 1 or 2, with the probe above as evidence. When one of
-them is in a pinned libghostty, change `matches` in `search.go` to read the
-points in pages, or to ask for the next match from the copy cursor, and
-measure again with `TestSearchProbe`.
+Ask upstream for item 1, and for item 2 or 3, with the probe above as
+evidence. When they are in a pinned libghostty, change `matches` in
+`search.go` to do the search work in budgeted turns of the main loop, and to
+read ordered points in pages or ask for the next match from the copy cursor.
+Then measure again with `TestSearchProbe`.
