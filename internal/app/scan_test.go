@@ -448,7 +448,7 @@ func BenchmarkSearch(b *testing.B) {
 		{"wrapped-forward", 80, strings.Repeat("x", 80*1000), "x", false, 40, 500, false},
 		{"wrapped320-back", 320, strings.Repeat("q", 320*1000), "q", true, 160, 500, false},
 		{"wrapped320-forward", 320, strings.Repeat("q", 320*1000), "q", false, 160, 500, false},
-		{"paste", 80, log, strings.Repeat("q", 1<<20), true, 0, 50000, false},
+		{"paste", 80, log, strings.Repeat("q", 1<<20), true, 0, 50000, false}, // findLong: one turn
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			a, _ := copyApp(b)
@@ -602,7 +602,8 @@ func TestScanStepsAreBounded(t *testing.T) {
 		{"wrapped 320", 320, strings.Repeat("q", 320*200), "q", 0, 100},
 		{"wrapped pairs", 80, strings.Repeat("x ", 40*1000), "x x", 3, 500},
 		{"lines 300", 300, strings.Repeat(strings.Repeat("q", 299)+"\r\n", 1000), "q", 299, 990},
-		{"paste", 80, strings.Repeat("error: request failed; retrying\r\n", 5000), strings.Repeat("q", 1<<20), 0, 5000},
+		{"long text", 80, strings.Repeat("error: request failed; retrying\r\n", 5000), strings.Repeat("q", maxScanText), 0, 5000},
+		{"long blank text", 80, "Z" + strings.Repeat(" ", 80*3000) + "Y", strings.Repeat(" ", maxScanText-1) + "y", 0, 0},
 		{"far match", 80, strings.Repeat("x", 80*20000) + "MARK", "MARK", 0, 0},
 		{"blank run", 80, "x" + strings.Repeat(" ", 80*20000) + "y", " y", 0, 0},
 	} {
@@ -616,8 +617,9 @@ func TestScanStepsAreBounded(t *testing.T) {
 			cx, cy := c.cx, c.cy
 			for round := range 2 { // a first search, and a repeat from its match
 				got, gotFound, formatted, reads, fed, steps := scanWork(p, c.text, back, cx, cy)
-				want, _, wantFound := matchAt{0, 20000}, "", true
-				if c.name != "blank run" {
+				real := map[string]matchAt{"blank run": {0, 20000}, "long blank text": {66, 2948}}
+				want, wantFound := real[c.name], true
+				if _, ok := real[c.name]; !ok {
 					// For a run of blank cells over pages, libghostty gives a
 					// cell of the page where the run ends: its point map
 					// stops at the first cell of the page.
@@ -638,21 +640,6 @@ func TestScanStepsAreBounded(t *testing.T) {
 				cx, cy = int(got.x), int(got.y)
 			}
 		}
-	}
-}
-
-// A long text gets ready in parts, before the first part of the pane.
-func TestScanReadiesALongTextInParts(t *testing.T) {
-	p := widePane(t, 80, "abc\r\n")
-	text := strings.Repeat("q", 3*needleBytes)
-	sc := newScan(p, newNeedle(text), true, 0, 0)
-	steps := 0
-	for !sc.prepared {
-		sc.step()
-		steps++
-	}
-	if steps != 2 { // three parts of the text, the first in newScan
-		t.Errorf("the text got ready in %d steps", steps)
 	}
 }
 
@@ -1218,5 +1205,172 @@ func TestScanWithTheCursorInBlankCells(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A match never joins bytes from two states of the terminal: one with bytes
+// from before an output is checked in the text as it is now. Forward, with
+// rows 365-382 that end in a space, a part ends past the first row of the
+// screen; then output turns AB into xx and writes CD. Also after an erase of
+// all of the history and the screen, and after a reset, which bring new rows
+// where the scan reads on. Back: a part ends at row 382, which begins with
+// CD; then an erase writes AB above it and xx in it.
+func TestScanJoinsNoBytesOfTwoStates(t *testing.T) {
+	for _, mode := range []string{"cut", "erase", "reset"} {
+		rows, y := 500, 381
+		if mode == "cut" {
+			rows, y = 406, 383
+		}
+		b := []byte(strings.Repeat("x", rows*80))
+		if mode == "cut" {
+			for i := 365; i < 383; i++ {
+				b[i*80+79] = ' '
+			}
+		}
+		copy(b[(y+1)*80-2:], "AB")
+		a, _ := copyApp(t)
+		p := widePane(t, 80, string(b)+"\r\n")
+		a.panes["left"] = p
+		press(a, "[")
+		a.moveCopy(p, -a.copy.x, -a.copy.y)
+		a.search.text = "ABCD"
+		a.find(p, false)
+		if a.search.scan == nil || a.search.scan.next <= y {
+			t.Fatalf("%s: the search did not stop after row %d", mode, y)
+		}
+		sb, _ := p.Term.Scrollbar()
+		switch mode {
+		case "cut":
+			row := y - int(sb.Total) + 25
+			feedLeft(a, fmt.Sprintf("\x1b[%d;79Hxx\x1b[%d;1HCD", row, row+1))
+		case "erase", "reset":
+			clear := "\x1b[3J\x1b[2J\x1b[H"
+			if mode == "reset" {
+				clear = "\x1bc"
+			}
+			feedLeft(a, clear+strings.Repeat("x", (y+1)*80)+"CD"+strings.Repeat("x", 100*80))
+		}
+		a.finishSearch()
+		if _, _, found := nativeFind(t, p.Term, "ABCD", false, 0, 0); found || a.msg != "not found: ABCD" {
+			t.Errorf("%s: libghostty found %v; the search: %d,%d %q", mode, found, a.copy.x, a.copy.y, a.msg)
+		}
+	}
+
+	// After the part with the old bytes, the search reads it again: a real
+	// match later in it is found. After the erase, the new text has ABCD at
+	// row 390 too.
+	b0 := []byte(strings.Repeat("x", 500*80))
+	copy(b0[382*80-2:], "AB")
+	a, _ := copyApp(t)
+	p0 := widePane(t, 80, string(b0)+"\r\n")
+	a.panes["left"] = p0
+	press(a, "[")
+	a.moveCopy(p0, -a.copy.x, -a.copy.y)
+	a.search.text = "ABCD"
+	a.find(p0, false)
+	if a.search.scan == nil || a.search.scan.next != 382 {
+		t.Fatal("the search did not stop at row 382")
+	}
+	text := []byte(strings.Repeat("x", 482*80))
+	copy(text[382*80:], "CD")
+	copy(text[390*80+10:], "ABCD")
+	feedLeft(a, "\x1b[3J\x1b[2J\x1b[H"+string(text))
+	a.finishSearch()
+	if want, _, _ := nativeFind(t, p0.Term, "ABCD", false, 0, 0); a.copy.x != int(want.x) || a.copy.y != int(want.y) || want != (matchAt{10, 390}) {
+		t.Errorf("a match after the old bytes: the search at %d,%d %q, libghostty %v", a.copy.x, a.copy.y, a.msg, want)
+	}
+
+	b := []byte(strings.Repeat("x", 500*80))
+	copy(b[382*80:], "CD")
+	p := widePane(t, 80, string(b)+"\r\n")
+	sc := newScan(p, newNeedle("ABCD"), true, 0, 404)
+	if _, found, done, _ := sc.step(); found || done || sc.next != 382 {
+		t.Fatalf("back: the first part ends at row %d", sc.next)
+	}
+	content := []byte(strings.Repeat("x", 500*80))
+	copy(content[382*80-2:], "ABxx")
+	copy(content[370*80+10:], "ABCD")                          // a real match, above in the same part
+	p.Feed(append([]byte("\x1b[3J\x1b[2J\x1b[H"), content...)) // through the pane: a new Gen
+	for {
+		m, found, done, _ := sc.step()
+		if found && m != (matchAt{10, 370}) || done {
+			t.Errorf("back after an erase: %v %v, want the match at 10,370", m, found)
+		}
+		if found || done {
+			break
+		}
+	}
+}
+
+// For a text of spaces, the cells in the middle of a long run of blank
+// cells are matches, with their real cells: from Z, n goes one cell on, and
+// N one back, also with a run of 64,000 cells and from a cursor in it.
+func TestScanFindsSpacesInLongBlankRuns(t *testing.T) {
+	for _, run := range []int{4800, 64000} {
+		p := widePane(t, 80, "Z"+strings.Repeat(" ", run)+"Y")
+		cell := func(i int) matchAt { return matchAt{int32(i % 80), int32(i / 80)} }
+		if run == 4800 { // more text before the run
+			p = widePane(t, 80, "abcdefghiZ"+strings.Repeat(" ", run)+"Y")
+			cell = func(i int) matchAt { return matchAt{int32((i + 9) % 80), int32((i + 9) / 80)} }
+		}
+		for _, text := range []string{" ", "  ", "   "} {
+			// Forward from Z, and on from each match; back from Y.
+			for _, c := range []struct {
+				back  bool
+				from  int
+				steps []int
+			}{
+				{false, 0, []int{1, 2, 3, 4}},
+				{false, run / 2, []int{run/2 + 1, run/2 + 2}},
+				{true, run + 1, []int{run + 1 - len(text), run - len(text), run - 1 - len(text)}},
+				{true, run / 2, []int{run/2 - 1, run/2 - 2}},
+			} {
+				at := c.from
+				for _, want := range c.steps {
+					from := cell(at)
+					got, _, found, _ := scanFind(p, text, c.back, int(from.x), int(from.y))
+					if !found || got != cell(want) {
+						t.Errorf("run %d, %q, back %v from %v: got %v %v, want %v", run, text, c.back, cell(at), got, found, cell(want))
+						break
+					}
+					at = want
+				}
+			}
+		}
+		if run == 4800 { // libghostty's cells are right in one page
+			for _, x := range [][3]int{{0, 1, 0}, {1, 79, 30}, {0, 40, 59}} {
+				for _, text := range []string{" y", "z "} { // one match each: correctBlank walks the run for each
+					got, gotNotice, gotFound, _ := scanFind(p, text, x[0] == 1, x[1], x[2])
+					want, notice, found := nativeFind(t, p.Term, text, x[0] == 1, x[1], x[2])
+					if got != want || gotFound != found || gotNotice != notice {
+						t.Errorf("%q from %v: got %v %v %q, want %v %v %q", text, x, got, gotFound, gotNotice, want, found, notice)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A text longer than maxScanText goes to the search of libghostty, in one
+// turn, with no scan; n and N use the list it found while the contents stay
+// the same.
+func TestSearchFindsALongTextWithLibghostty(t *testing.T) {
+	a, _ := copyApp(t)
+	text := strings.Repeat("ab", maxScanText)
+	p := widePane(t, 80, strings.Repeat("x\r\n", 100)+text+"\r\n"+strings.Repeat("x\r\n", 100)+text+"\r\n")
+	a.panes["left"] = p
+	press(a, "[")
+	a.search.text, a.search.back = text, true
+	var rows []int
+	for range 3 {
+		a.find(p, false)
+		if a.search.scan != nil {
+			t.Fatal("a scan for a long text")
+		}
+		rows = append(rows, a.copy.y)
+	}
+	second := 100 + len(text)/80 + 1 + 100
+	if rows[0] != second || rows[1] != 100 || rows[2] != second || a.msg != "search went on at the bottom" {
+		t.Errorf("rows %v, notice %q", rows, a.msg)
 	}
 }

@@ -30,6 +30,7 @@ type search struct {
 	keyed bool     // the last turn of the main loop took a key (see searchTurn)
 	nd    *needle  // the text to find, ready for a scan
 	memo  memo     // what the searches found
+	long  longFind // what the search of a long text found
 }
 
 // repeat is n (other false) or N, n times in a row.
@@ -152,10 +153,20 @@ func (a *app) find(p *pane.Pane, other bool) {
 	}
 }
 
-// startScan begins a search from the copy cursor.
+// startScan begins a search from the copy cursor. A long text needs no scan
+// (see findLong).
 func (a *app) startScan(p *pane.Pane, other bool) {
 	s, c := &a.search, a.copy
 	back := s.back != other
+	if len(s.text) > maxScanText {
+		m, found, turned, err := a.findLong(p, back, c.x, c.y)
+		if err != nil {
+			a.status("search: " + err.Error())
+			return
+		}
+		a.foundAt(p, m, found, turned, back)
+		return
+	}
 	if s.nd == nil || s.nd.text != s.text {
 		s.nd = newNeedle(s.text)
 	}
