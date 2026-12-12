@@ -113,16 +113,6 @@ func (a *app) putBackIn(w *rexapi.Window, panes []*closedPane) {
 	}
 }
 
-// windowOf returns the window with block id, or nil.
-func (a *app) windowOf(id string) *rexapi.Window {
-	for i := range a.view.Windows {
-		if w := &a.view.Windows[i]; slices.Contains(w.Blocks(), id) {
-			return w
-		}
-	}
-	return nil
-}
-
 // undone handles the answer of client.undo_close. What came back can be in
 // another session: one that the user destroyed, or whose last pane they closed.
 func (a *app) undone(sid string, err error) {

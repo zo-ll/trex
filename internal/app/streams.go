@@ -170,7 +170,7 @@ func (a *app) handlePane(m paneMsg) {
 		delete(a.snapFails, m.blockID)
 	}
 	if output {
-		a.markWindow(m.blockID, func(w *winMarks) { w.activity = true })
+		a.markWindow(m.blockID, func(w winMarks) winMarks { w.activity = true; return w })
 	}
 	if _, shown := a.placedBlock(m.blockID); shown {
 		a.dirty = true

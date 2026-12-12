@@ -49,7 +49,7 @@ func (s *sessionState) block(id string) *blockInfo {
 func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 	switch be.Name {
 	case "bell":
-		a.markWindow(be.BlockID, func(m *winMarks) { m.bell = true })
+		a.markWindow(be.BlockID, func(m winMarks) winMarks { m.bell = true; return m })
 	case "desktop_notification":
 		var n rexapi.Notification
 		if json.Unmarshal(be.Payload, &n) == nil {
@@ -154,26 +154,49 @@ func (b *blockInfo) change(id string) {
 
 // markWindow sets a mark on the window of a block, unless the window is
 // shown. It redraws only when the mark is new.
-func (a *app) markWindow(blockID string, set func(*winMarks)) {
-	for _, w := range a.view.Windows {
-		if w.WindowID == a.view.ActiveWindowID {
-			continue
-		}
-		for _, l := range w.Layers {
-			for _, lf := range l.Layout.Leaves() {
-				if lf.BlockID == blockID {
-					marks := a.shownState().marks
-					m := marks[w.WindowID]
-					set(&m)
-					if m != marks[w.WindowID] {
-						marks[w.WindowID] = m
-						a.dirty = true
-					}
-					return
-				}
+func (a *app) markWindow(blockID string, set func(winMarks) winMarks) {
+	w := a.windowOf(blockID)
+	if w == nil || w.WindowID == a.view.ActiveWindowID {
+		return
+	}
+	marks := a.shownState().marks
+	m := set(marks[w.WindowID])
+	if m != marks[w.WindowID] {
+		marks[w.WindowID] = m
+		a.dirty = true
+	}
+}
+
+// windowOf returns the window of the shown view with block id, or nil.
+// Output asks for each chunk, so it looks in an index of the view.
+func (a *app) windowOf(id string) *rexapi.Window {
+	if a.view == nil {
+		return nil
+	}
+	if a.blocksOf != a.view {
+		a.indexBlocks(a.view) // the view changed without applyView, as in tests
+	}
+	if i, ok := a.blockWindow[id]; ok && i < len(a.view.Windows) {
+		return &a.view.Windows[i]
+	}
+	return nil
+}
+
+// indexBlocks makes the index of windowOf for view v: the window of each
+// block in all its layers, floating and minimized ones too.
+func (a *app) indexBlocks(v *rexapi.View) {
+	if a.blockWindow == nil {
+		a.blockWindow = map[string]int{}
+	}
+	clear(a.blockWindow)
+	for i := range v.Windows {
+		for id := range v.Windows[i].EachBlock() {
+			if _, ok := a.blockWindow[id]; !ok {
+				a.blockWindow[id] = i
 			}
 		}
 	}
+	a.blocksOf = v
 }
 
 // trackView keeps status state for the view. It clears the marks of the
