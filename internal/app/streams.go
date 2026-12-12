@@ -85,10 +85,14 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 			return nil, err
 		}
 		mu.Lock()
-		cur = s
+		cur = s // before the message: the main loop's stop closes it
 		mu.Unlock()
-		// If ctx ended, the next read closes s.
-		send(paneMsg{blockID: blockID, worker: worker, opened: true, nonce: s.Nonce, cancel: stop})
+		if !send(paneMsg{blockID: blockID, worker: worker, opened: true, nonce: s.Nonce, cancel: stop}) {
+			// The main loop stopped this worker before it knew the stream, so
+			// it cannot close it: the worker does, and opens no other.
+			s.Close()
+			return nil, ctx.Err()
+		}
 		return s, nil
 	}
 

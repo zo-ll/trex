@@ -478,3 +478,71 @@ func TestEndFreesSnapshots(t *testing.T) {
 		}
 	})
 }
+
+// A pane that leaves while its stream opens: the server sees the stream
+// close, whether the main loop got the open message, or the worker could not
+// give it because the queue was full; and the worker opens no other stream.
+func TestLeavingPendingOpenClosesItsStream(t *testing.T) {
+	for _, full := range []bool{true, false} {
+		t.Run(fmt.Sprint("queue full ", full), func(t *testing.T) {
+			const n = 8
+			opens := make(chan string, 4*n)
+			closed := make(chan string, 4*n)
+			plans := map[string]streamPlan{"first": partialSnapshot(2<<20, 128<<10)}
+			for i := range n {
+				id := fmt.Sprint("pending", i)
+				plans[id] = func(ctx context.Context, ws *websocket.Conn) {
+					opens <- id
+					if _, _, err := ws.Read(ctx); err != nil { // the close, or the end of the connection
+						closed <- id
+					}
+				}
+			}
+			w := newWorkerApp(t, rexPeer(t, plans), 32<<10, 20*time.Second)
+			w.open("first") // it holds the budget
+			w.run(t, 5*time.Second, func() bool { used, _ := w.snaps.inUse(); return w.panes["first"] != nil && used > 32<<10 })
+			if full {
+				for len(w.dataCh) < cap(w.dataCh) {
+					w.dataCh <- paneMsg{blockID: "stale", worker: 99}
+				}
+			}
+			for i := range n {
+				w.open(fmt.Sprint("pending", i))
+			}
+			for range n {
+				select {
+				case <-opens:
+				case <-time.After(5 * time.Second):
+					t.Fatal("not all streams opened")
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+			w.closePanes(map[string]bool{"first": true}) // the pending ones leave
+			deadline := time.After(5 * time.Second)
+			for got := 0; got < n; {
+				select {
+				case <-closed:
+					got++
+				case m := <-w.dataCh:
+					w.handlePane(m)
+				case <-deadline:
+					t.Fatalf("the server saw %d of %d streams close", got, n)
+				}
+			}
+			for drain := time.After(200 * time.Millisecond); ; {
+				select {
+				case m := <-w.dataCh:
+					w.handlePane(m)
+					continue
+				case id := <-opens:
+					t.Fatalf("%s opened another stream after it left", id)
+				case <-drain:
+				}
+				break
+			}
+			if live := w.liveWorkers.Load(); live != 1 {
+				t.Errorf("%d workers run, want only the first", live)
+			}
+		})
+	}
+}
