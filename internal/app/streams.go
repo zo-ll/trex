@@ -124,7 +124,7 @@ func (a *app) handlePane(m paneMsg) {
 	current := p != nil && p.Worker == m.worker
 	if m.opened {
 		if !pendingHere && !current {
-			m.cancel() // its block left the view: close the new stream
+			stopLater(m.cancel) // its block left the view, or its worker is stale
 			return
 		}
 		delete(a.opening, m.blockID)
@@ -164,7 +164,10 @@ func (a *app) handlePane(m paneMsg) {
 	wasReady := p.Ready()
 	output, err := p.Feed(m.data)
 	if err != nil {
-		a.status("snapshot: " + err.Error())
+		a.snapshotFailed(m.blockID, p)
+	}
+	if !wasReady && p.Ready() {
+		delete(a.snapFails, m.blockID)
 	}
 	if output {
 		a.markWindow(m.blockID, func(w *winMarks) { w.activity = true })

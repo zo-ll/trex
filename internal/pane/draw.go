@@ -273,6 +273,11 @@ func (d *Renderer) readCell(x int, v uint64) (c cell, err error) {
 
 // Draw draws pane p at r. For the focused pane, it sets cur to its cursor.
 func (d *Renderer) Draw(f *screen.Frame, p *Pane, r layout.Rect, focused bool, cur *screen.Cursor) {
+	if p.failed != nil {
+		msg := []rune("snapshot failed: " + p.failed.Error())
+		f.Text(r.X, r.Y, string(msg[:min(len(msg), max(r.W, 0))]), "\x1b[2m")
+		return
+	}
 	if !p.Ready() {
 		f.Text(r.X, r.Y, "connecting…", "\x1b[2m")
 		return

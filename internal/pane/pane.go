@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/zo-ll/tide/screen"
@@ -20,6 +22,8 @@ type Pane struct {
 	marker  []byte // "\x1b_rex1;<nonce>;"
 
 	Snap    []byte // snapshot bytes until the snapshot is complete
+	snapOff int    // where the next record of Snap starts; 0 before the header
+	failed  error  // the snapshot cannot be used; the pane takes no more data
 	Term    *libghostty.Terminal
 	rs      *libghostty.RenderState
 	rows    [][]screen.Cell // the screen as of the last update
@@ -110,57 +114,101 @@ func (p *Pane) Close() {
 	}
 }
 
-// snapshotEnd walks the GHOSTSNP record stream and returns the offset of the
-// first byte after the FINISH record, or -1 if the snapshot is incomplete.
-// Layout: "GHOSTSNP", u16 version, then records of u16 tag, u32 length,
-// u32 CRC32C and the payload. FINISH has tag 6.
-func snapshotEnd(b []byte) int {
-	const finish = 6
-	if len(b) < 10 {
-		return -1
+// snapLimit is the most snapshot bytes a pane collects. A full Rex
+// scrollback with a different color in each cell gave a snapshot of 26 MiB;
+// the limit leaves room for more, and keeps a snapshot that does not end from
+// taking all memory.
+var snapLimit = 256 << 20 // a variable for tests
+
+// snapMagic starts each snapshot. A u16 version follows it, then records of
+// u16 tag, u32 length, u32 CRC32C and the payload. FINISH has tag 6.
+const snapMagic = "GHOSTSNP"
+
+// collect adds data to the snapshot and returns the offset of the first byte
+// after its FINISH record, or -1 while the snapshot is incomplete. Each
+// record is read once, also when it comes in many chunks. Only the snapshot
+// counts for snapLimit, not the live output after FINISH in the same chunk.
+// While the snapshot is incomplete, Snap holds less than snapLimit.
+func (p *Pane) collect(data []byte) (int, error) {
+	const finish, head = 6, 10
+	p.Snap = append(p.Snap, data...)
+	b := p.Snap
+	if p.snapOff == 0 {
+		n := min(len(b), len(snapMagic))
+		if string(b[:n]) != snapMagic[:n] {
+			return -1, errors.New("stream does not start with a snapshot")
+		}
+		if len(b) < head {
+			return -1, nil
+		}
+		p.snapOff = head
 	}
-	off := 10
-	for off+10 <= len(b) {
-		tag := binary.LittleEndian.Uint16(b[off:])
-		n := int(binary.LittleEndian.Uint32(b[off+2:]))
-		end := off + 10 + n
+	for {
+		if p.snapOff+head > snapLimit {
+			return -1, errTooLarge()
+		}
+		if p.snapOff+head > len(b) {
+			return -1, nil
+		}
+		tag := binary.LittleEndian.Uint16(b[p.snapOff:])
+		n := int(binary.LittleEndian.Uint32(b[p.snapOff+2:]))
+		if n > snapLimit-p.snapOff-head {
+			return -1, errTooLarge()
+		}
+		end := p.snapOff + head + n
 		if end > len(b) {
-			return -1
+			return -1, nil
 		}
 		if tag == finish {
-			return end
+			return end, nil
 		}
-		off = end
+		p.snapOff = end
 	}
-	return -1
+}
+
+// errTooLarge is the error for a snapshot larger than snapLimit.
+func errTooLarge() error { return fmt.Errorf("snapshot larger than %d MiB", snapLimit>>20) }
+
+// Failed returns why the pane cannot use its snapshot, or nil.
+func (p *Pane) Failed() error { return p.failed }
+
+// fail records that the snapshot cannot be used, and frees it.
+func (p *Pane) fail(err error) error {
+	p.failed, p.Snap, p.snapOff = err, nil, 0
+	return err
 }
 
 // Feed passes stream bytes to the pane: the snapshot first, then live
 // output. output reports program output after the snapshot, not counting
-// Rex's own messages, such as a resize.
+// Rex's own messages, such as a resize. After an error, the pane drops all
+// data: its stream cannot be used, and only a new stream brings a snapshot.
 func (p *Pane) Feed(data []byte) (output bool, err error) {
 	p.compress.fed += len(data)
+	if p.failed != nil {
+		return false, nil
+	}
 	live := p.Ready()
 	if !live {
-		p.Snap = append(p.Snap, data...)
-		end := snapshotEnd(p.Snap)
+		end, err := p.collect(data)
+		if err != nil {
+			return false, p.fail(err)
+		}
 		if end < 0 {
 			return false, nil
 		}
 		d, err := libghostty.NewSnapshotDecoderBytes(p.Snap[:end])
 		if err != nil {
-			return false, err
+			return false, p.fail(err)
 		}
 		_ = d.SetCompressHistory(true) // only saves memory, see compress.go
 		term, err := d.Decode()
 		d.Close()
 		if err != nil {
-			return false, err
+			return false, p.fail(err)
 		}
 		p.SetTerminal(term)
-		rest := append([]byte(nil), p.Snap[end:]...)
-		p.Snap = nil
-		data = rest
+		data = append([]byte(nil), p.Snap[end:]...)
+		p.Snap, p.snapOff = nil, 0
 	}
 	return p.write(data) > 0 && live, nil
 }
