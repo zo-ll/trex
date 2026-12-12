@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/zo-ll/tide/text"
 	"github.com/zo-ll/trex/internal/rexapi"
 	"github.com/zo-ll/trex/internal/session"
 )
@@ -87,7 +88,12 @@ func (a *app) forgetNotified(now time.Time) {
 // notifiedIn reports whether a program in window w sent a notification that the
 // user did not see yet.
 func (a *app) notifiedIn(w *rexapi.Window) bool {
-	return slices.ContainsFunc(w.Blocks(), func(id string) bool { return !a.notified[id].IsZero() })
+	for id := range w.EachBlock() {
+		if !a.notified[id].IsZero() {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionNotified is notifiedIn for all windows of session sid.
@@ -163,6 +169,24 @@ func (a *app) checkNews() {
 	if !slices.Equal(a.otherNews(), a.drawnNews) {
 		a.dirty = true
 	}
+}
+
+// newsWidth is piecesWidth(a.newsPieces(names)), without the pieces.
+func (a *app) newsWidth(names bool) int {
+	w := 0
+	for _, n := range a.drawnNews {
+		w += 2 + text.DisplayWidth(newsMarks[n.state].text)
+		switch {
+		case names:
+			w += 1 + text.DisplayWidth(plain(n.label, 24))
+		case len(a.drawnNews) > 1:
+			w += 1 + numWidth(len(a.drawnNews)) - 2 // " 3": a space and the digits
+		}
+		if !names {
+			break
+		}
+	}
+	return w
 }
 
 // newsPieces returns the news for the right end of the status line. Without

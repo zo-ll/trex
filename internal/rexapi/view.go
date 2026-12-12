@@ -1,5 +1,7 @@
 package rexapi
 
+import "iter"
+
 // View is the result of session.view: a session's windows and layouts.
 type View struct {
 	Revision       int64    `json:"revision"`
@@ -121,6 +123,32 @@ func (w *Window) Owner(blockID string) string {
 		}
 	}
 	return ""
+}
+
+// EachBlock yields the IDs of the blocks in all layers of the window, in the
+// order of Blocks, without a list.
+func (w *Window) EachBlock() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, l := range w.Layers {
+			if !l.Layout.eachBlock(yield) {
+				return
+			}
+		}
+	}
+}
+
+// eachBlock yields the blocks of the layout under n. It reports whether
+// yield wants more.
+func (n *Node) eachBlock(yield func(string) bool) bool {
+	switch {
+	case n == nil:
+		return true
+	case n.Split != nil:
+		return n.Split.Before.eachBlock(yield) && n.Split.After.eachBlock(yield)
+	case n.BlockID == "":
+		return true
+	}
+	return yield(n.BlockID)
 }
 
 // Blocks returns the IDs of the blocks in all layers of the window.
