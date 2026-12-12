@@ -63,6 +63,10 @@ type app struct {
 	drawnNews []news    // of the other sessions, as the status line shows it
 	barSpots  []barSpot // where the status line takes a click
 	bar       statusBar // the status line of the last frame
+	// blockWindow holds the index of the window of each block of the view
+	// blocksOf, which is a.view after a view comes. See windowOf.
+	blockWindow map[string]int
+	blocksOf    *rexapi.View
 
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout
