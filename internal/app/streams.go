@@ -124,7 +124,7 @@ func (a *app) handlePane(m paneMsg) {
 	current := p != nil && p.Worker == m.worker
 	if m.opened {
 		if !pendingHere && !current {
-			m.cancel() // its block left the view: close the new stream
+			stopLater(m.cancel) // its block left the view, or its worker is stale
 			return
 		}
 		delete(a.opening, m.blockID)
@@ -139,9 +139,6 @@ func (a *app) handlePane(m paneMsg) {
 		return
 	}
 	if m.err != nil {
-		if current && p.Failed() != nil {
-			return // the end of a stream that trex stopped; a retry follows
-		}
 		if current {
 			// The stream ended for good. If the block is still there, the
 			// next view opens its pane again.

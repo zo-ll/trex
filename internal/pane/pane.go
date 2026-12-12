@@ -126,12 +126,11 @@ const snapMagic = "GHOSTSNP"
 
 // collect adds data to the snapshot and returns the offset of the first byte
 // after its FINISH record, or -1 while the snapshot is incomplete. Each
-// record is read once, also when it comes in many chunks.
+// record is read once, also when it comes in many chunks. Only the snapshot
+// counts for snapLimit, not the live output after FINISH in the same chunk.
+// While the snapshot is incomplete, Snap holds less than snapLimit.
 func (p *Pane) collect(data []byte) (int, error) {
 	const finish, head = 6, 10
-	if len(p.Snap)+len(data) > snapLimit {
-		return -1, fmt.Errorf("snapshot larger than %d MiB", snapLimit>>20)
-	}
 	p.Snap = append(p.Snap, data...)
 	b := p.Snap
 	if p.snapOff == 0 {
@@ -144,11 +143,17 @@ func (p *Pane) collect(data []byte) (int, error) {
 		}
 		p.snapOff = head
 	}
-	for p.snapOff+head <= len(b) {
+	for {
+		if p.snapOff+head > snapLimit {
+			return -1, errTooLarge()
+		}
+		if p.snapOff+head > len(b) {
+			return -1, nil
+		}
 		tag := binary.LittleEndian.Uint16(b[p.snapOff:])
 		n := int(binary.LittleEndian.Uint32(b[p.snapOff+2:]))
 		if n > snapLimit-p.snapOff-head {
-			return -1, fmt.Errorf("snapshot record of %d bytes", n)
+			return -1, errTooLarge()
 		}
 		end := p.snapOff + head + n
 		if end > len(b) {
@@ -159,8 +164,10 @@ func (p *Pane) collect(data []byte) (int, error) {
 		}
 		p.snapOff = end
 	}
-	return -1, nil
 }
+
+// errTooLarge is the error for a snapshot larger than snapLimit.
+func errTooLarge() error { return fmt.Errorf("snapshot larger than %d MiB", snapLimit>>20) }
 
 // Failed returns why the pane cannot use its snapshot, or nil.
 func (p *Pane) Failed() error { return p.failed }

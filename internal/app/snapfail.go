@@ -15,13 +15,19 @@ const (
 	snapWait    = time.Second
 )
 
+// noWorker is the worker of a pane that no worker feeds. Worker IDs start at 1.
+const noWorker = -1
+
 // snapshotFailed stops the stream of pane p, whose snapshot cannot be used,
 // and opens a new one later. The failed pane stays in place until then, so
 // that a new view does not open a stream at once. After snapRetries it stays
 // until its block leaves the view.
 func (a *app) snapshotFailed(id string, p *pane.Pane) {
+	// From now on, all messages of the worker are stale: its queued data, its
+	// end, and a new stream that it opened before it saw the cancel.
+	p.Worker = noWorker
 	if p.Cancel != nil {
-		p.Cancel() // the worker stops; its queued messages are dropped
+		stopLater(p.Cancel)
 		p.Cancel = nil
 	}
 	if a.snapFails == nil {
@@ -58,3 +64,7 @@ func (a *app) after(d time.Duration, f func()) {
 		}
 	})
 }
+
+// stopLater stops a stream worker without a wait in the main loop: the close
+// of its stream waits for the server's answer, up to a second.
+func stopLater(stop func()) { go stop() }

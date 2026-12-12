@@ -14,12 +14,13 @@ import (
 // decoder refuses.
 var badSnap = []byte("GHOSTSNP\x01\x00\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00")
 
-// snapApp has two panes; "left" waits for its snapshot from worker 1, whose
-// cancellations it counts. The timers of after wait in waits.
+// snapApp has two panes; "left" waits for its snapshot from worker 1. The
+// workers it connects send their ID to stopped when trex stops them. The
+// timers of after wait in waits.
 type snapApp struct {
 	*app
 	log     *[]sent
-	cancels int
+	stopped chan int
 	waits   []time.Duration
 	then    []func()
 }
@@ -27,7 +28,7 @@ type snapApp struct {
 func newSnapApp(t *testing.T) *snapApp {
 	t.Helper()
 	a, log := testApp(t, twoPanes(), "left")
-	s := &snapApp{app: a, log: log}
+	s := &snapApp{app: a, log: log, stopped: make(chan int, 16)}
 	a.afterHook = func(d time.Duration, f func()) {
 		s.waits = append(s.waits, d)
 		s.then = append(s.then, f)
@@ -39,7 +40,17 @@ func newSnapApp(t *testing.T) *snapApp {
 // connect gives "left" the new stream of worker w, as handlePane does.
 func (s *snapApp) connect(w int) {
 	s.opening["left"] = pendingOpen{worker: w, cancel: func() {}}
-	s.handlePane(paneMsg{blockID: "left", worker: w, opened: true, nonce: 1, cancel: func() { s.cancels++ }})
+	s.handlePane(paneMsg{blockID: "left", worker: w, opened: true, nonce: 1, cancel: func() { s.stopped <- w }})
+}
+
+// stop returns the worker that trex stops next, or 0 after a second.
+func (s *snapApp) stop() int {
+	select {
+	case w := <-s.stopped:
+		return w
+	case <-time.After(time.Second):
+		return 0
+	}
 }
 
 // fire runs the oldest timer.
@@ -55,8 +66,8 @@ func TestFailedSnapshotStopsTheStream(t *testing.T) {
 	s := newSnapApp(t)
 	p := s.panes["left"]
 	s.handlePane(paneMsg{blockID: "left", worker: 1, data: badSnap})
-	if s.cancels != 1 {
-		t.Errorf("stream cancelled %d times, want 1", s.cancels)
+	if w := s.stop(); w != 1 {
+		t.Errorf("worker %d stopped, want 1", w)
 	}
 	if p.Failed() == nil || s.msg == "" {
 		t.Errorf("failure %v, status %q", p.Failed(), s.msg)
@@ -198,5 +209,28 @@ func TestAfter(t *testing.T) {
 	(<-a.laterCh)()
 	if !ran {
 		t.Error("the work did not come to the main loop")
+	}
+}
+
+// A new stream that the failed worker opened before it saw the cancel is
+// stale: trex closes it, keeps the failed pane, and the retry still comes.
+func TestStaleOpenAfterFailedSnapshot(t *testing.T) {
+	s := newSnapApp(t)
+	failed := s.panes["left"]
+	s.handlePane(paneMsg{blockID: "left", worker: 1, data: badSnap})
+	s.stop()
+	s.handlePane(paneMsg{blockID: "left", worker: 1, opened: true, nonce: 2, cancel: func() { s.stopped <- 1 }})
+	if w := s.stop(); w != 1 {
+		t.Error("the stale stream was not closed")
+	}
+	s.handlePane(paneMsg{blockID: "left", worker: 1, data: []byte("live output")})
+	s.handlePane(paneMsg{blockID: "left", worker: 1, err: errors.New("context canceled")})
+	if s.panes["left"] != failed {
+		t.Fatal("a stale message replaced or removed the failed pane")
+	}
+	*s.log = nil
+	s.fire()
+	if n := count(*s.log, "data.connect"); n != 1 {
+		t.Errorf("the retry opened %d streams, want 1", n)
 	}
 }

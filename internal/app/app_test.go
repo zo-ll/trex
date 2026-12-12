@@ -128,9 +128,11 @@ func TestPendingOpenCancelledWhenBlockLeaves(t *testing.T) {
 	}
 
 	// The stream opens anyway, just after the cancel.
-	streamClosed := false
-	a.handlePane(paneMsg{blockID: "right", worker: 7, opened: true, cancel: func() { streamClosed = true }})
-	if !streamClosed {
+	streamClosed := make(chan struct{})
+	a.handlePane(paneMsg{blockID: "right", worker: 7, opened: true, cancel: func() { close(streamClosed) }})
+	select {
+	case <-streamClosed: // off the main loop: the close can wait for the server
+	case <-time.After(time.Second):
 		t.Error("late stream of a removed block was not closed")
 	}
 	if _, ok := a.panes["right"]; ok {

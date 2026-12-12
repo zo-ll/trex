@@ -125,3 +125,35 @@ func TestFailedSnapshotDropsData(t *testing.T) {
 		t.Errorf("keeps %d bytes (capacity %d), ready %v", len(p.Snap), cap(p.Snap), p.Ready())
 	}
 }
+
+// Only the snapshot counts for the limit: live output after FINISH in the
+// same message does not, and reaches the terminal once. A snapshot one byte
+// over the limit fails.
+func TestSnapshotLimitEndsAtFinish(t *testing.T) {
+	defer func(n int) { snapLimit = n }(snapLimit)
+	snap := helloSnap(t)
+	data := append(snap, "live\r\n"...)
+	snapLimit = len(snap)
+	for name, cut := range map[string]int{"apart": len(snap), "together": len(data), "split": 5} {
+		p := New("b", 1, nil)
+		if _, err := p.Feed(data[:cut]); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := p.Feed(data[cut:]); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !p.Ready() {
+			t.Fatalf("%s: no terminal", name)
+		}
+		if n := strings.Count(screenText(t, p), "live"); n != 1 {
+			t.Errorf("%s: the live output is on the screen %d times", name, n)
+		}
+		p.Close()
+	}
+	snapLimit = len(snap) - 1
+	p := New("b", 1, nil)
+	defer p.Close()
+	if _, err := p.Feed(data); err == nil || p.Ready() {
+		t.Error("a snapshot over the limit works")
+	}
+}
