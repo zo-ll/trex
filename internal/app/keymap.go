@@ -25,22 +25,39 @@ func (a *app) bindKey(k input.Key) bool {
 	if len(keys) > 1 {
 		a.dirty = true
 	}
-	if a.bindInModes(keys) {
+	t := typedKeys(keys)
+	if a.bindInModes(t) {
 		return true
 	}
-	if b := a.findBinding("", keys); b != nil {
+	if b := a.findBinding("", t); b != nil {
 		a.runBinding(b, keys)
 		return true
 	}
 	return len(keys) > 1 // a key that no sequence continues ends it, and goes nowhere
 }
 
+// keySeq is a sequence of typed keys, with the spellings of each key. One
+// lookup of the keys reads the spellings once, for all bindings that it
+// tries.
+type keySeq struct {
+	keys      []input.Key
+	spellings [][]string
+}
+
+func typedKeys(keys []input.Key) keySeq {
+	t := keySeq{keys: keys, spellings: make([][]string, len(keys))}
+	for i, k := range keys {
+		t.spellings[i] = rexinput.Spellings(k)
+	}
+	return t
+}
+
 // findBinding returns the binding of a mode, or outside every mode for "", that
 // decides about the typed keys: they are its keys, or the first of them.
-func (a *app) findBinding(mode string, keys []input.Key) *rexapi.Binding {
+func (a *app) findBinding(mode string, t keySeq) *rexapi.Binding {
 	for i := range a.bindings {
 		b := &a.bindings[i]
-		if b.Mode == mode && len(b.Keys) >= len(keys) && startsWith(b.Keys, keys) && a.canPerform(b.Action) {
+		if b.Mode == mode && t.prefixOf(b.Keys) && a.canPerform(b.Action) {
 			return b
 		}
 	}
@@ -57,10 +74,13 @@ func (a *app) runBinding(b *rexapi.Binding, keys []input.Key) {
 	a.perform(*b, keys)
 }
 
-// startsWith reports whether the binding keys start with the typed keys.
-func startsWith(bound []string, typed []input.Key) bool {
-	for i, k := range typed {
-		if !slices.Contains(rexinput.Spellings(k), bound[i]) {
+// prefixOf reports whether the bound keys start with the typed keys.
+func (t keySeq) prefixOf(bound []string) bool {
+	if len(bound) < len(t.keys) {
+		return false
+	}
+	for i, spellings := range t.spellings {
+		if !slices.Contains(spellings, bound[i]) {
 			return false
 		}
 	}

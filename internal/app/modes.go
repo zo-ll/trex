@@ -60,10 +60,11 @@ func (a *app) exclusive() bool {
 
 // bindInModes gives the typed keys to the active modes, the last one first. It
 // reports whether one of them took the keys.
-func (a *app) bindInModes(keys []input.Key) bool {
+func (a *app) bindInModes(t keySeq) bool {
+	keys := t.keys
 	for i := len(a.modes) - 1; i >= 0; i-- {
 		m := a.modes[i]
-		if b := a.findBinding(m.name, keys); b != nil {
+		if b := a.findBinding(m.name, t); b != nil {
 			// client.mode.exit leaves this mode by itself, if it is the last one.
 			exits := b.Action == "client.mode.exit" && i == len(a.modes)-1
 			if m.once && len(b.Keys) == len(keys) && !exits {
@@ -79,7 +80,7 @@ func (a *app) bindInModes(keys []input.Key) bool {
 		}
 		info := a.modeInfo[m.name]
 		for _, b := range info.Blocked {
-			if len(b) >= len(keys) && startsWith(b, keys) {
+			if t.prefixOf(b) {
 				if len(b) > len(keys) { // wait for the rest, as for a binding
 					a.pending = keys
 					a.dirty = true

@@ -32,7 +32,7 @@ func (a *app) passKeys(on bool) {
 // passKey gives a key to the pane, unless it is bound to client.pass_keys.
 func (a *app) passKey(k input.Key) {
 	keys := []input.Key{k}
-	if b := a.findBinding("", keys); b != nil && b.Action == "client.pass_keys" && len(b.Keys) == 1 {
+	if b := a.findBinding("", typedKeys(keys)); b != nil && b.Action == "client.pass_keys" && len(b.Keys) == 1 {
 		a.perform(*b, keys)
 		return
 	}
