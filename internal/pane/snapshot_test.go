@@ -2,6 +2,7 @@ package pane
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -155,5 +156,63 @@ func TestSnapshotLimitEndsAtFinish(t *testing.T) {
 	defer p.Close()
 	if _, err := p.Feed(data); err == nil || p.Ready() {
 		t.Error("a snapshot over the limit works")
+	}
+}
+
+// The collector reserves each growth of its memory before it makes it, holds
+// no more than the end of the record that it collects, and gives the same
+// snapshot as a pane that collects it itself.
+func TestCollector(t *testing.T) {
+	snap := helloSnap(t)
+	data := append(snap, "live\r\n"...)
+	for _, size := range []int{1, 7, 100, len(data)} {
+		var c Collector
+		reserved, end := 0, -1
+		for rest := data; len(rest) > 0 && end < 0; {
+			n := min(size, len(rest))
+			var err error
+			if end, err = c.Add(rest[:n], func(n int) error { reserved += n; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			rest = rest[n:]
+		}
+		if end != len(snap) {
+			t.Fatalf("chunks of %d: end %d, want %d", size, end, len(snap))
+		}
+		if reserved != c.Held() || c.Held() > 2*len(c.Bytes())+64 {
+			t.Errorf("chunks of %d: reserved %d, holds %d for %d bytes", size, reserved, c.Held(), len(c.Bytes()))
+		}
+		p := New("b", 1, nil)
+		if _, err := p.Feed(c.Bytes()); err != nil || !p.Ready() {
+			t.Fatalf("chunks of %d: %v", size, err)
+		}
+		if p.Snap != nil {
+			t.Errorf("chunks of %d: the pane keeps the snapshot", size)
+		}
+		p.Close()
+	}
+}
+
+// A record that does not come in full makes the buffer grow only to its end;
+// a reserve that fails stops the collector.
+func TestCollectorBounds(t *testing.T) {
+	head := append([]byte("GHOSTSNP\x01\x00"), record(1, 1000)[:10]...) // a record of 1000 bytes
+	var c Collector
+	reserve := func(int) error { return nil }
+	if _, err := c.Add(head, reserve); err != nil {
+		t.Fatal(err)
+	}
+	for range 50 {
+		if _, err := c.Add(make([]byte, 10), reserve); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.Held() > 20+1000 {
+		t.Errorf("holds %d bytes for a record that ends at %d", c.Held(), 20+1000)
+	}
+	stop := errors.New("no memory")
+	var d Collector
+	if _, err := d.Add(head, func(int) error { return stop }); err != stop || d.Held() != 0 {
+		t.Errorf("got %v, holds %d", err, d.Held())
 	}
 }

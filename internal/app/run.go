@@ -80,6 +80,7 @@ func Run(sock, label string) error {
 		colors:   map[int]input.Color{},
 		themed:   map[string]bool{},
 		dataCh:   make(chan paneMsg, 256),
+		snaps:    newSnapBudget(snapBudgetBytes),
 		viewCh:   make(chan *rexapi.View, 4),
 		laterCh:  make(chan func()),
 		quitting: make(chan struct{}),

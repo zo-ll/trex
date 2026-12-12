@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -26,6 +27,8 @@ type paneMsg struct {
 	cancel  func()
 	data    []byte
 	err     error
+	snapErr error  // the worker could not collect the snapshot of its stream
+	release func() // frees the snapshot budget of data, once handled
 }
 
 // openPane starts a stream worker for a block of the session that trex
@@ -84,10 +87,17 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 	// until the control connection is back.
 	s, err := reopen(ctx, open)
 	for err == nil {
-		var b []byte
-		if b, err = s.Read(ctx); err == nil {
-			a.dataCh <- paneMsg{blockID: blockID, worker: worker, data: b}
-			continue
+		var snapErr *snapshotError
+		if err = a.collectSnapshot(ctx, s, blockID, worker); errors.As(err, &snapErr) {
+			// The main loop stops this worker, and tries again with another.
+			a.dataCh <- paneMsg{blockID: blockID, worker: worker, snapErr: snapErr.err}
+			break
+		}
+		for err == nil {
+			var b []byte
+			if b, err = s.Read(ctx); err == nil {
+				a.dataCh <- paneMsg{blockID: blockID, worker: worker, data: b}
+			}
 		}
 		if ctx.Err() != nil || rexapi.Final(err) {
 			break
@@ -96,6 +106,58 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 	}
 	cancel()
 	a.dataCh <- paneMsg{blockID: blockID, worker: worker, err: err}
+}
+
+// snapStall is how long the snapshot at the start of a stream can make no
+// progress: then trex stops the stream and tries again. A live terminal can be
+// quiet as long as it likes.
+const snapStall = 15 * time.Second
+
+// snapshotError is a snapshot that a worker cannot collect: it does not come,
+// it is not one, or it is too large.
+type snapshotError struct{ err error }
+
+func (e *snapshotError) Error() string { return e.err.Error() }
+
+// collectSnapshot reads the snapshot at the start of stream s with the memory
+// that the snapshot budget gives, and hands it to the main loop, with the live
+// output that came with its end. The main loop frees the memory when it has
+// the snapshot in a terminal. A snapshot that makes no progress for snapStall,
+// also before its first byte, gives a snapshotError, as one that is not valid.
+func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID string, worker int) error {
+	stall := a.snapStall
+	if stall == 0 {
+		stall = snapStall
+	}
+	h := a.snaps.begin(blockID)
+	defer func() { a.snaps.end(h) }() // nil once the main loop has it
+	var c pane.Collector
+	reserve := func(n int) error { return a.snaps.reserve(ctx, h, n) }
+	for {
+		rctx, cancel := context.WithTimeout(ctx, stall)
+		b, err := s.Read(rctx)
+		stalled := rctx.Err() == context.DeadlineExceeded
+		cancel()
+		switch {
+		case err == nil:
+		case stalled && ctx.Err() == nil:
+			return &snapshotError{fmt.Errorf("no progress for %v", stall)}
+		default:
+			return err
+		}
+		end, err := c.Add(b, reserve)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			return &snapshotError{err}
+		case end >= 0:
+			held := h
+			h = nil
+			a.dataCh <- paneMsg{blockID: blockID, worker: worker, data: c.Bytes(), release: func() { a.snaps.end(held) }}
+			return nil
+		}
+	}
 }
 
 // reopen retries open until it works, the block is gone (404), or ctx ends.
@@ -118,6 +180,9 @@ func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.S
 }
 
 func (a *app) handlePane(m paneMsg) {
+	if m.release != nil {
+		defer m.release() // after Feed: the snapshot is in the terminal, or gone
+	}
 	po, pending := a.opening[m.blockID]
 	pendingHere := pending && po.worker == m.worker
 	p := a.panes[m.blockID]
@@ -158,6 +223,11 @@ func (a *app) handlePane(m paneMsg) {
 	}
 	if !current {
 		return // data from a cancelled worker
+	}
+	if m.snapErr != nil {
+		p.FailSnapshot(m.snapErr)
+		a.snapshotFailed(m.blockID, p)
+		return
 	}
 	// Every block streams, but only a placed pane, a new mark or a notice
 	// changes the screen; output in hidden panes must not redraw it.

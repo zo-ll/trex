@@ -18,10 +18,16 @@ func (a *app) relayout() {
 	if w == nil {
 		a.layout = nil
 		a.releaseHidden(before)
+		a.snaps.setVisible(nil)
 		return
 	}
 	a.layout, a.boxes = layout.Place(w, W, H)
 	a.releaseHidden(before)
+	shown := make(map[string]bool, len(a.layout))
+	for _, pl := range a.layout {
+		shown[pl.BlockID] = true
+	}
+	a.snaps.setVisible(shown) // their snapshots come first
 	opened := a.openedHere(w.WindowID, before)
 	var claim []string
 	for _, pl := range a.layout {

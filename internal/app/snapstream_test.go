@@ -1,0 +1,333 @@
+package app
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/zo-ll/trex/internal/pane"
+	"github.com/zo-ll/trex/internal/rexapi"
+	"go.mitchellh.com/libghostty"
+)
+
+// streamPlan is what the fake server sends on the stream of a block, after
+// the welcome. It stops when ctx ends.
+type streamPlan func(ctx context.Context, ws *websocket.Conn)
+
+// rexPeer is a fake Rex server on a Unix socket. data.connect gives each block
+// a ticket of its own, so the stream of each block follows its plan.
+func rexPeer(t *testing.T, plans map[string]streamPlan) string {
+	t.Helper()
+	var mu sync.Mutex
+	tickets := map[string]string{} // block by ticket
+	done := make(chan struct{})
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"rex.control.v1", "rex.data.terminal.v1"}})
+		if err != nil {
+			return
+		}
+		defer ws.CloseNow()
+		ws.SetReadLimit(1 << 20)
+		ctx := r.Context()
+		_, first, err := ws.Read(ctx)
+		if err != nil {
+			return
+		}
+		if r.URL.Path == "/api/control" {
+			ws.Write(ctx, websocket.MessageText, []byte(`{"type":"welcome","protocol":"rex.control.v1"}`))
+			for {
+				_, b, err := ws.Read(ctx)
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID      string `json:"id"`
+					Payload struct {
+						BlockID string `json:"block_id"`
+					} `json:"payload"`
+				}
+				json.Unmarshal(b, &req)
+				var tb [16]byte
+				copy(tb[:], req.Payload.BlockID)
+				ticket := base64.RawURLEncoding.EncodeToString(tb[:])
+				mu.Lock()
+				tickets[ticket] = req.Payload.BlockID
+				mu.Unlock()
+				ws.Write(ctx, websocket.MessageText, fmt.Appendf(nil, `{"type":"response","id":%q,"payload":{"ticket":%q}}`, req.ID, ticket))
+			}
+		}
+		mu.Lock()
+		block := tickets[base64.RawURLEncoding.EncodeToString(first[1:])]
+		mu.Unlock()
+		welcome := make([]byte, 32)
+		welcome[0] = 0x81
+		binary.LittleEndian.PutUint64(welcome[24:], 1) // the nonce of the pane markers
+		ws.Write(ctx, websocket.MessageBinary, welcome)
+		pctx, cancel := context.WithCancel(ctx)
+		go func() { <-done; cancel() }()
+		if plan := plans[block]; plan != nil {
+			plan(pctx, ws)
+		}
+		<-pctx.Done()
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { close(done); srv.Close() })
+	return sock
+}
+
+// partialSnapshot sends a snapshot header and a record of declared bytes, of
+// which it sends sent in parts of 64 KiB, and then nothing.
+func partialSnapshot(declared, sent int) streamPlan {
+	return func(ctx context.Context, ws *websocket.Conn) {
+		head := make([]byte, 20)
+		copy(head, "GHOSTSNP")
+		binary.LittleEndian.PutUint16(head[8:], 1)
+		binary.LittleEndian.PutUint16(head[10:], 1)
+		binary.LittleEndian.PutUint32(head[12:], uint32(declared))
+		if ws.Write(ctx, websocket.MessageBinary, head) != nil {
+			return
+		}
+		chunk := make([]byte, 64<<10)
+		for n := 0; n < sent; n += len(chunk) {
+			if ws.Write(ctx, websocket.MessageBinary, chunk[:min(len(chunk), sent-n)]) != nil {
+				return
+			}
+		}
+	}
+}
+
+// healthySnapshot sends the snapshot of hello.snap and live output after it.
+func healthySnapshot(t *testing.T) streamPlan {
+	snap, err := os.ReadFile("../pane/testdata/hello.snap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(ctx context.Context, ws *websocket.Conn) {
+		ws.Write(ctx, websocket.MessageBinary, append(snap, "live\r\n"...))
+	}
+}
+
+// workerApp is an app whose workers read from the fake server at sock, with a
+// snapshot budget of budget bytes and a stall time of stall.
+type workerApp struct {
+	*app
+	waits []time.Duration // of the retries that snapshotFailed asks for
+	ended map[string]bool // the blocks whose worker sent its end
+}
+
+func newWorkerApp(t *testing.T, sock string, budget int, stall time.Duration) *workerApp {
+	t.Helper()
+	a, _ := testApp(t, twoPanes(), "left")
+	w := &workerApp{app: a, ended: map[string]bool{}}
+	a.afterHook = func(d time.Duration, _ func()) { w.waits = append(w.waits, d) }
+	a.snaps, a.snapStall = newSnapBudget(budget), stall
+	a.dataCh = make(chan paneMsg, 256)
+	var err error
+	if a.c, err = rexapi.Dial(a.ctx, sock, "test", "0", ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.c.Close() })
+	return w
+}
+
+// open starts the worker of block, as openPane does.
+func (w *workerApp) open(block string) {
+	ctx, cancel := context.WithCancel(w.ctx)
+	w.workers++
+	w.opening[block] = pendingOpen{worker: w.workers, cancel: cancel}
+	go w.streamPane(ctx, cancel, w.sid, block, w.workers)
+}
+
+// run gives the messages of the workers to the main loop until done reports
+// true, and fails after limit.
+func (w *workerApp) run(t *testing.T, limit time.Duration, done func() bool) {
+	t.Helper()
+	deadline := time.After(limit)
+	for !done() {
+		select {
+		case m := <-w.dataCh:
+			if m.err != nil {
+				w.ended[m.blockID] = true
+			}
+			w.handlePane(m)
+		case <-deadline:
+			used, n := w.snaps.inUse()
+			t.Fatalf("not done after %v: %d bytes in %d collections, panes %v", limit, used, n, w.panes)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (w *workerApp) failed(block string) bool {
+	p := w.panes[block]
+	return p != nil && p.Failed() != nil
+}
+
+func (w *workerApp) ready(block string) bool {
+	p := w.panes[block]
+	return p != nil && p.Ready()
+}
+
+// A snapshot that makes no progress fails after the stall time, also before
+// its first byte, as a snapshot that is not valid: trex tries again later,
+// and its memory is free.
+func TestStalledSnapshotFails(t *testing.T) {
+	sock := rexPeer(t, map[string]streamPlan{
+		"silent":  func(context.Context, *websocket.Conn) {},
+		"partial": partialSnapshot(4<<20, 512<<10),
+	})
+	w := newWorkerApp(t, sock, 1<<20, 100*time.Millisecond)
+	w.open("silent")
+	w.open("partial")
+	w.run(t, 5*time.Second, func() bool {
+		used, n := w.snaps.inUse()
+		return w.failed("silent") && w.failed("partial") && used == 0 && n == 0
+	})
+	for _, b := range []string{"silent", "partial"} {
+		if err := w.panes[b].Failed(); !strings.Contains(err.Error(), "no progress") {
+			t.Errorf("%s: %v", b, err)
+		}
+	}
+	if len(w.waits) != 2 || w.waits[0] != snapWait {
+		t.Errorf("retries after %v, want 2 after %v", w.waits, snapWait)
+	}
+}
+
+// Partial snapshots that fill the budget wait in their worker. A healthy pane
+// gets its snapshot at once while there is room, and when there is none, after
+// the stalled ones free it. The memory of all of them stays in the budget,
+// with the oldest one over it, and is free at the end.
+func TestHealthyPaneAmongPartialOnes(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		budget int
+		stall  time.Duration
+	}{
+		{"room", 8 << 20, 5 * time.Second},
+		{"full", 1 << 20, 300 * time.Millisecond},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			plans := map[string]streamPlan{"left": healthySnapshot(t)}
+			for i := range 3 {
+				plans[fmt.Sprint("p", i)] = partialSnapshot(4<<20, 1<<20)
+			}
+			w := newWorkerApp(t, rexPeer(t, plans), c.budget, c.stall)
+			w.snaps.setVisible(map[string]bool{"left": true})
+			for i := range 3 {
+				w.open(fmt.Sprint("p", i))
+			}
+			time.Sleep(50 * time.Millisecond) // the partial ones begin first
+			w.open("left")
+			start, peak := time.Now(), 0
+			w.run(t, 10*time.Second, func() bool {
+				used, _ := w.snaps.inUse()
+				peak = max(peak, used)
+				return w.ready("left")
+			})
+			if took := time.Since(start); c.name == "room" && took > time.Second {
+				t.Errorf("the healthy pane waited %v with room in the budget", took)
+			}
+			if out := screenOf(t, w.panes["left"]); !strings.Contains(out, "hello from the snapshot") || !strings.Contains(out, "live") {
+				t.Errorf("the healthy pane shows %q", out)
+			}
+			if peak > c.budget+(4<<20) { // the oldest may go over, up to its record
+				t.Errorf("the snapshots held %d bytes, budget %d", peak, c.budget)
+			}
+			if c.name == "full" { // the stalled ones fail, and free all
+				w.run(t, 10*time.Second, func() bool {
+					used, n := w.snaps.inUse()
+					return w.failed("p0") && w.failed("p1") && w.failed("p2") && used == 0 && n == 0
+				})
+			}
+		})
+	}
+}
+
+// screenOf returns the text of the terminal of pane p.
+func screenOf(t *testing.T, p *pane.Pane) string {
+	t.Helper()
+	f, err := libghostty.NewFormatter(p.Term)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	text, err := f.FormatString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+// A live terminal can be quiet much longer than the stall time.
+func TestQuietTerminalStays(t *testing.T) {
+	w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": healthySnapshot(t)}), 1<<20, 50*time.Millisecond)
+	w.open("left")
+	w.run(t, 5*time.Second, func() bool { return w.ready("left") })
+	quiet := time.After(10 * 50 * time.Millisecond)
+	for {
+		select {
+		case m := <-w.dataCh:
+			t.Fatalf("a quiet terminal gave %+v", m)
+		case <-quiet:
+			if !w.ready("left") || w.failed("left") || w.ended["left"] {
+				t.Error("the quiet terminal lost its stream")
+			}
+			if used, n := w.snaps.inUse(); used != 0 || n != 0 {
+				t.Errorf("%d bytes in %d collections after the snapshot", used, n)
+			}
+			return
+		}
+	}
+}
+
+// A worker that waits for memory frees its place when it stops, as when its
+// pane leaves the view or trex leaves the session.
+func TestStoppedWorkerFreesItsMemory(t *testing.T) {
+	plans := map[string]streamPlan{"p0": partialSnapshot(4<<20, 2<<20), "p1": partialSnapshot(4<<20, 2<<20)}
+	w := newWorkerApp(t, rexPeer(t, plans), 1<<20, 10*time.Second)
+	w.open("p0")
+	time.Sleep(50 * time.Millisecond)
+	w.open("p1")
+	w.run(t, 5*time.Second, func() bool {
+		_, n := w.snaps.inUse()
+		return n == 2 && w.panes["p1"] != nil
+	})
+	w.closePanes(map[string]bool{"p0": true}) // p1 leaves
+	w.run(t, 5*time.Second, func() bool {
+		_, n := w.snaps.inUse()
+		return n == 1 && w.ended["p1"]
+	})
+	w.closePanes(nil) // trex leaves the session
+	w.run(t, 5*time.Second, func() bool {
+		used, n := w.snaps.inUse()
+		return used == 0 && n == 0 && w.ended["p0"]
+	})
+}
+
+// The snapshot error of an old worker does not touch the pane of its
+// successor.
+func TestOldWorkerSnapshotErrorIgnored(t *testing.T) {
+	s := newSnapApp(t)
+	s.connect(2)
+	p := s.panes["left"]
+	s.handlePane(paneMsg{blockID: "left", worker: 1, snapErr: fmt.Errorf("no progress")})
+	if s.panes["left"] != p || p.Failed() != nil || len(s.then) != 0 {
+		t.Error("the error of an old worker reached the pane of its successor")
+	}
+}

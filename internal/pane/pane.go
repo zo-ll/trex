@@ -126,52 +126,123 @@ var snapLimit = 256 << 20 // a variable for tests
 const snapMagic = "GHOSTSNP"
 
 // collect adds data to the snapshot and returns the offset of the first byte
-// after its FINISH record, or -1 while the snapshot is incomplete. Each
-// record is read once, also when it comes in many chunks. Only the snapshot
-// counts for snapLimit, not the live output after FINISH in the same chunk.
-// While the snapshot is incomplete, Snap holds less than snapLimit.
+// after its FINISH record, or -1 while the snapshot is incomplete. A stream
+// worker collects the snapshot before it comes here (see Collector), so data
+// usually holds all of it: then the pane keeps no copy of it.
 func (p *Pane) collect(data []byte) (int, error) {
+	if len(p.Snap) == 0 {
+		p.Snap = data[:len(data):len(data)] // an append makes a copy
+	} else {
+		p.Snap = append(p.Snap, data...)
+	}
+	off, end, err := scan(p.Snap, p.snapOff)
+	p.snapOff = off
+	return end, err
+}
+
+// scan reads the records of snapshot b from off, the start of the first
+// record that it did not read, or 0 before the header. It returns where the
+// next record starts and, when b holds all of the snapshot, the offset of the
+// first byte after its FINISH record, else -1. Each record is read once, also
+// when it comes in many chunks. Only the snapshot counts for snapLimit, not
+// the live output after FINISH. While the snapshot is incomplete, b holds less
+// than snapLimit of it.
+func scan(b []byte, off int) (next, end int, err error) {
 	const finish, head = 6, 10
-	p.Snap = append(p.Snap, data...)
-	b := p.Snap
-	if p.snapOff == 0 {
+	if off == 0 {
 		n := min(len(b), len(snapMagic))
 		if string(b[:n]) != snapMagic[:n] {
-			return -1, errors.New("stream does not start with a snapshot")
+			return 0, -1, errors.New("stream does not start with a snapshot")
 		}
 		if len(b) < head {
-			return -1, nil
+			return 0, -1, nil
 		}
-		p.snapOff = head
+		off = head
 	}
 	for {
-		if p.snapOff+head > snapLimit {
-			return -1, errTooLarge()
+		if off+head > snapLimit {
+			return off, -1, errTooLarge()
 		}
-		if p.snapOff+head > len(b) {
-			return -1, nil
+		if off+head > len(b) {
+			return off, -1, nil
 		}
-		tag := binary.LittleEndian.Uint16(b[p.snapOff:])
-		n := int(binary.LittleEndian.Uint32(b[p.snapOff+2:]))
-		if n > snapLimit-p.snapOff-head {
-			return -1, errTooLarge()
+		tag := binary.LittleEndian.Uint16(b[off:])
+		n := int(binary.LittleEndian.Uint32(b[off+2:]))
+		if n > snapLimit-off-head {
+			return off, -1, errTooLarge()
 		}
-		end := p.snapOff + head + n
+		end := off + head + n
 		if end > len(b) {
-			return -1, nil
+			return off, -1, nil
 		}
 		if tag == finish {
-			return end, nil
+			return off, end, nil
 		}
-		p.snapOff = end
+		off = end
 	}
 }
+
+// recordEnd returns where the record at off of b ends, if b holds its
+// header, else 0.
+func recordEnd(b []byte, off int) int {
+	if off == 0 || off+10 > len(b) {
+		return 0
+	}
+	return off + 10 + int(binary.LittleEndian.Uint32(b[off+2:]))
+}
+
+// Collector collects the snapshot at the start of a stream, before a pane
+// gets it. Each growth of its memory goes through reserve first, so the
+// snapshots of all panes can share a budget.
+type Collector struct {
+	buf []byte
+	off int
+}
+
+// Add adds data and returns the offset of the first byte after the FINISH
+// record, or -1 while the snapshot is incomplete. Before its buffer grows, it
+// calls reserve with the bytes that it adds to the capacity; an error of
+// reserve stops it. The buffer grows to at most the end of the record that it
+// collects, so it holds little memory that it does not need.
+func (c *Collector) Add(data []byte, reserve func(n int) error) (int, error) {
+	if need := len(c.buf) + len(data); need > cap(c.buf) {
+		size := max(need, min(2*cap(c.buf), snapLimit))
+		if end := recordEnd(c.buf, c.off); end >= need {
+			size = min(size, end)
+		}
+		if err := reserve(size - cap(c.buf)); err != nil {
+			return -1, err
+		}
+		grown := make([]byte, len(c.buf), size)
+		copy(grown, c.buf)
+		c.buf = grown
+	}
+	c.buf = append(c.buf, data...)
+	off, end, err := scan(c.buf, c.off)
+	c.off = off
+	return end, err
+}
+
+// Bytes returns what the collector holds: the snapshot and, after it, the
+// start of the live output.
+func (c *Collector) Bytes() []byte { return c.buf }
+
+// Held returns the bytes that the collector holds in memory.
+func (c *Collector) Held() int { return cap(c.buf) }
 
 // errTooLarge is the error for a snapshot larger than snapLimit.
 func errTooLarge() error { return fmt.Errorf("snapshot larger than %d MiB", snapLimit>>20) }
 
 // Failed returns why the pane cannot use its snapshot, or nil.
 func (p *Pane) Failed() error { return p.failed }
+
+// FailSnapshot records that the stream of the pane cannot give its snapshot,
+// such as one that stopped coming. The pane then takes no more data.
+func (p *Pane) FailSnapshot(err error) {
+	if p.failed == nil {
+		p.fail(err)
+	}
+}
 
 // fail records that the snapshot cannot be used, and frees it.
 func (p *Pane) fail(err error) error {

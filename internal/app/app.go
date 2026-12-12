@@ -38,6 +38,8 @@ type app struct {
 	workers    int                    // last stream worker ID handed out
 	owned      map[string]bool
 	snapFails  map[string]int       // by block, the snapshots in a row that failed
+	snaps      *snapBudget          // the memory of the snapshots that workers collect
+	snapStall  time.Duration        // for tests: snapStall, if not 0
 	taking     map[string]bool      // the panes that takeBack took since the last view
 	actedAt    time.Time            // when the user last did something that can change the window
 	changedAt  time.Time            // when the user last did something that changes the view
