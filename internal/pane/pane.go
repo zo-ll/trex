@@ -31,6 +31,9 @@ type Pane struct {
 	gen     uint64          // counts the writes to the terminal, see Gen
 
 	compress compression
+	restore  *restore // the history that the pane still restores, or nil
+	closed   bool
+	lateErr  error // the restore that a resize finished failed: for Feed
 
 	ReqCols int // size last requested with terminal.resize
 	ReqRows int
@@ -103,10 +106,16 @@ func (p *Pane) ShowsHistory() bool {
 }
 
 // Close stops the stream and frees the terminal.
+// A second Close does nothing.
 func (p *Pane) Close() {
+	if p.closed {
+		return
+	}
+	p.closed = true
 	if p.Cancel != nil {
 		p.Cancel()
 	}
+	p.endRestore() // the decoder before the terminal that it fills
 	if p.rs != nil {
 		p.rs.Close()
 	}
@@ -268,21 +277,108 @@ func (p *Pane) Feed(data []byte) (output bool, err error) {
 		if end < 0 {
 			return false, nil
 		}
+		// Ready restores what the pane shows; RestoreStep restores the
+		// older history later, a page at a time, so that a large snapshot
+		// does not stop the main loop. The decoder reads the snapshot in
+		// place until its end.
 		d, err := libghostty.NewSnapshotDecoderBytes(p.Snap[:end])
 		if err != nil {
 			return false, p.fail(err)
 		}
 		_ = d.SetCompressHistory(true) // only saves memory, see compress.go
-		term, err := d.Decode()
-		d.Close()
+		term, err := d.Ready()
 		if err != nil {
+			d.Close()
 			return false, p.fail(err)
 		}
 		p.SetTerminal(term)
+		p.restore = &restore{dec: d, src: p.Snap[:end]}
 		data = append([]byte(nil), p.Snap[end:]...)
 		p.Snap, p.snapOff = nil, 0
 	}
-	return p.write(data) > 0 && live, nil
+	output = p.write(data) > 0 && live
+	if err := p.lateErr; err != nil {
+		p.lateErr = nil
+		return false, err
+	}
+	return output, nil
+}
+
+// restore is the history of a snapshot that the pane still restores.
+type restore struct {
+	dec  *libghostty.SnapshotDecoder
+	src  []byte // the snapshot, which dec reads until it ends
+	done func() // runs once, when the restore ends; see WhenRestored
+}
+
+// Restoring reports whether the pane still restores the history of its
+// snapshot. Its terminal shows the screen already.
+func (p *Pane) Restoring() bool { return p.restore != nil }
+
+// WhenRestored runs done once when the restore ends: with its last page, an
+// error, or Close. Without a restore, it runs done now. The snapshot that the
+// decoder reads stays in memory until then.
+func (p *Pane) WhenRestored(done func()) {
+	if p.restore == nil {
+		done()
+		return
+	}
+	p.restore.done = done
+}
+
+// RestoreStep restores one record of the history, a page or the pixels of an
+// image, and reports whether there are more. shift is the number of rows that
+// it added above the screen that the terminal shows: the rows of the screen and
+// its scrollback move down by that much. Gen changes with them. An error ends
+// the restore and the pane, as a snapshot that is not valid.
+func (p *Pane) RestoreStep() (more bool, shift int, err error) {
+	r := p.restore
+	if r == nil {
+		return false, 0, nil
+	}
+	if more, err = r.dec.Next(); err == nil && more {
+		pr, perr := r.dec.Progress()
+		active, aerr := p.Term.ActiveScreen()
+		if perr == nil && aerr == nil && pr.Kind == libghostty.SnapshotDecoderProgressKindPage && pr.Screen == active {
+			shift = int(pr.Rows)
+		}
+		if pr.Rows > 0 {
+			p.gen++ // the rows of the history moved
+		}
+	}
+	if err != nil || !more {
+		p.endRestore()
+	}
+	if err != nil {
+		p.fail(err)
+		return false, 0, err
+	}
+	return more, shift, nil
+}
+
+// finishRestore restores the rest of the history at once. A resize needs
+// it: the decoder drops a page that does not fit the lines of the terminal. An
+// error fails the pane; Feed returns it.
+func (p *Pane) finishRestore() {
+	for p.restore != nil {
+		if _, _, err := p.RestoreStep(); err != nil {
+			p.lateErr = err
+		}
+	}
+}
+
+// endRestore frees the decoder and the snapshot, and runs done.
+func (p *Pane) endRestore() {
+	r := p.restore
+	if r == nil {
+		return
+	}
+	p.restore = nil
+	r.dec.Close()
+	r.src = nil
+	if r.done != nil {
+		r.done()
+	}
 }
 
 // Gen changes when the contents of the terminal can change: with output and
@@ -356,6 +452,7 @@ func (p *Pane) handleRex(js []byte) {
 	switch m.Type {
 	case "resize":
 		if m.Cols > 0 && m.Rows > 0 {
+			p.finishRestore() // a page cannot go into lines of another width
 			_ = p.Term.Resize(m.Cols, m.Rows, m.CellW, m.CellH)
 		}
 	}

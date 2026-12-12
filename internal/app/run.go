@@ -172,6 +172,8 @@ func Run(sock, label string) error {
 				a.fetchView() // the last read failed
 			}
 			a.findIdle()
+		case <-a.restoreWork():
+			a.restoreStep()
 		case <-a.idleWork():
 			a.idleStep()
 		case <-noColors:

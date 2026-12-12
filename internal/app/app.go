@@ -77,12 +77,14 @@ type app struct {
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout
 	prev   *screen.Frame
-	outBuf []byte        // the output of the last frame, for the next one (see render)
-	spare  *screen.Frame // an older frame, for blankFrame to use again
-	dirty  bool
-	drawn  time.Time // when the last frame was done
-	urgent bool      // the next frame does not wait for frameInterval
-	typed  bool      // a key or paste went to the focused pane, with no output since
+	outBuf []byte // the output of the last frame, for the next one (see render)
+	// restoring holds the panes that restore the history of their snapshot.
+	restoring []string
+	spare     *screen.Frame // an older frame, for blankFrame to use again
+	dirty     bool
+	drawn     time.Time // when the last frame was done
+	urgent    bool      // the next frame does not wait for frameInterval
+	typed     bool      // a key or paste went to the focused pane, with no output since
 	// held maps each held mouse button to where its press went; its drag
 	// and release go to the same place.
 	held map[int]mouseDest

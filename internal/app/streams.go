@@ -247,9 +247,12 @@ func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.S
 }
 
 func (a *app) handlePane(m paneMsg) {
-	if m.release != nil {
-		defer m.release() // after Feed: the snapshot is in the terminal, or gone
-	}
+	release := m.release // nil once a restore owns the snapshot
+	defer func() {
+		if release != nil {
+			release() // after Feed: the snapshot is in the terminal, or gone
+		}
+	}()
 	po, pending := a.opening[m.blockID]
 	pendingHere := pending && po.worker == m.worker
 	p := a.panes[m.blockID]
@@ -304,7 +307,16 @@ func (a *app) handlePane(m paneMsg) {
 		a.snapshotFailed(m.blockID, p)
 	}
 	if !wasReady && p.Ready() {
-		delete(a.snapFails, m.blockID)
+		if p.Restoring() {
+			// The decoder reads the snapshot until the restore ends.
+			if release != nil {
+				p.WhenRestored(release)
+				release = nil
+			}
+			a.startRestore(m.blockID)
+		} else {
+			delete(a.snapFails, m.blockID)
+		}
 	}
 	if output {
 		a.markWindow(m.blockID, func(w winMarks) winMarks { w.activity = true; return w })

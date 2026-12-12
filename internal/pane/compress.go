@@ -34,8 +34,8 @@ type compression struct {
 func (p *Pane) WantsCompress() bool {
 	busy := p.compress.fed < Flood
 	p.compress.fed = 0
-	if !p.Ready() {
-		return false
+	if !p.Ready() || p.Restoring() {
+		return false // the restore compresses the history that it adds
 	}
 	now, err := p.Term.CompressionActivity()
 	if err != nil || p.compress.any && now == p.compress.done {

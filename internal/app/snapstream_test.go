@@ -167,6 +167,8 @@ func (w *workerApp) run(t *testing.T, limit time.Duration, done func() bool) {
 				w.ended[m.blockID] = true
 			}
 			w.handlePane(m)
+		case <-w.restoreWork(): // as the main loop
+			w.restoreStep()
 		case <-deadline:
 			used, n := w.snaps.inUse()
 			t.Fatalf("not done after %v: %d bytes in %d collections, panes %v", limit, used, n, w.panes)
@@ -279,7 +281,7 @@ func screenOf(t *testing.T, p *pane.Pane) string {
 func TestQuietTerminalStays(t *testing.T) {
 	w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": healthySnapshot(t)}), 1<<20, 50*time.Millisecond)
 	w.open("left")
-	w.run(t, 5*time.Second, func() bool { return w.ready("left") })
+	w.run(t, 5*time.Second, func() bool { return w.ready("left") && !w.panes["left"].Restoring() })
 	quiet := time.After(10 * 50 * time.Millisecond)
 	for {
 		select {
