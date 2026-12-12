@@ -548,3 +548,90 @@ func TestLeavingPendingOpenClosesItsStream(t *testing.T) {
 		})
 	}
 }
+
+// chunked sends data in messages of 64 KiB.
+func chunked(ctx context.Context, ws *websocket.Conn, data []byte) bool {
+	for len(data) > 0 {
+		n := min(len(data), 64<<10)
+		if ws.Write(ctx, websocket.MessageBinary, data[:n]) != nil {
+			return false
+		}
+		data = data[n:]
+	}
+	return true
+}
+
+// liveLines is output of n numbered lines of 100 bytes, and "LAST".
+func liveLines(n int) []byte {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "live %06d %s\r\n", i, strings.Repeat(".", 86))
+	}
+	b.WriteString("LAST")
+	return []byte(b.String())
+}
+
+// While a pane restores, the output after its snapshot waits in the pane, but
+// not more than liveHold: the rest waits in the worker and on the server, and
+// the queue of the main loop stays short. After the restore, all of it is in
+// the terminal, in its order.
+func TestOutputWaitsForTheRestore(t *testing.T) {
+	snap, live := bigSnapshot(t, 20000), liveLines(20000) // 2 MiB of output
+	w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": func(ctx context.Context, ws *websocket.Conn) {
+		if chunked(ctx, ws, snap) {
+			chunked(ctx, ws, live)
+		}
+	}}), 64<<20, 10*time.Second)
+	w.open("left")
+	quiet := time.After(time.Second)
+	for waiting := true; waiting; { // the main loop, without the restore steps
+		select {
+		case m := <-w.dataCh:
+			w.handlePane(m)
+		case <-quiet:
+			waiting = false
+		}
+	}
+	p := w.panes["left"]
+	if !p.Restoring() || p.Held() > 1<<20 || len(w.dataCh) > 1 { // liveHold
+		t.Fatalf("restoring %v, %d bytes wait in the pane, %d messages in the queue", p.Restoring(), p.Held(), len(w.dataCh))
+	}
+	w.run(t, 10*time.Second, func() bool { return !p.Restoring() && strings.HasSuffix(strings.TrimSpace(paneText(t, p)), "LAST") })
+	text := paneText(t, p)
+	for _, want := range []string{"line 0 of the history", "THE SCREEN", "live 000000", "live 019999", "LAST"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the terminal has no %q", want)
+		}
+	}
+	if i, j := strings.Index(text, "THE SCREEN"), strings.Index(text, "live 000000"); i > j {
+		t.Error("the output came before the snapshot's screen")
+	}
+	if used, n := w.snaps.inUse(); used != 0 || n != 0 {
+		t.Errorf("%d bytes in %d collections after the restore", used, n)
+	}
+}
+
+// A worker that waits for the restore of its pane stops when the pane goes
+// away, and the restore frees its memory.
+func TestWaitingForTheRestoreStops(t *testing.T) {
+	snap, live := bigSnapshot(t, 20000), liveLines(20000)
+	w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": func(ctx context.Context, ws *websocket.Conn) {
+		if chunked(ctx, ws, snap) {
+			chunked(ctx, ws, live)
+		}
+	}}), 64<<20, 10*time.Second)
+	w.open("left")
+	for deadline := time.After(5 * time.Second); w.panes["left"] == nil || w.panes["left"].Held() < 512<<10; {
+		select {
+		case m := <-w.dataCh:
+			w.handlePane(m)
+		case <-deadline:
+			t.Fatal("the output did not come")
+		}
+	}
+	w.closePanes(map[string]bool{"right": true})
+	w.run(t, 5*time.Second, func() bool {
+		used, n := w.snaps.inUse()
+		return w.liveWorkers.Load() == 0 && used == 0 && n == 0 && len(w.restoring) == 0
+	})
+}

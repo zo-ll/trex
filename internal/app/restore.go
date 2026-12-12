@@ -2,8 +2,10 @@ package app
 
 // A pane shows its snapshot as soon as its screen is restored. The history of
 // a large snapshot then comes a page at a time, between the other work of the
-// main loop: one page takes about a millisecond, the whole history of a full
-// scrollback some tens of them.
+// main loop, and after it the output that came meanwhile, in its order. A page
+// takes up to about a millisecond, the whole history of a full scrollback some
+// tens of them. The main loop takes the next of its ready events at random, so
+// a key can wait for some of these steps.
 
 // startRestore notes that pane id restores its history.
 func (a *app) startRestore(id string) {
@@ -23,8 +25,9 @@ func (a *app) restoreWork() <-chan struct{} {
 	return idleReady
 }
 
-// restoreStep restores one page of one pane: a pane on the screen first. It
-// keeps the copy cursor on its text when the page moves the rows down.
+// restoreStep does one step of the restore of one pane: a pane on the screen
+// first. It keeps the copy cursor on its text when a page moves the rows down.
+// Its end is the only place that counts a restore as done.
 func (a *app) restoreStep() {
 	i := 0
 	for j, id := range a.restoring {
@@ -39,17 +42,20 @@ func (a *app) restoreStep() {
 		a.restoring = append(a.restoring[:i], a.restoring[i+1:]...) // it went away
 		return
 	}
-	more, shift, err := p.RestoreStep()
-	if shift > 0 && a.copy != nil && a.copy.blockID == id {
-		a.copy.y += shift
-		a.copy.ay += shift
+	step := p.RestoreStep()
+	if step.Shift > 0 && a.copy != nil && a.copy.blockID == id {
+		a.copy.y += step.Shift
+		a.copy.ay += step.Shift
 		a.dirty = true
 	}
-	if more {
+	if step.Output {
+		a.markWindow(id, func(w winMarks) winMarks { w.activity = true; return w })
+	}
+	if step.More {
 		return
 	}
 	a.restoring = append(a.restoring[:i], a.restoring[i+1:]...)
-	if err != nil {
+	if step.Err != nil {
 		a.snapshotFailed(id, p)
 		return
 	}

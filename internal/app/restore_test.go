@@ -3,9 +3,12 @@ package app
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zo-ll/trex/internal/pane"
 	"go.mitchellh.com/libghostty"
 )
 
@@ -102,14 +105,37 @@ func TestRestoreStopsWithItsPane(t *testing.T) {
 // valid: trex tries again, and a screen that comes each time does not reset
 // the number of tries.
 func TestRestoreFailsLate(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		for _, after := range []string{"", resizeAPC(80, 24) + "output"} {
+			restoreFailsLate(t, first, after)
+		}
+	}
+}
+
+// resizeAPC is the message of Rex that resizes a pane, with the nonce 1 of
+// the test panes.
+func resizeAPC(cols, rows int) string {
+	return fmt.Sprintf("\x1b_rex1;1;{\"type\":\"resize\",\"cols\":%d,\"rows\":%d}\x1b\\", cols, rows)
+}
+
+// restoreFailsLate is TestRestoreFailsLate with the first history page bad,
+// which fails already in Feed, or the last one, and with the bytes after the
+// snapshot in the same message: they never reach the terminal, and do not
+// count as a success.
+func restoreFailsLate(t *testing.T, first bool, after string) {
 	snap := bigSnapshot(t, 20000)
 	var last int
+	afterScreen := false // the pages before tag 4 are of the screen, for Ready
 	for off := 10; off+10 <= len(snap); off += 10 + int(binary.LittleEndian.Uint32(snap[off+2:])) {
-		if binary.LittleEndian.Uint16(snap[off:]) == 3 {
-			last = off // a history page
+		switch tag := binary.LittleEndian.Uint16(snap[off:]); {
+		case tag == 4:
+			afterScreen = true
+		case tag == 3 && afterScreen && (last == 0 || !first):
+			last = off // a history page: the first one, which Feed reads, or the last
 		}
 	}
 	snap[last+15] ^= 0xff
+	snap = append(snap, after...)
 	s, freed := snapshotApp(t, snap)
 	worker := 1
 	for try := range snapRetries + 1 {
@@ -125,11 +151,14 @@ func TestRestoreFailsLate(t *testing.T) {
 			s.handlePane(paneMsg{blockID: "left", worker: worker, data: snap, release: func() { *freed++ }})
 		}
 	}
-	if len(s.waits) != snapRetries || len(s.then) != 0 {
-		t.Errorf("waits %v, %d timers left: the tries do not end", s.waits, len(s.then))
+	if want := []time.Duration{snapWait, 2 * snapWait, 4 * snapWait}; !slices.Equal(s.waits, want) || len(s.then) != 0 {
+		t.Errorf("first page bad %v, %q after: waits %v, %d timers left; want %v", first, after, s.waits, len(s.then), want)
 	}
 	if *freed != snapRetries+1 {
 		t.Errorf("freed %d times for %d snapshots", *freed, snapRetries+1)
+	}
+	if strings.Contains(paneText(t, s.panes["left"]), "output") {
+		t.Errorf("%q: the output after a bad snapshot reached the terminal", after)
 	}
 }
 
@@ -174,5 +203,68 @@ func TestRestoreKeepsCopyModeOnItsText(t *testing.T) {
 	enter(s.app)
 	if got := charAt(); got != "S" {
 		t.Errorf("the search after the restore puts the cursor on %q", got)
+	}
+}
+
+// paneText returns the text of the terminal of p.
+func paneText(t *testing.T, p *pane.Pane) string {
+	t.Helper()
+	if p == nil || p.Term == nil {
+		return ""
+	}
+	f, err := libghostty.NewFormatter(p.Term)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	text, err := f.FormatString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+// A resize of the same size in its own message, during the restore of a pane
+// in copy mode with a selection: it waits for the history, the cursor and the
+// anchor move down with the rows, the selection keeps its text, and the end
+// of the restore resets the count of tries.
+func TestRestoreSeparateResizeKeepsCopyMode(t *testing.T) {
+	s, _ := snapshotApp(t, bigSnapshot(t, 20000))
+	s.snapFails = map[string]int{"left": 2}
+	s.relayout()
+	p := s.panes["left"]
+	press(s.app, "[")
+	typeKeys(s.app, "?SCREEN")
+	enter(s.app)
+	typeKeys(s.app, "vll")
+	selected := func() string {
+		sel, err := p.Term.Selection()
+		if err != nil || sel == nil {
+			t.Fatalf("no selection: %v", err)
+		}
+		f, err := libghostty.NewFormatter(p.Term, libghostty.WithFormatterSelection(sel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		text, _ := f.FormatString()
+		return text
+	}
+	before, y := selected(), s.copy.y
+	sb, _ := p.Term.Scrollbar()
+	s.handlePane(paneMsg{blockID: "left", worker: 1, data: []byte(resizeAPC(80, 24))})
+	s.finishRestores()
+	end, _ := p.Term.Scrollbar()
+	if s.copy == nil {
+		t.Fatal("the restore ended copy mode")
+	}
+	if want := y + int(end.Total-sb.Total); s.copy.y != want || s.copy.ay != want {
+		t.Errorf("cursor in row %d, anchor in row %d, want %d", s.copy.y, s.copy.ay, want)
+	}
+	if got := selected(); got != before || before != "SCR" {
+		t.Errorf("the selection was %q and is %q", before, got)
+	}
+	if n, ok := s.snapFails["left"]; ok {
+		t.Errorf("%d tries counted after a good restore", n)
 	}
 }

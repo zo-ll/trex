@@ -101,14 +101,36 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 	s, err := reopen(ctx, open)
 	for err == nil {
 		var snapErr *snapshotError
-		if err = a.collectSnapshot(ctx, s, blockID, worker); errors.As(err, &snapErr) {
+		var restored <-chan struct{}
+		if restored, err = a.collectSnapshot(ctx, s, blockID, worker); errors.As(err, &snapErr) {
 			// The main loop stops this worker, and tries again with another.
 			send(paneMsg{blockID: blockID, worker: worker, snapErr: snapErr.err})
 			break
 		}
+		// While the pane restores the history, it keeps the output for after
+		// it: up to liveHold, then the output waits here, and on the server.
+		sent := 0
 		for err == nil {
 			var b []byte
-			if b, err = s.Read(ctx); err == nil && !send(paneMsg{blockID: blockID, worker: worker, data: b}) {
+			if b, err = s.Read(ctx); err != nil {
+				break
+			}
+			if restored != nil {
+				if sent += len(b); sent > liveHold {
+					select {
+					case <-restored:
+					case <-ctx.Done():
+						err = ctx.Err()
+						continue
+					}
+				}
+				select {
+				case <-restored:
+					restored = nil // no more limit
+				default:
+				}
+			}
+			if !send(paneMsg{blockID: blockID, worker: worker, data: b}) {
 				err = ctx.Err()
 			}
 		}
@@ -155,6 +177,10 @@ func (a *app) releaseQueued(limit time.Duration) {
 	}
 }
 
+// liveHold is the most output that a worker gives the main loop while the
+// pane restores the history of its snapshot. The pane keeps it until then.
+const liveHold = 1 << 20
+
 // snapStall is how long the snapshot at the start of a stream can make no
 // progress: then trex stops the stream and tries again. A live terminal can be
 // quiet as long as it likes.
@@ -177,7 +203,10 @@ func (e *snapshotError) Error() string { return e.err.Error() }
 // snapStall, also before its first one, gives a snapshotError, as one that is
 // not valid. Empty messages are no progress; the time that the worker waits
 // for memory does not count.
-func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID string, worker int) error {
+//
+// It returns a channel that closes when the main loop has the snapshot, with
+// all its history, in the terminal of the pane, or dropped it.
+func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID string, worker int) (<-chan struct{}, error) {
 	stall := a.snapStall
 	if stall == 0 {
 		stall = snapStall
@@ -194,7 +223,7 @@ func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID str
 	}
 	for {
 		if err := reserve(rexapi.MaxStreamMessage); err != nil {
-			return err
+			return nil, err
 		}
 		rctx, cancel := context.WithDeadline(ctx, deadline)
 		b, err := s.Read(rctx)
@@ -203,24 +232,25 @@ func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID str
 		switch {
 		case err == nil:
 		case stalled && ctx.Err() == nil:
-			return &snapshotError{fmt.Errorf("no progress for %v", stall)}
+			return nil, &snapshotError{fmt.Errorf("no progress for %v", stall)}
 		default:
-			return err
+			return nil, err
 		}
 		end, err := c.Add(b, reserve)
 		a.snaps.unreserve(h, rexapi.MaxStreamMessage)
 		switch {
 		case err != nil && ctx.Err() != nil:
-			return ctx.Err()
+			return nil, ctx.Err()
 		case err != nil:
-			return &snapshotError{err}
+			return nil, &snapshotError{err}
 		case end >= 0:
-			held := h
-			if !a.deliver(ctx, paneMsg{blockID: blockID, worker: worker, data: c.Bytes(), release: func() { a.snaps.end(held) }}) {
-				return ctx.Err() // the deferred end frees the memory
+			held, restored := h, make(chan struct{})
+			release := func() { a.snaps.end(held); close(restored) } // the main loop calls it once
+			if !a.deliver(ctx, paneMsg{blockID: blockID, worker: worker, data: c.Bytes(), release: release}) {
+				return nil, ctx.Err() // the deferred end frees the memory
 			}
 			h = nil // the main loop frees it now
-			return nil
+			return restored, nil
 		case len(b) > 0:
 			deadline = time.Now().Add(stall)
 		}
@@ -307,15 +337,16 @@ func (a *app) handlePane(m paneMsg) {
 		a.snapshotFailed(m.blockID, p)
 	}
 	if !wasReady && p.Ready() {
-		if p.Restoring() {
+		switch {
+		case p.Restoring():
 			// The decoder reads the snapshot until the restore ends.
 			if release != nil {
 				p.WhenRestored(release)
 				release = nil
 			}
 			a.startRestore(m.blockID)
-		} else {
-			delete(a.snapFails, m.blockID)
+		case p.Failed() == nil:
+			delete(a.snapFails, m.blockID) // all of a small snapshot is there
 		}
 	}
 	if output {

@@ -71,8 +71,8 @@ func restoreAll(t *testing.T, p *Pane, between func(step int)) int {
 	t.Helper()
 	steps := 0
 	for p.Restoring() {
-		if _, _, err := p.RestoreStep(); err != nil {
-			t.Fatal(err)
+		if step := p.RestoreStep(); step.Err != nil {
+			t.Fatal(step.Err)
 		}
 		steps++
 		if between != nil {
@@ -151,8 +151,8 @@ func TestRestoreWithInputAndResize(t *testing.T) {
 		t.Errorf("with input between %d steps the terminal differs from a full decode", steps)
 	}
 
-	// A resize in the middle, as Rex sends it in the stream: the rest of the
-	// history comes first, then the same text goes into lines of the new width.
+	// A resize in the middle, as Rex sends it in the stream: it waits for the
+	// rest of the history, then the same text goes into lines of the new width.
 	p2 := New("b", 1, nil)
 	defer p2.Close()
 	p2.Feed(snap)
@@ -161,7 +161,7 @@ func TestRestoreWithInputAndResize(t *testing.T) {
 			if _, err := p2.Feed([]byte("\x1b_rex1;1;{\"type\":\"resize\",\"cols\":60,\"rows\":20}\x1b\\")); err != nil {
 				t.Fatal(err)
 			}
-			if p2.Restoring() {
+			if cols, _ := p2.Term.Cols(); cols != 80 {
 				t.Error("the resize came before the rest of the history")
 			}
 		}
@@ -208,15 +208,15 @@ func TestRestoreSteps(t *testing.T) {
 	}
 	shifted, gen := 0, p.Gen()
 	for p.Restoring() {
-		_, shift, err := p.RestoreStep()
-		if err != nil {
-			t.Fatal(err)
+		step := p.RestoreStep()
+		if step.Err != nil {
+			t.Fatal(step.Err)
 		}
-		if shift > 0 && p.Gen() == gen {
+		if step.Shift > 0 && p.Gen() == gen {
 			t.Fatal("rows moved and Gen stayed")
 		}
 		gen = p.Gen()
-		shifted += shift
+		shifted += step.Shift
 	}
 	sb, _ := p.Term.Scrollbar()
 	if shifted == 0 || uint64(shifted) > sb.Total {
@@ -263,7 +263,7 @@ func TestRestoreLateError(t *testing.T) {
 		p.WhenRestored(func() { freed++ })
 		var err error
 		for p.Restoring() && err == nil {
-			_, _, err = p.RestoreStep()
+			err = p.RestoreStep().Err
 		}
 		if err == nil || p.Failed() == nil {
 			t.Fatalf("%s: gave %v, pane failed %v", name, err, p.Failed())
@@ -301,5 +301,102 @@ func TestRestoreFreesOnce(t *testing.T) {
 	q.WhenRestored(func() { freed++ })
 	if freed != 1 {
 		t.Errorf("without a restore: freed %d times", freed)
+	}
+}
+
+// Output that comes during the restore acts as after a full decode: an erase
+// of the scrollback or a reset leaves no old history, a resize reflows all of
+// it, and a sequence in two parts stays one. It waits for the history, also
+// the output that came with the end of the snapshot.
+func TestRestoreHoldsOutputForAfterTheHistory(t *testing.T) {
+	snap := snapshotOf(t, 80, 24, strings.Repeat("original line\r\n", 20000))
+	resize := func(cols, rows int) string {
+		return fmt.Sprintf("\x1b_rex1;1;{\"type\":\"resize\",\"cols\":%d,\"rows\":%d}\x1b\\", cols, rows)
+	}
+	for name, parts := range map[string][]string{
+		"erase scrollback":  {"\x1b[3J"},
+		"erase all":         {"\x1b[H\x1b[2J\x1b[3J"},
+		"reset":             {"\x1bc"},
+		"split erase":       {"\x1b[", "3J"},
+		"alternate screen":  {"\x1b[?1049hOTHER\x1b[?1049l"},
+		"ordinary":          {strings.Repeat("out\r\n", 1000)},
+		"same size":         {resize(80, 24), "after\r\n"},
+		"new width":         {resize(70, 24), "after\r\n"},
+		"with the snapshot": {}, // the erase comes in the snapshot's message
+		"resize then erase": {resize(60, 20), "\x1b[3J"},
+	} {
+		for _, at := range []int{0, 3} {
+			want := fullDecode(t, snap)
+			first := snap
+			if name == "with the snapshot" {
+				first = append(append([]byte(nil), snap...), "\x1b[3J"...)
+				want.VTWrite([]byte("\x1b[3J"))
+			}
+			p := New("b", 1, nil)
+			if _, err := p.Feed(first); err != nil {
+				t.Fatal(err)
+			}
+			for range at {
+				p.RestoreStep()
+			}
+			for _, part := range parts {
+				if out, err := p.Feed([]byte(part)); err != nil || out {
+					t.Fatalf("%s: the output did not wait: %v, %v", name, out, err)
+				}
+			}
+			// The reference gets the same bytes through a pane that has all
+			// of the history already.
+			ref := New("b", 1, nil)
+			ref.SetTerminal(want)
+			for _, part := range parts {
+				ref.Feed([]byte(part))
+			}
+			restoreAll(t, p, nil)
+			if got, wanted := state(t, p.Term), state(t, want); got != wanted {
+				gv, _, _ := strings.Cut(got, "\nsnapshot ")
+				wv, _, _ := strings.Cut(wanted, "\nsnapshot ")
+				t.Errorf("%s after %d steps: differs from a full decode (visible state equal: %v); original lines %d and %d",
+					name, at, gv == wv, strings.Count(plainText(t, p.Term), "original"), strings.Count(plainText(t, want), "original"))
+			}
+			p.Close()
+			ref.Close()
+		}
+	}
+}
+
+// A late error drops the output that waited: none of it reaches the terminal.
+func TestRestoreErrorDropsHeldOutput(t *testing.T) {
+	snap := snapshotOf(t, 80, 24, outputs()["plain"])
+	offs, _ := recordStarts(snap)
+	snap[offs[len(offs)-2]+15] ^= 0xff
+	p := New("b", 1, nil)
+	defer p.Close()
+	p.Feed(append(snap, "HELD OUTPUT"...))
+	p.Feed([]byte("MORE"))
+	if p.Held() != len("HELD OUTPUT")+len("MORE") {
+		t.Fatalf("%d bytes wait", p.Held())
+	}
+	var err error
+	for p.Restoring() && err == nil {
+		err = p.RestoreStep().Err
+	}
+	if err == nil || p.Held() != 0 || strings.Contains(plainText(t, p.Term), "HELD") {
+		t.Errorf("error %v, %d bytes wait, the output reached the terminal: %v", err, p.Held(), strings.Contains(plainText(t, p.Term), "HELD"))
+	}
+}
+
+// The output that waited reaches the terminal in parts of heldStep, a step
+// each, so that much output does not stop the main loop.
+func TestRestoreWritesHeldOutputInParts(t *testing.T) {
+	snap := snapshotOf(t, 80, 24, outputs()["plain"])
+	steps := func(held int) int {
+		p := New("b", 1, nil)
+		defer p.Close()
+		p.Feed(snap)
+		p.Feed([]byte(strings.Repeat("x", held)))
+		return restoreAll(t, p, nil)
+	}
+	if without, with := steps(0), steps(200<<10); with-without != 3 { // 4 parts of 64 KiB for 200 KiB, instead of an empty one
+		t.Errorf("%d steps without output, %d with 200 KiB", without, with)
 	}
 }
