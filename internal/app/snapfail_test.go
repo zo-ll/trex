@@ -120,6 +120,7 @@ func TestSnapshotRetries(t *testing.T) {
 	fail()
 	retry()
 	s.handlePane(paneMsg{blockID: "left", worker: worker, data: good})
+	s.finishRestores()
 	if p := s.panes["left"]; !p.Ready() || p.Failed() != nil {
 		t.Fatal("a good snapshot did not restore the pane")
 	}

@@ -29,7 +29,14 @@ func testApp(t *testing.T, layout *rexapi.Node, focused string) (*app, *[]sent) 
 	var log []sent
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel) // ends the app's goroutines, as quitting does
-	a := &app{
+	var a *app
+	t.Cleanup(func() { // as the end of trex: the panes free their restores
+		for _, p := range a.panes {
+			p.Cancel = nil // the canceled context stops the workers
+			p.Close()
+		}
+	})
+	a = &app{
 		ctx:     ctx,
 		sid:     "session:test",
 		out:     io.Discard,

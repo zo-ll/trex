@@ -101,14 +101,37 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 	s, err := reopen(ctx, open)
 	for err == nil {
 		var snapErr *snapshotError
-		if err = a.collectSnapshot(ctx, s, blockID, worker); errors.As(err, &snapErr) {
+		var restored <-chan struct{}
+		var sent int // the output that the pane holds: first what came with FINISH
+		if restored, sent, err = a.collectSnapshot(ctx, s, blockID, worker); errors.As(err, &snapErr) {
 			// The main loop stops this worker, and tries again with another.
 			send(paneMsg{blockID: blockID, worker: worker, snapErr: snapErr.err})
 			break
 		}
+		// While the pane restores the history, it keeps the output for after
+		// it: up to liveHold, then the output waits here, one message at
+		// most, and on the server.
 		for err == nil {
 			var b []byte
-			if b, err = s.Read(ctx); err == nil && !send(paneMsg{blockID: blockID, worker: worker, data: b}) {
+			if b, err = s.Read(ctx); err != nil {
+				break
+			}
+			if restored != nil {
+				if sent += len(b); sent > liveHold {
+					select {
+					case <-restored:
+					case <-ctx.Done():
+						err = ctx.Err()
+						continue
+					}
+				}
+				select {
+				case <-restored:
+					restored = nil // no more limit
+				default:
+				}
+			}
+			if !send(paneMsg{blockID: blockID, worker: worker, data: b}) {
 				err = ctx.Err()
 			}
 		}
@@ -155,6 +178,13 @@ func (a *app) releaseQueued(limit time.Duration) {
 	}
 }
 
+// liveHold is the most output that a worker gives the main loop while the
+// pane restores the history of its snapshot, with the output that came with
+// the end of the snapshot. The pane keeps it until then; its buffer can have
+// up to twice the room. The worker can hold one more message, of up to
+// rexapi.MaxStreamMessage, until the restore ends.
+const liveHold = 1 << 20
+
 // snapStall is how long the snapshot at the start of a stream can make no
 // progress: then trex stops the stream and tries again. A live terminal can be
 // quiet as long as it likes.
@@ -177,7 +207,11 @@ func (e *snapshotError) Error() string { return e.err.Error() }
 // snapStall, also before its first one, gives a snapshotError, as one that is
 // not valid. Empty messages are no progress; the time that the worker waits
 // for memory does not count.
-func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID string, worker int) error {
+//
+// It returns a channel that closes when the main loop has the snapshot, with
+// all its history, in the terminal of the pane, or dropped it; and the bytes of
+// output that came with the end of the snapshot.
+func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID string, worker int) (<-chan struct{}, int, error) {
 	stall := a.snapStall
 	if stall == 0 {
 		stall = snapStall
@@ -194,7 +228,7 @@ func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID str
 	}
 	for {
 		if err := reserve(rexapi.MaxStreamMessage); err != nil {
-			return err
+			return nil, 0, err
 		}
 		rctx, cancel := context.WithDeadline(ctx, deadline)
 		b, err := s.Read(rctx)
@@ -203,24 +237,25 @@ func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID str
 		switch {
 		case err == nil:
 		case stalled && ctx.Err() == nil:
-			return &snapshotError{fmt.Errorf("no progress for %v", stall)}
+			return nil, 0, &snapshotError{fmt.Errorf("no progress for %v", stall)}
 		default:
-			return err
+			return nil, 0, err
 		}
 		end, err := c.Add(b, reserve)
 		a.snaps.unreserve(h, rexapi.MaxStreamMessage)
 		switch {
 		case err != nil && ctx.Err() != nil:
-			return ctx.Err()
+			return nil, 0, ctx.Err()
 		case err != nil:
-			return &snapshotError{err}
+			return nil, 0, &snapshotError{err}
 		case end >= 0:
-			held := h
-			if !a.deliver(ctx, paneMsg{blockID: blockID, worker: worker, data: c.Bytes(), release: func() { a.snaps.end(held) }}) {
-				return ctx.Err() // the deferred end frees the memory
+			held, restored := h, make(chan struct{})
+			release := func() { a.snaps.end(held); close(restored) } // the main loop calls it once
+			if !a.deliver(ctx, paneMsg{blockID: blockID, worker: worker, data: c.Bytes(), release: release}) {
+				return nil, 0, ctx.Err() // the deferred end frees the memory
 			}
 			h = nil // the main loop frees it now
-			return nil
+			return restored, len(c.Bytes()) - end, nil
 		case len(b) > 0:
 			deadline = time.Now().Add(stall)
 		}
@@ -247,9 +282,12 @@ func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.S
 }
 
 func (a *app) handlePane(m paneMsg) {
-	if m.release != nil {
-		defer m.release() // after Feed: the snapshot is in the terminal, or gone
-	}
+	release := m.release // nil once a restore owns the snapshot
+	defer func() {
+		if release != nil {
+			release() // after Feed: the snapshot is in the terminal, or gone
+		}
+	}()
 	po, pending := a.opening[m.blockID]
 	pendingHere := pending && po.worker == m.worker
 	p := a.panes[m.blockID]
@@ -304,16 +342,32 @@ func (a *app) handlePane(m paneMsg) {
 		a.snapshotFailed(m.blockID, p)
 	}
 	if !wasReady && p.Ready() {
-		delete(a.snapFails, m.blockID)
+		switch {
+		case p.Restoring():
+			// The decoder reads the snapshot until the restore ends.
+			if release != nil {
+				p.WhenRestored(release)
+				release = nil
+			}
+			a.startRestore(m.blockID)
+		case p.Failed() == nil:
+			delete(a.snapFails, m.blockID) // all of a small snapshot is there
+		}
 	}
 	if output {
 		a.markWindow(m.blockID, func(w winMarks) winMarks { w.activity = true; return w })
 	}
-	if _, shown := a.placedBlock(m.blockID); shown {
+	a.paneOutput(m.blockID, output, !wasReady && p.Ready())
+}
+
+// paneOutput asks for the frame that the output of pane id needs, if it is on the
+// screen: at once for the answer to a key, or a pane that appears.
+func (a *app) paneOutput(id string, output, appeared bool) {
+	if _, shown := a.placedBlock(id); shown {
 		a.dirty = true
 		// The user waits for a pane to appear, and for the answer to a key.
-		answer := a.typed && output && m.blockID == a.focusedBlock()
-		if answer || !wasReady && p.Ready() {
+		answer := a.typed && output && id == a.focusedBlock()
+		if answer || appeared {
 			a.urgent = true
 		}
 		if answer {

@@ -31,6 +31,8 @@ type Pane struct {
 	gen     uint64          // counts the writes to the terminal, see Gen
 
 	compress compression
+	restore  *restore // the history that the pane still restores, or nil
+	closed   bool
 
 	ReqCols int // size last requested with terminal.resize
 	ReqRows int
@@ -103,10 +105,16 @@ func (p *Pane) ShowsHistory() bool {
 }
 
 // Close stops the stream and frees the terminal.
+// A second Close does nothing.
 func (p *Pane) Close() {
+	if p.closed {
+		return
+	}
+	p.closed = true
 	if p.Cancel != nil {
 		p.Cancel()
 	}
+	p.endRestore() // the decoder before the terminal that it fills
 	if p.rs != nil {
 		p.rs.Close()
 	}
@@ -259,6 +267,12 @@ func (p *Pane) Feed(data []byte) (output bool, err error) {
 	if p.failed != nil {
 		return false, nil
 	}
+	if r := p.restore; r != nil {
+		// Output must come after all the history, as after a full decode: an
+		// erase of the scrollback, a reset or a resize acts on all of it.
+		r.held = append(r.held, data...)
+		return false, nil
+	}
 	live := p.Ready()
 	if !live {
 		end, err := p.collect(data)
@@ -268,21 +282,174 @@ func (p *Pane) Feed(data []byte) (output bool, err error) {
 		if end < 0 {
 			return false, nil
 		}
+		// Ready restores what the pane shows; RestoreStep restores the
+		// older history later, a page at a time, so that a large snapshot
+		// does not stop the main loop. The decoder reads the snapshot in
+		// place until its end.
 		d, err := libghostty.NewSnapshotDecoderBytes(p.Snap[:end])
 		if err != nil {
 			return false, p.fail(err)
 		}
 		_ = d.SetCompressHistory(true) // only saves memory, see compress.go
-		term, err := d.Decode()
+		term, err := d.Ready()
+		if err == nil {
+			p.SetTerminal(term)
+			var more bool
+			if more, err = d.Next(); err == nil && more {
+				// More history: the output that came with the snapshot
+				// waits for it.
+				p.gen++
+				p.restore = &restore{dec: d, src: p.Snap[:end], held: append([]byte(nil), p.Snap[end:]...)}
+				p.Snap, p.snapOff = nil, 0
+				return false, nil
+			}
+		}
 		d.Close()
 		if err != nil {
 			return false, p.fail(err)
 		}
-		p.SetTerminal(term)
-		data = append([]byte(nil), p.Snap[end:]...)
+		data = append([]byte(nil), p.Snap[end:]...) // a small snapshot: all there
 		p.Snap, p.snapOff = nil, 0
 	}
 	return p.write(data) > 0 && live, nil
+}
+
+// restore is the history of a snapshot that the pane still restores, and the
+// output that waits for it.
+type restore struct {
+	dec  *libghostty.SnapshotDecoder // nil once all pages are there
+	src  []byte                      // the snapshot, which dec reads until it ends
+	held []byte                      // stream bytes, in their order, for after the history
+	done func()                      // runs once, when the restore ends; see WhenRestored
+}
+
+// heldStep is the most output that one RestoreStep writes.
+const heldStep = 64 << 10
+
+// Restoring reports whether the pane still restores the history of its
+// snapshot, or writes the output that waited for it. Its terminal shows the
+// screen of the snapshot already.
+func (p *Pane) Restoring() bool { return p.restore != nil }
+
+// Held returns the bytes of output that wait for the restore.
+func (p *Pane) Held() int {
+	if p.restore == nil {
+		return 0
+	}
+	return len(p.restore.held)
+}
+
+// WhenRestored runs done once when the restore ends: after its last page and
+// the output that waited, at an error, or at Close. Without a restore, it runs
+// done now. The snapshot that the decoder reads stays in memory until then.
+func (p *Pane) WhenRestored(done func()) {
+	if p.restore == nil {
+		done()
+		return
+	}
+	p.restore.done = done
+}
+
+// Step is what one RestoreStep did.
+type Step struct {
+	More   bool  // the restore goes on
+	Shift  int   // rows added above the screen that the terminal shows
+	Output bool  // it wrote program output that waited
+	Err    error // the history is not valid: the pane failed
+}
+
+// RestoreStep does a short part of the restore: one record of the history,
+// a page or the pixels of an image, or, after the last one, up to heldStep of
+// the output that waited, in its order. A page of the screen that the
+// terminal shows adds rows above it: its rows and scrollback move down by
+// Shift, and Gen changes. An error ends the restore and fails the pane, as a
+// snapshot that is not valid; the output that waited is dropped.
+func (p *Pane) RestoreStep() Step {
+	r := p.restore
+	if r == nil {
+		return Step{}
+	}
+	if r.dec != nil {
+		more, err := r.dec.Next()
+		if err != nil {
+			p.endRestore()
+			p.fail(err)
+			return Step{Err: err}
+		}
+		var shift int
+		if more {
+			pr, perr := r.dec.Progress()
+			active, aerr := p.Term.ActiveScreen()
+			if perr == nil && aerr == nil && pr.Kind == libghostty.SnapshotDecoderProgressKindPage && pr.Screen == active {
+				shift = int(pr.Rows)
+			}
+			if pr.Rows > 0 {
+				p.gen++ // the rows of the history moved
+			}
+		} else {
+			r.dec.Close() // all of the history is there
+			r.dec, r.src = nil, nil
+		}
+		return Step{More: true, Shift: shift}
+	}
+	n := p.heldPart(r.held)
+	output := p.write(r.held[:n]) > 0
+	r.held = r.held[n:]
+	if len(r.held) == 0 {
+		p.endRestore()
+		return Step{Output: output}
+	}
+	return Step{More: true, Output: output}
+}
+
+// heldPart returns how much of held the next step writes: at most heldStep,
+// and never more than one message of Rex, such as a resize, so that each has a
+// step of its own: a resize reflows all the history, which can take tens of
+// milliseconds. A part ends before a message that starts in it, and after one
+// that it starts with or that the last part began. A message that does not
+// end within heldStep goes on in the next part, as write holds it back.
+func (p *Pane) heldPart(held []byte) int {
+	limit := min(len(held), heldStep)
+	st := []byte("\x1b\\")
+	if len(p.pending) > 0 && p.continuesMarker(held) {
+		if end := bytes.Index(held[:limit], st); end >= 0 {
+			return end + len(st)
+		}
+		return limit
+	}
+	switch i := bytes.Index(held[:limit], p.marker); {
+	case i > 0:
+		return i // the message starts the next part
+	case i == 0:
+		if end := bytes.Index(held[len(p.marker):limit], st); end >= 0 {
+			return len(p.marker) + end + len(st)
+		}
+	}
+	return limit
+}
+
+// continuesMarker reports whether the bytes that write holds back, followed by
+// held, start a message of Rex. The held back bytes alone can be only an ESC.
+func (p *Pane) continuesMarker(held []byte) bool {
+	start := append(append([]byte(nil), p.pending...), held[:min(len(held), len(p.marker))]...)
+	return bytes.HasPrefix(start, p.marker) || bytes.HasPrefix(p.marker, start)
+}
+
+// endRestore frees the decoder, the snapshot and the output that waited, and
+// runs done.
+func (p *Pane) endRestore() {
+	r := p.restore
+	if r == nil {
+		return
+	}
+	p.restore = nil
+	if r.dec != nil {
+		r.dec.Close()
+	}
+	r.dec, r.src, r.held = nil, nil, nil
+	if r.done != nil {
+		r.done()
+	}
 }
 
 // Gen changes when the contents of the terminal can change: with output and
