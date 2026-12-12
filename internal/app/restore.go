@@ -44,7 +44,6 @@ func (a *app) restoreStep() {
 	}
 	step := p.RestoreStep()
 	if step.Shift > 0 && a.copy != nil && a.copy.blockID == id {
-		a.cancelScan() // its rows moved
 		a.copy.y += step.Shift
 		a.copy.ay += step.Shift
 		a.dirty = true

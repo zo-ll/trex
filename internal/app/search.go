@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -24,30 +26,27 @@ type search struct {
 	typed     []rune
 	typedBack bool // it started with ?
 
-	on    bool     // a search ran in this copy mode: its matches have marks
-	scan  *scan    // the search that goes on, or nil
-	queue []repeat // the n and N that came while it went on, in runs
-	keyed bool     // the last turn of the main loop took a key (see searchTurn)
-	nd    *needle  // the text to find, ready for a scan
-	memo  memo     // what the searches found
-	long  longFind // what the search of a long text found
+	// s searches term for needle. It stays open in copy mode, so a repeated
+	// search reads only what is new.
+	s      *libghostty.Search
+	term   *libghostty.Terminal
+	needle string
+	// found holds where the matches start, from the newest to the oldest, as
+	// of the pane's Gen gen. n and N read it again only after a change.
+	found []matchAt
+	gen   uint64
+	fresh bool // found is for term, needle and gen
 }
 
-// repeat is n (other false) or N, n times in a row.
-type repeat struct {
-	other bool
-	n     int
-}
-
-// matchAt is where a match starts on the screen, scrollback included.
+// matchAt is where a match starts on the screen, scrollback included. The
+// points stay true while the contents stay the same, unlike the grid
+// references of libghostty, which any terminal call can make invalid.
 type matchAt struct {
-	x, y int32
+	x, y int32 // small: there can be a million matches
 }
 
-// startSearch lets the user type the text to find. A search that goes on
-// ends: what the user types next replaces it.
+// startSearch lets the user type the text to find.
 func (a *app) startSearch(back bool) {
-	a.cancelScan()
 	a.search.typing, a.search.typed, a.search.typedBack = true, nil, back
 	a.dirty = true
 }
@@ -123,146 +122,94 @@ func (a *app) searchText(width int) string {
 }
 
 // find moves the copy cursor to the next match, or with other in the other
-// direction. After the last match it goes on at the other end. It reads the
-// first parts of the pane at once, and the main loop the others (see scan).
-// While a search goes on, an n or N waits for it, in its order.
+// direction. After the last match it goes on at the other end.
 func (a *app) find(p *pane.Pane, other bool) {
-	s := &a.search
+	s, c := &a.search, a.copy
 	if s.text == "" {
 		a.status("no search yet")
 		return
 	}
-	s.on = true
-	if s.scan != nil && a.stale(s.scan, p) {
-		a.cancelScan() // the cursor moved: this one begins from there
-	}
-	if s.scan != nil {
-		if n := len(s.queue); n > 0 && s.queue[n-1].other == other {
-			s.queue[n-1].n++
-		} else {
-			s.queue = append(s.queue, repeat{other, 1})
-		}
+	matches, err := a.matches(p)
+	if err != nil {
+		a.status("search: " + err.Error())
 		return
 	}
-	a.startScan(p, other)
-	for read := 0; s.scan != nil && read < partCells/2; { // a small pane at once
-		read += a.scanStep()
-	}
-	if s.scan != nil {
-		a.status(searching + s.text)
-	}
-}
-
-// startScan begins a search from the copy cursor. A long text needs no scan
-// (see findLong).
-func (a *app) startScan(p *pane.Pane, other bool) {
-	s, c := &a.search, a.copy
-	back := s.back != other
-	if len(s.text) > maxScanText {
-		m, found, turned, err := a.findLong(p, back, c.x, c.y)
-		if err != nil {
-			a.status("search: " + err.Error())
-			return
-		}
-		a.foundAt(p, m, found, turned, back)
+	if len(matches) == 0 {
+		a.status("not found: " + s.text)
 		return
 	}
-	if s.nd == nil || s.nd.text != s.text {
-		s.nd = newNeedle(s.text)
-	}
-	s.scan = newScan(p, s.nd, back, c.x, c.y)
-}
-
-// searching is the notice while a search goes on.
-const searching = "searching "
-
-// foundAt moves the copy cursor to the match at m, or tells that there is
-// none.
-func (a *app) foundAt(p *pane.Pane, m matchAt, found, turned, back bool) {
-	if !found {
-		a.status("not found: " + a.search.text)
-		return
-	}
-	notice := ""
-	if turned {
-		notice = "search went on at the top"
-		if back {
-			notice = "search went on at the bottom"
+	// The matches run from the newest, at the bottom, to the oldest.
+	at := func(i int) (x, y int) { return int(matches[i].x), int(matches[i].y) }
+	// compare is negative for a match above the cursor, and 0 at the cursor.
+	compare := func(i int) int {
+		x, y := at(i)
+		if y != c.y {
+			return y - c.y
 		}
+		return x - c.x
 	}
-	a.moveCopy(p, int(m.x)-a.copy.x, int(m.y)-a.copy.y)
+	i, notice := 0, ""
+	if s.back != other { // up
+		if i = sort.Search(len(matches), func(i int) bool { return compare(i) < 0 }); i == len(matches) {
+			i, notice = 0, "search went on at the bottom"
+		}
+	} else if i = sort.Search(len(matches), func(i int) bool { return compare(i) <= 0 }) - 1; i < 0 {
+		i, notice = len(matches)-1, "search went on at the top"
+	}
+	x, y := at(i)
+	a.moveCopy(p, x-c.x, y-c.y)
 	a.status(notice)
 }
 
-// searchWork returns a channel that is ready while a search goes on.
-func (a *app) searchWork() <-chan struct{} {
-	if a.search.scan == nil {
-		return nil
-	}
-	return idleReady
-}
-
-// scanStep reads the next part of the search, and returns how many cells it
-// read. It drops a search whose pane, terminal, text or copy cursor changed,
-// or whose copy mode ended; output does not stop it. At its end, the next n
-// or N that waits begins.
-func (a *app) scanStep() int {
-	sc := a.search.scan
-	if sc == nil {
-		return 0
-	}
-	// copyPane ends copy mode after a resize, or when its pane went away, and
-	// with it the search.
-	p := a.copyPane()
-	if a.search.scan != sc {
-		return 0
-	}
-	if a.stale(sc, p) {
-		a.cancelScan()
-		return 0
-	}
-	m, found, done, handled := sc.skip(&a.search.memo)
-	read := 0
-	if !handled {
-		m, found, done, read = sc.step()
-	}
-	if !found && !done {
-		return read
-	}
-	a.search.scan = nil
-	if p.Gen() == sc.gen { // the contents are as when it began
-		a.search.memo.add(p, sc, m, found)
-	}
-	a.foundAt(p, m, found, sc.turned, sc.back)
-	for a.search.scan == nil && len(a.search.queue) > 0 && a.copy != nil {
-		other := a.search.queue[0].other
-		if a.search.queue[0].n--; a.search.queue[0].n == 0 {
-			a.search.queue = a.search.queue[1:]
+// matches returns where all matches in the pane start, from the newest to
+// the oldest. While the contents of the pane stay the same, it returns what it
+// found before: the list of libghostty is a copy of all matches.
+func (a *app) matches(p *pane.Pane) ([]matchAt, error) {
+	s := &a.search
+	if s.s == nil || s.term != p.Term {
+		a.closeSearch()
+		n, err := libghostty.NewSearch(p.Term)
+		if err != nil {
+			return nil, err
 		}
-		a.startScan(p, other)
-		a.status(searching + a.search.text)
+		s.s, s.term, s.needle = n, p.Term, ""
 	}
-	return read
-}
-
-// stale reports whether scan sc is not for the copy cursor in pane p.
-func (a *app) stale(sc *scan, p *pane.Pane) bool {
-	c := a.copy
-	return p == nil || c == nil || p != sc.p || p.Term != sc.term || a.search.text != sc.text || c.x != sc.cx || c.y != sc.cy
-}
-
-// cancelScan ends the search that goes on, and the n and N that wait for it.
-func (a *app) cancelScan() {
-	if sc := a.search.scan; sc != nil && strings.HasPrefix(a.msg, searching) && a.msg[len(searching):] == sc.text {
-		a.status("")
+	if s.needle != s.text {
+		if err := s.s.SetNeedle([]byte(s.text)); err != nil {
+			return nil, err
+		}
+		s.needle, s.fresh = s.text, false
 	}
-	a.search.scan, a.search.queue = nil, nil
+	if s.fresh && s.gen == p.Gen() {
+		return s.found, nil
+	}
+	s.fresh = false
+	if err := s.s.Run(); err != nil {
+		return nil, err
+	}
+	matches, err := s.s.Matches()
+	if err != nil {
+		return nil, err
+	}
+	s.found = slices.Grow(s.found[:0], len(matches))
+	for i := range matches {
+		var m matchAt
+		if pt, err := p.Term.PointFromGridRef(&matches[i].Start, libghostty.PointTagScreen); err == nil {
+			m = matchAt{int32(pt.X), int32(pt.Y)}
+		}
+		s.found = append(s.found, m)
+	}
+	s.gen, s.fresh = p.Gen(), true
+	return s.found, nil
 }
 
 // closeSearch ends a search when copy mode ends. Its text stays.
 func (a *app) closeSearch() {
-	a.cancelScan()
-	a.search.on, a.search.typing = false, false
+	if a.search.s != nil {
+		a.search.s.Close()
+	}
+	a.search.s, a.search.term, a.search.typing = nil, nil, false
+	a.search.found, a.search.fresh = nil, false
 }
 
 // matchSGR marks the matches: the text in the color of the background, so it is

@@ -174,8 +174,6 @@ func Run(sock, label string) error {
 			a.findIdle()
 		case <-a.restoreWork():
 			a.restoreStep()
-		case <-a.searchWork():
-			a.searchTurn(events)
 		case <-a.idleWork():
 			a.idleStep()
 		case <-noColors:
@@ -233,26 +231,4 @@ func (a *app) endReports(events <-chan input.Event) {
 			return
 		}
 	}
-}
-
-// searchTurn runs the next part of a search, but a key that waits goes
-// first, unless the last turn took one: keys and parts take turns. A key
-// waits for no more than one part, and a search goes on while keys come all
-// the time.
-func (a *app) searchTurn(events <-chan input.Event) {
-	if !a.search.keyed {
-		select {
-		case ev, ok := <-events:
-			if !ok {
-				a.quit = "input closed"
-				return
-			}
-			a.handleInput(ev)
-			a.search.keyed = true
-			return
-		default:
-		}
-	}
-	a.search.keyed = false
-	a.scanStep()
 }
