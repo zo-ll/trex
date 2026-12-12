@@ -221,12 +221,14 @@ const matchSGR = "\x1b[0;7;33m"
 // in a row goes on in the next one.
 //
 // It runs for each frame in copy mode with a search, so it reads the rows into
-// the same two buffers, which it keeps only while it runs.
+// the same two buffers, which it keeps only while it runs. It makes the lower
+// case copy of find only for a row that has its bytes: a long pasted search
+// text costs nothing in a frame where no row can hold it.
 func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int) bool) {
-	needle := appendLowerASCII(nil, find)
-	if len(needle) == 0 {
+	if find == "" {
 		return
 	}
+	var needle []byte                   // find in lower case, which has the same bytes
 	row := make([]byte, 0, max(r.W, 0)) // the text of a row, lower case
 	cells := make([]int, 0, cap(row))   // the column of each byte in row
 	for y := r.Y; y < r.Y+r.H; y++ {
@@ -260,6 +262,12 @@ func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int
 			end = written
 		}
 		line := row[:end]
+		if len(line) < len(find) {
+			continue
+		}
+		if needle == nil {
+			needle = appendLowerASCII(make([]byte, 0, len(find)), find)
+		}
 		for from := 0; ; {
 			i := bytes.Index(line[from:], needle)
 			if i < 0 {

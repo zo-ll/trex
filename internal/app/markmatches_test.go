@@ -2,6 +2,7 @@ package app
 
 import (
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -153,5 +154,48 @@ func TestMarkMatchesAllocatesOnce(t *testing.T) {
 	markMatches(f, r, "e", wraps)
 	if asked != 40 {
 		t.Errorf("asked about %d wraps, want 40", asked)
+	}
+}
+
+// bytesPerCall returns the bytes that f allocates on average.
+func bytesPerCall(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for range 20 {
+		f()
+	}
+	runtime.ReadMemStats(&after)
+	return (after.TotalAlloc - before.TotalAlloc) / 20
+}
+
+// A search text longer than any row costs no copy of it, however long it is.
+// A text with more bytes than a row has columns still matches, when the row
+// has its bytes: here 30 é of two bytes each in 40 columns.
+func TestMarkMatchesLongSearchText(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector changes the allocations")
+	}
+	f := screen.NewFrame(120, 40)
+	for i := range f.Cells {
+		f.Cells[i] = screen.Cell{Ch: "e"}
+	}
+	r := layout.Rect{W: 120, H: 40}
+	noWrap := func(int) bool { return false }
+	for _, n := range []int{1 << 10, 1 << 16, 1 << 20} {
+		for _, c := range []string{"e", "E"} {
+			find := strings.Repeat(c, n)
+			if b := bytesPerCall(func() { markMatches(f, r, find, noWrap) }); b > 2048 { // the two buffers of a row
+				t.Errorf("%d × %s: %d bytes for each frame", n, c, b)
+			}
+		}
+	}
+	g := screen.NewFrame(40, 1)
+	for x := range 40 {
+		g.Set(x, 0, screen.Cell{Ch: "é"})
+	}
+	markMatches(g, layout.Rect{W: 40, H: 1}, strings.Repeat("é", 30), noWrap)
+	if g.At(0, 0).SGR != matchSGR || g.At(29, 0).SGR != matchSGR || g.At(30, 0).SGR == matchSGR {
+		t.Error("30 é in a row of 40 é have no mark, or a wrong one")
 	}
 }
