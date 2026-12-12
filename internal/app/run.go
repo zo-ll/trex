@@ -175,7 +175,7 @@ func Run(sock, label string) error {
 		case <-a.restoreWork():
 			a.restoreStep()
 		case <-a.searchWork():
-			a.scanStep()
+			a.searchTurn(events)
 		case <-a.idleWork():
 			a.idleStep()
 		case <-noColors:
@@ -232,5 +232,20 @@ func (a *app) endReports(events <-chan input.Event) {
 		case <-end:
 			return
 		}
+	}
+}
+
+// searchTurn runs the next part of a search, but a key that waits goes first:
+// a key waits for no more than the part that runs when it comes.
+func (a *app) searchTurn(events <-chan input.Event) {
+	select {
+	case ev, ok := <-events:
+		if !ok {
+			a.quit = "input closed"
+			return
+		}
+		a.handleInput(ev)
+	default:
+		a.scanStep()
 	}
 }

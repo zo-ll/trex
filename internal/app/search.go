@@ -24,24 +24,25 @@ type search struct {
 	typed     []rune
 	typedBack bool // it started with ?
 
-	on   bool  // a search ran in this copy mode: its matches have marks
-	scan *scan // the search that goes on, or nil
-	// none is a search that found nothing in the contents of a terminal as of
-	// a Gen of its pane: the same search again knows that at once.
-	none struct {
-		term *libghostty.Terminal
-		gen  uint64
-		text string
-	}
+	on    bool    // a search ran in this copy mode: its matches have marks
+	scan  *scan   // the search that goes on, or nil
+	queue []bool  // the n (false) and N (true) that came while it went on
+	nd    *needle // the text to find, ready for a scan
+	memo  memo    // what the searches found
 }
+
+// maxQueue is the most n and N that wait for a search.
+const maxQueue = 1024
 
 // matchAt is where a match starts on the screen, scrollback included.
 type matchAt struct {
 	x, y int32
 }
 
-// startSearch lets the user type the text to find.
+// startSearch lets the user type the text to find. A search that goes on
+// ends: what the user types next replaces it.
 func (a *app) startSearch(back bool) {
+	a.cancelScan()
 	a.search.typing, a.search.typed, a.search.typedBack = true, nil, back
 	a.dirty = true
 }
@@ -118,25 +119,59 @@ func (a *app) searchText(width int) string {
 
 // find moves the copy cursor to the next match, or with other in the other
 // direction. After the last match it goes on at the other end. It reads the
-// first part of the pane at once, and the main loop the others (see scan).
+// first parts of the pane at once, and the main loop the others (see scan).
+// While a search goes on, an n or N waits for it, in its order.
 func (a *app) find(p *pane.Pane, other bool) {
-	s, c := &a.search, a.copy
+	s := &a.search
 	if s.text == "" {
 		a.status("no search yet")
 		return
 	}
 	s.on = true
-	if s.none.term == p.Term && s.none.gen == p.Gen() && s.none.text == s.text {
-		a.status("not found: " + s.text)
+	if s.scan != nil {
+		if len(s.queue) < maxQueue {
+			s.queue = append(s.queue, other)
+		}
 		return
 	}
-	s.scan = newScan(p, s.text, s.back != other, c.x, c.y)
-	for read := 0; s.scan != nil && read < scanRows; { // a small pane at once
+	a.startScan(p, other)
+	for read := 0; s.scan != nil && read < partCells/2; { // a small pane at once
 		read += a.scanStep()
 	}
 	if s.scan != nil {
-		a.status("searching " + s.text)
+		a.status(searching + s.text)
 	}
+}
+
+// startScan begins a search from the copy cursor.
+func (a *app) startScan(p *pane.Pane, other bool) {
+	s, c := &a.search, a.copy
+	back := s.back != other
+	if s.nd == nil || s.nd.text != s.text {
+		s.nd = newNeedle(s.text)
+	}
+	s.scan = newScan(p, s.nd, back, c.x, c.y)
+}
+
+// searching is the notice while a search goes on.
+const searching = "searching "
+
+// foundAt moves the copy cursor to the match at m, or tells that there is
+// none.
+func (a *app) foundAt(p *pane.Pane, m matchAt, found, turned, back bool) {
+	if !found {
+		a.status("not found: " + a.search.text)
+		return
+	}
+	notice := ""
+	if turned {
+		notice = "search went on at the top"
+		if back {
+			notice = "search went on at the bottom"
+		}
+	}
+	a.moveCopy(p, int(m.x)-a.copy.x, int(m.y)-a.copy.y)
+	a.status(notice)
 }
 
 // searchWork returns a channel that is ready while a search goes on.
@@ -147,47 +182,60 @@ func (a *app) searchWork() <-chan struct{} {
 	return idleReady
 }
 
-// scanStep reads the next part of the search, and returns how many rows it
+// scanStep reads the next part of the search, and returns how many cells it
 // read. It drops a search whose pane, terminal, text or copy cursor changed,
-// or whose copy mode ended; output does not stop it.
+// or whose copy mode ended; output does not stop it. At its end, the next n
+// or N that waits begins.
 func (a *app) scanStep() int {
 	sc := a.search.scan
 	if sc == nil {
 		return 0
 	}
-	// copyPane ends copy mode after a resize, or when its pane went away.
-	p, c := a.copyPane(), a.copy
-	if p == nil || p != sc.p || p.Term != sc.term || a.search.text != sc.text || c.x != sc.cx || c.y != sc.cy {
-		a.search.scan = nil // stale
+	// copyPane ends copy mode after a resize, or when its pane went away, and
+	// with it the search.
+	p := a.copyPane()
+	if a.search.scan != sc {
 		return 0
 	}
-	m, found, done, read := sc.step()
+	c := a.copy
+	if p == nil || p != sc.p || p.Term != sc.term || a.search.text != sc.text || c.x != sc.cx || c.y != sc.cy {
+		a.cancelScan()
+		return 0
+	}
+	m, found, done, handled := sc.skip(&a.search.memo)
+	read := 0
+	if !handled {
+		m, found, done, read = sc.step()
+	}
 	if !found && !done {
 		return read
 	}
 	a.search.scan = nil
-	if !found {
-		// As of the contents when it began: after output, the Gen differs.
-		a.search.none.term, a.search.none.gen, a.search.none.text = sc.term, sc.gen, sc.text
-		a.status("not found: " + sc.text)
-		return read
+	if p.Gen() == sc.gen { // the contents are as when it began
+		a.search.memo.add(p, sc, m, found)
 	}
-	notice := ""
-	if sc.turned {
-		notice = "search went on at the top"
-		if sc.back {
-			notice = "search went on at the bottom"
-		}
+	a.foundAt(p, m, found, sc.turned, sc.back)
+	for a.search.scan == nil && len(a.search.queue) > 0 && a.copy != nil {
+		other := a.search.queue[0]
+		a.search.queue = a.search.queue[1:]
+		a.startScan(p, other)
+		a.status(searching + a.search.text)
 	}
-	a.moveCopy(sc.p, int(m.x)-c.x, int(m.y)-c.y)
-	a.status(notice)
 	return read
+}
+
+// cancelScan ends the search that goes on, and the n and N that wait for it.
+func (a *app) cancelScan() {
+	if sc := a.search.scan; sc != nil && strings.HasPrefix(a.msg, searching) && a.msg[len(searching):] == sc.text {
+		a.status("")
+	}
+	a.search.scan, a.search.queue = nil, nil
 }
 
 // closeSearch ends a search when copy mode ends. Its text stays.
 func (a *app) closeSearch() {
-	a.search.on, a.search.scan, a.search.typing = false, nil, false
-	a.search.none.term = nil
+	a.cancelScan()
+	a.search.on, a.search.typing = false, false
 }
 
 // matchSGR marks the matches: the text in the color of the background, so it is

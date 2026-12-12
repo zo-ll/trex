@@ -9,15 +9,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/trex/internal/pane"
 	"go.mitchellh.com/libghostty"
 )
 
 // nativeFind is find before #102: all matches from the search of libghostty,
 // as points, and the next one after or before the cursor, with the points in
-// order. It returns the
-// match and the notice, or found false.
+// order. It returns the match and the notice, or found false. A match that
+// starts in a run of blank cells is at its real cell (see correctBlank).
 func nativeFind(t *testing.T, term *libghostty.Terminal, text string, back bool, cx, cy int) (m matchAt, notice string, found bool) {
+	return nativeFindIn(t, term, text, back, cx, cy, true)
+}
+
+func nativeFindIn(t *testing.T, term *libghostty.Terminal, text string, back bool, cx, cy int, correct bool) (m matchAt, notice string, found bool) {
 	t.Helper()
 	s, err := libghostty.NewSearch(term)
 	if err != nil {
@@ -34,10 +39,12 @@ func nativeFind(t *testing.T, term *libghostty.Terminal, text string, back bool,
 	for i := range ms {
 		pt, _ := term.PointFromGridRef(&ms[i].Start, libghostty.PointTagScreen)
 		pts[i] = matchAt{int32(pt.X), int32(pt.Y)}
+		if correct {
+			pts[i] = correctBlank(t, term, pts[i])
+		}
 	}
 	// Sorted from the bottom: the list of libghostty is not always in that
-	// order within a row, as for the spaces of a run, where the old find
-	// went to the last one.
+	// order within a row, as for the spaces of a run.
 	slices.SortFunc(pts, func(a, b matchAt) int {
 		if a.y != b.y {
 			return int(b.y - a.y)
@@ -61,9 +68,81 @@ func nativeFind(t *testing.T, term *libghostty.Terminal, text string, back bool,
 	return pts[i], notice, true
 }
 
+// correctBlank returns the real cell of a match that libghostty puts at m.
+// Its formatter writes a run of k blank cells as k spaces before the next
+// cell with text, at c, but its point map gives the j-th space the cell j
+// before c (appendBlankPoints walks back from c): the first space gets the
+// last cell of the run. The real cell of the j-th space is the j-th cell of
+// the run.
+func correctBlank(t *testing.T, term *libghostty.Terminal, m matchAt) matchAt {
+	t.Helper()
+	cols16, _ := term.Cols()
+	cols := int(cols16)
+	type cellKind int
+	const (
+		text cellKind = iota
+		blank
+		spacer
+	)
+	kind := func(i int) cellKind {
+		ref, err := term.GridRef(screenPoint(i%cols, i/cols))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := ref.Cell()
+		if w, _ := c.Wide(); w == libghostty.CellWideSpacerHead || w == libghostty.CellWideSpacerTail {
+			return spacer
+		}
+		if has, _ := c.HasText(); !has {
+			return blank
+		}
+		if cp, _ := c.Codepoint(); cp == ' ' {
+			return blank
+		}
+		return text
+	}
+	wraps := func(y int) bool {
+		ref, err := term.GridRef(screenPoint(0, y))
+		if err != nil {
+			return false
+		}
+		r, _ := ref.Row()
+		w, _ := r.Wrap()
+		return w
+	}
+	at := int(m.y)*cols + int(m.x)
+	if kind(at) != blank {
+		return m
+	}
+	c := at // the cell with text after the run
+	for kind(c) != text {
+		if c++; c%cols == 0 && !wraps(c/cols-1) {
+			t.Fatalf("no text after the blank cell at %v", m)
+		}
+	}
+	var run []int // the blank cells before c, in order
+	for i := c - 1; i >= 0; i-- {
+		if k := kind(i); k == text {
+			break
+		} else if k == blank {
+			run = append(run, i)
+		}
+		if i%cols == 0 && (i == 0 || !wraps(i/cols-1)) {
+			break // the start of the line
+		}
+	}
+	slices.Reverse(run)
+	j := c - at
+	if j < 1 || j > len(run) {
+		t.Fatalf("the blank cell at %v is not in the run before %d,%d", m, c%cols, c/cols)
+	}
+	r := run[j-1]
+	return matchAt{int32(r % cols), int32(r / cols)}
+}
+
 // scanFind runs a scan to its end.
 func scanFind(p *pane.Pane, text string, back bool, cx, cy int) (m matchAt, notice string, found bool, steps int) {
-	sc := newScan(p, text, back, cx, cy)
+	sc := newScan(p, newNeedle(text), back, cx, cy)
 	for {
 		steps++
 		m, found, done, _ := sc.step()
@@ -83,19 +162,25 @@ func scanFind(p *pane.Pane, text string, back bool, cx, cy int) (m matchAt, noti
 // characters and the cell that one leaves at the end of a row, emoji and
 // marks, written spaces at the ends, overlapping matches, styles, blank lines.
 var scanCorpora = map[string]string{
-	"mixed":    strings.Repeat("Error: Request failed; RETRYING error\r\n", 60),
-	"wrapped":  strings.Repeat(strings.Repeat("abcdefghij", 20)+"\r\n", 40),
-	"wide":     strings.Repeat("漢字x漢字 "+strings.Repeat("漢", 39)+"zz\r\n", 30),
-	"emoji":    strings.Repeat("👍🏽 ok é é 🇮🇹 ok\r\n", 40),
-	"trailing": strings.Repeat("end   \r\n"+strings.Repeat("y", 77)+"   end\r\n", 30),
-	"overlap":  strings.Repeat("aaaa ab aaa\r\n", 40),
-	"colored":  strings.Repeat("\x1b[31mre\x1b[32md\x1b[0m red\r\n", 40),
-	"blank":    strings.Repeat("\r\n\r\nx  y\r\n", 30),
-	"long":     strings.Repeat("q", 2000) + "needle" + strings.Repeat("q", 2000) + "\r\n", // a line of 50 rows
-	"widewrap": strings.Repeat("x"+strings.Repeat("漢", 40)+"zz\r\n", 20),                  // the last cell of a row stays empty
+	"mixed":     strings.Repeat("Error: Request failed; RETRYING error\r\n", 60),
+	"wrapped":   strings.Repeat(strings.Repeat("abcdefghij", 20)+"\r\n", 40),
+	"wide":      strings.Repeat("漢字x漢字 "+strings.Repeat("漢", 39)+"zz\r\n", 30),
+	"emoji":     strings.Repeat("👍🏽 ok é é 🇮🇹 ok\r\n", 40),
+	"trailing":  strings.Repeat("end   \r\n"+strings.Repeat("y", 77)+"   end\r\n", 30),
+	"overlap":   strings.Repeat("aaaa ab aaa\r\n", 40),
+	"colored":   strings.Repeat("\x1b[31mre\x1b[32md\x1b[0m red\r\n", 40),
+	"blank":     strings.Repeat("\r\n\r\nx  y\r\n", 30),
+	"tabs":      strings.Repeat("\tX\t Y  \tZ\r\n", 40),
+	"tabstop":   strings.Repeat("a\tB  \tFOO\r\n", 40),
+	"gap":       strings.Repeat("\x1b[15CZK\r\n\x1b[10C字p\r\n", 40),
+	"spaces":    strings.Repeat("a  bc  \r\n\x1b[5C FOO\r\n", 40),
+	"complex":   strings.Repeat("\x1b[8msecret\x1b[0m\r\nx👏🏽y👩‍👩‍👦‍👦Z\r\n", 40),
+	"unwritten": strings.Repeat("X\x1b[15C a\r\n"+strings.Repeat("x", 77)+"  X漢z\r\n", 40),
+	"long":      strings.Repeat("q", 2000) + "needle" + strings.Repeat("q", 2000) + "\r\n", // a line of 50 rows
+	"widewrap":  strings.Repeat("x"+strings.Repeat("漢", 40)+"zz\r\n", 20),                  // the last cell of a row stays empty
 }
 
-var scanNeedles = []string{"e", "ok", "aa", "a a", "d r", "end", "y   e", "zz", "ij", "jabc", "red", "x  y", " ", "needle", "absent", "É", "漢x"}
+var scanNeedles = []string{" x", "x ", "  ", "   ", " b", " a", " 字", "x  x", "secret", "👏", "🏽", "y", "c d", "foo", "e", "ok", "aa", "a a", "d r", "end", "y   e", "zz", "ij", "jabc", "red", "x  y", " ", "needle", "absent", "É", "漢x"}
 
 // The scan finds the match that the search of libghostty finds, from many
 // places of the copy cursor, in both directions, with the same notice, and
@@ -111,9 +196,14 @@ func TestScanFindsAsLibghostty(t *testing.T) {
 		p.SetTerminal(term)
 		term.VTWrite([]byte(out))
 		sb, _ := term.Scrollbar()
+		last := int(sb.Total) - 1
 		for _, text := range scanNeedles {
+			cursors := [][2]int{{1, 0}, {1, 1}, {1, 2}, {1, 10}, {1, last}, {79, last}, {0, 0}}
 			for range 8 {
-				cx, cy := rng.IntN(80), rng.IntN(int(sb.Total))
+				cursors = append(cursors, [2]int{rng.IntN(80), rng.IntN(last + 1)})
+			}
+			for _, cur := range cursors {
+				cx, cy := cur[0], cur[1]
 				for _, back := range []bool{false, true} {
 					wm, wn, wf := nativeFind(t, term, text, back, cx, cy)
 					gm, gn, gf, _ := scanFind(p, text, back, cx, cy)
@@ -124,6 +214,27 @@ func TestScanFindsAsLibghostty(t *testing.T) {
 			}
 		}
 		p.Close()
+	}
+}
+
+// For a match that starts in a run of blank cells, libghostty gives a cell
+// of the run in the reverse order (see correctBlank); the search goes to the
+// cell where the match starts.
+func TestScanGoesToTheFirstCellOfAMatchInBlankCells(t *testing.T) {
+	term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pane.New("p", 1, nil)
+	p.SetTerminal(term)
+	defer p.Close()
+	term.VTWrite([]byte(strings.Repeat("a\tB  \tFOO\r\n", 40)))
+	// The tab leaves cells 1 through 7 blank: " B" starts at 7.
+	raw, _, _ := nativeFindIn(t, term, " B", false, 1, 0, false)
+	fixed, _, _ := nativeFind(t, term, " B", false, 1, 0)
+	got, _, _, _ := scanFind(p, " B", false, 1, 0)
+	if raw != (matchAt{1, 1}) || fixed != (matchAt{7, 0}) || got != fixed {
+		t.Errorf("libghostty %v, its real cell %v, the search %v", raw, fixed, got)
 	}
 }
 
@@ -249,7 +360,7 @@ func TestSearchStopsWhenItIsStale(t *testing.T) {
 	a, _ = scanApp(t)
 	typeKeys(a, "gg/absent")
 	enter(a)
-	more := strings.Repeat("more output\r\n", 2*scanRows)
+	more := strings.Repeat("more output\r\n", 2*partCells/80)
 	for steps = 0; a.searchWork() != nil && steps < 200; steps++ {
 		feedLeft(a, more)
 		a.scanStep()
@@ -309,49 +420,103 @@ func TestSearchWithOutputKnowsNothing(t *testing.T) {
 	}
 }
 
-// BenchmarkSearch runs a search from the bottom of 50,000 compressed lines to
-// its result, with the steps that the main loop runs: for a text that is not
-// there, one in each line, and one in each pair of cells. longest-ns is the
-// longest piece of work that the main loop does at a time.
+// BenchmarkSearch runs a search to its result, with the steps that the main
+// loop runs, and reports the longest step (longest-ns). In 50,000 compressed
+// lines from the bottom: a text that is not there, one in each line, one in
+// each pair of cells, and one match in the first line (sparse); its repeat
+// (sparse-repeat), which the memo answers. In lines that wrap over 1,000
+// rows, from the middle, both ways: one match in each cell, at 80 and 320
+// columns. A pasted text of 1 MiB that is not there.
 func BenchmarkSearch(b *testing.B) {
-	for _, c := range []struct{ name, line, find string }{
-		{"rare", "error: request failed; retrying", "absent"},
-		{"common", "error: request failed; retrying", "e"},
-		{"dense", strings.Repeat("x ", 21), "x"},
+	lines := func(line string) string { return strings.Repeat(line+"\r\n", 50000) }
+	log := lines("error: request failed; retrying")
+	for _, c := range []struct {
+		name   string
+		cols   uint16
+		out    string
+		text   string
+		back   bool
+		cx, cy int
+		repeat bool
+	}{
+		{"rare", 80, log, "absent", true, 0, 50000, false},
+		{"common", 80, log, "e", true, 0, 50000, false},
+		{"dense", 80, lines(strings.Repeat("x ", 21)), "x", true, 0, 50000, false},
+		{"sparse", 80, "MARK\r\n" + log, "MARK", true, 0, 50001, false},
+		{"sparse-repeat", 80, "MARK\r\n" + log, "MARK", true, 0, 0, true},
+		{"wrapped-back", 80, strings.Repeat("x", 80*1000), "x", true, 40, 500, false},
+		{"wrapped-forward", 80, strings.Repeat("x", 80*1000), "x", false, 40, 500, false},
+		{"wrapped320-back", 320, strings.Repeat("q", 320*1000), "q", true, 160, 500, false},
+		{"wrapped320-forward", 320, strings.Repeat("q", 320*1000), "q", false, 160, 500, false},
+		{"paste", 80, log, strings.Repeat("q", 1<<20), true, 0, 50000, false},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			a, _ := copyApp(b)
-			term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24), libghostty.WithMaxScrollbackBytes(64<<20))
-			if err != nil {
-				b.Fatal(err)
-			}
-			p := pane.New("left", 1, nil)
-			p.SetTerminal(term)
-			b.Cleanup(p.Close)
+			p := widePane(b, c.cols, c.out)
 			a.panes["left"] = p
-			term.VTWrite([]byte(strings.Repeat(c.line+"\r\n", 50000)))
-			for p.CompressStep() {
-			}
 			press(a, "[")
-			a.search.text, a.search.back = c.find, true
-			x, y := a.copy.x, a.copy.y
-			var longest time.Duration
-			b.ReportAllocs()
-			for b.Loop() {
-				a.copy.x, a.copy.y = x, y
-				a.search.none.term = nil // not what the last one knows
+			a.search.text, a.search.back = c.text, c.back
+			run := func() time.Duration {
+				a.copy.x, a.copy.y = c.cx, c.cy
 				start := time.Now()
 				a.find(p, false)
-				longest = max(longest, time.Since(start))
+				longest := time.Since(start)
 				for a.searchWork() != nil {
 					start = time.Now()
 					a.scanStep()
 					longest = max(longest, time.Since(start))
 				}
+				return longest
+			}
+			if c.repeat {
+				run() // what the repeats know
+			}
+			var longest time.Duration
+			b.ReportAllocs()
+			for b.Loop() {
+				if !c.repeat {
+					a.search.memo = memo{} // not what the last one knows
+				}
+				longest = max(longest, run())
 			}
 			b.ReportMetric(float64(longest.Nanoseconds()), "longest-ns")
 		})
 	}
+}
+
+// BenchmarkKeyDuringSearch sends keys to the main loop of searchTurn while a
+// search for a text that is not there reads 50,000 compressed lines, and
+// reports the longest time from a send to the dispatch of its key
+// (dispatch-ns).
+func BenchmarkKeyDuringSearch(b *testing.B) {
+	a, _ := copyApp(b)
+	p := widePane(b, 80, strings.Repeat("error: request failed; retrying\r\n", 50000))
+	a.panes["left"] = p
+	press(a, "[")
+	var longest time.Duration
+	for b.Loop() {
+		a.search.memo = memo{}
+		typeKeys(a, "G?absent")
+		enter(a)
+		events := make(chan input.Event, 1)
+		sent := make(chan time.Time, 1)
+		go func() {
+			time.Sleep(time.Duration(rand.IntN(5000)) * time.Microsecond)
+			sent <- time.Now()
+			events <- input.Event{Kind: input.EventKey, Key: input.Key{Rune: 'k'}}
+		}()
+		y := a.copy.y
+		for a.searchWork() != nil && a.copy.y == y {
+			a.searchTurn(events)
+		}
+		at := <-sent
+		if a.copy.y == y { // the search ended first: no part was in the way
+			a.handleInput(<-events)
+			continue
+		}
+		longest = max(longest, time.Since(at))
+	}
+	b.ReportMetric(float64(longest.Nanoseconds()), "dispatch-ns")
 }
 
 // A match across the edge of two parts of a long line is found: the parts
@@ -385,6 +550,389 @@ func TestScanFindsAcrossTheEdgeOfAPart(t *testing.T) {
 		wm, _, wf := nativeFind(t, term, "needle", c.back, c.cx, c.cy)
 		if gm != wm || gf != wf || gm != c.wantAt {
 			t.Errorf("back %v from %d,%d: got %v %v, libghostty %v %v, want %v", c.back, c.cx, c.cy, gm, gf, wm, wf, c.wantAt)
+		}
+	}
+}
+
+// widePane is a pane cols wide with out in a compressed history of 64 MiB,
+// for a scan.
+func widePane(t testing.TB, cols uint16, out string) *pane.Pane {
+	t.Helper()
+	term, err := libghostty.NewTerminal(libghostty.WithSize(cols, 24), libghostty.WithMaxScrollbackBytes(64<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pane.New("left", 1, nil)
+	p.SetTerminal(term)
+	t.Cleanup(p.Close)
+	term.VTWrite([]byte(out))
+	for p.CompressStep() {
+	}
+	return p
+}
+
+// scanWork runs a scan to its end, as scanFind, and returns the most cells
+// that one step formatted and read one by one.
+func scanWork(p *pane.Pane, text string, back bool, cx, cy int) (m matchAt, found bool, formatted, reads, steps int) {
+	sc := newScan(p, newNeedle(text), back, cx, cy)
+	for {
+		steps++
+		m, found, done, _ := sc.step()
+		if found || done {
+			return m, found, sc.maxFormatted, sc.maxReads, steps
+		}
+	}
+}
+
+// A step of a scan does work that does not depend on how many matches there
+// are, how long a line is, or how long the text is: it formats a part and
+// some of it again to find the cell of a match, and reads some cells of a
+// few rows. Dense matches in a line that wraps over many rows, with the
+// cursor in the middle, in both directions; a text of 1 MiB; one match at
+// the end of a line of 20,000 rows.
+func TestScanStepsAreBounded(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		cols   uint16
+		out    string
+		text   string
+		cx, cy int
+	}{
+		{"wrapped 80", 80, strings.Repeat("x", 80*1000), "x", 0, 500},
+		{"wrapped 320", 320, strings.Repeat("q", 320*200), "q", 0, 100},
+		{"wrapped pairs", 80, strings.Repeat("x ", 40*1000), "x x", 3, 500},
+		{"lines 300", 300, strings.Repeat(strings.Repeat("q", 299)+"\r\n", 1000), "q", 299, 990},
+		{"paste", 80, strings.Repeat("error: request failed; retrying\r\n", 5000), strings.Repeat("q", 1<<20), 0, 5000},
+		{"far match", 80, strings.Repeat("x", 80*20000) + "MARK", "MARK", 0, 0},
+	} {
+		p := widePane(t, c.cols, c.out)
+		cols := int(c.cols)
+		// A part, then the formats that find the row and the cell of the
+		// match and of the cursor: each is no larger than the part.
+		maxFormatted := (partCells + (2*cutRows+1)*cols) * 20
+		maxReads := 6*cols + 8*cutRows + 16
+		for _, back := range []bool{false, true} {
+			cx, cy := c.cx, c.cy
+			for round := range 2 { // a first search, and a repeat from its match
+				got, gotFound, formatted, reads, steps := scanWork(p, c.text, back, cx, cy)
+				want, _, wantFound := nativeFind(t, p.Term, c.text, back, cx, cy)
+				if got != want || gotFound != wantFound {
+					t.Errorf("%s, back %v, round %d: got %v %v, want %v %v", c.name, back, round, got, gotFound, want, wantFound)
+				}
+				t.Logf("%s back %v round %d: formatted %d reads %d steps %d", c.name, back, round, formatted, reads, steps)
+				if formatted > maxFormatted || reads > maxReads {
+					t.Errorf("%s, back %v, round %d: a step formatted %d cells and read %d (at most %d and %d), in %d steps", c.name, back, round, formatted, reads, maxFormatted, maxReads, steps)
+				}
+				cx, cy = int(got.x), int(got.y)
+			}
+		}
+	}
+}
+
+// A long text gets ready in parts, before the first part of the pane.
+func TestScanReadiesALongTextInParts(t *testing.T) {
+	p := widePane(t, 80, "abc\r\n")
+	text := strings.Repeat("q", 3*needleBytes)
+	sc := newScan(p, newNeedle(text), true, 0, 0)
+	steps := 0
+	for !sc.prepared {
+		sc.step()
+		steps++
+	}
+	if steps != 2 { // three parts of the text, the first in newScan
+		t.Errorf("the text got ready in %d steps", steps)
+	}
+}
+
+// markedApp is copyApp with a pane of lines of x and MARK at the rows in marks,
+// and copy mode at its bottom.
+func markedApp(t *testing.T, rows int, marks ...int) *app {
+	t.Helper()
+	a, _ := copyApp(t)
+	var b strings.Builder
+	for y := range rows {
+		if slices.Contains(marks, y) {
+			b.WriteString("MARK\r\n")
+		} else {
+			b.WriteString("x\r\n")
+		}
+	}
+	a.panes["left"] = widePane(t, 80, b.String())
+	press(a, "[")
+	return a
+}
+
+// The search that goes on does not move the cursor once the user begins to
+// type another, also after Escape, and its "searching" notice goes.
+func TestSearchStopsWhenTheUserTypesAnother(t *testing.T) {
+	for _, keys := range []string{"?NEW", "?NEW\x1b", "/"} {
+		a := markedApp(t, 15000, 3000, 7001, 11002)
+		typeKeys(a, "?MARK")
+		enter(a)
+		a.finishSearch() // to 11002
+		typeKeys(a, "n")
+		if a.search.scan == nil {
+			t.Fatal("the search did not go on")
+		}
+		y := a.copy.y
+		typeKeys(a, keys)
+		a.finishSearch()
+		if a.copy.y != y || strings.HasPrefix(a.msg, "searching") {
+			t.Errorf("%q: the cursor went from row %d to %d, notice %q", keys, y, a.copy.y, a.msg)
+		}
+	}
+}
+
+// After a resize, copy mode begins again at the same place: the old search
+// ends, and does not move the cursor or take the notice of the resize.
+func TestSearchStopsAtAResize(t *testing.T) {
+	a := markedApp(t, 20001, 18750)
+	typeKeys(a, "?MARK")
+	enter(a)
+	if a.search.scan == nil {
+		t.Fatal("the search did not go on")
+	}
+	y := a.copy.y
+	feedLeft(a, "\x1b_rex1;1;{\"type\":\"resize\",\"cols\":79,\"rows\":24}\x1b\\")
+	a.finishSearch()
+	if a.copy == nil || a.copy.y != y || a.msg != "selection cleared: the pane was resized" {
+		t.Errorf("cursor %v (was row %d), notice %q", a.copy, y, a.msg)
+	}
+
+	// The same when the next step of the search is the first to see the
+	// new size, and would find the match.
+	a = markedApp(t, 20001, 19100)
+	typeKeys(a, "?MARK")
+	enter(a)
+	if a.search.scan == nil {
+		t.Fatal("the search did not go on")
+	}
+	y = a.copy.y
+	if err := a.panes["left"].Term.Resize(100, 24, 8, 16); err != nil {
+		t.Fatal(err)
+	}
+	a.finishSearch()
+	if a.copy == nil || a.copy.y != y || a.msg != "selection cleared: the pane was resized" {
+		t.Errorf("resized before a step: cursor %v (was row %d), notice %q", a.copy, y, a.msg)
+	}
+}
+
+// A restore that moves the rows of copy mode ends the search, and its
+// notice.
+func TestSearchStopsWhenARestoreMovesTheRows(t *testing.T) {
+	s, _ := snapshotApp(t, bigSnapshot(t, 20000))
+	s.relayout()
+	press(s.app, "[")
+	typeKeys(s.app, "?absent")
+	enter(s.app)
+	if s.search.scan == nil {
+		t.Skip("the search ended in the first step") // nothing to test
+	}
+	y := s.copy.y
+	for s.copy.y == y && len(s.restoring) > 0 {
+		s.restoreStep()
+	}
+	if s.copy.y == y {
+		t.Fatal("the restore did not move the rows")
+	}
+	if s.search.scan != nil || strings.HasPrefix(s.msg, "searching") {
+		t.Errorf("the search goes on after the rows moved: notice %q", s.msg)
+	}
+}
+
+// Each n or N that comes while a search goes on waits for it, in its order.
+// A key that moves the cursor ends them.
+func TestSearchKeepsTheRepeats(t *testing.T) {
+	for _, c := range []struct {
+		keys string
+		want int
+	}{
+		{"nn", 3000},
+		{"nnn", 15003}, // on at the bottom: the cursor line
+		{"nNn", 7001},
+		{"nnN", 7001},
+	} {
+		a := markedApp(t, 15000, 3000, 7001, 11002)
+		typeKeys(a, "?MARK")
+		enter(a)
+		a.finishSearch()
+		if a.copy.y != 11002 {
+			t.Fatalf("the first search went to row %d", a.copy.y)
+		}
+		a.search.memo = memo{} // each n reads the pane
+		typeKeys(a, c.keys)
+		a.finishSearch()
+		if want := c.want; c.keys == "nnn" {
+			if a.copy.y != 11002 || a.msg != "search went on at the bottom" {
+				t.Errorf("%q: row %d, notice %q", c.keys, a.copy.y, a.msg)
+			}
+		} else if a.copy.y != want {
+			t.Errorf("%q: row %d, want %d", c.keys, a.copy.y, want)
+		}
+	}
+
+	// 501 n with one step after each: the searches go on, and all of them
+	// end.
+	a := markedApp(t, 15000, 5000, 10001)
+	typeKeys(a, "?MARK")
+	enter(a)
+	a.finishSearch()
+	a.search.memo = memo{}
+	for range 501 {
+		typeKeys(a, "n")
+		a.scanStep()
+	}
+	a.finishSearch()
+	if a.copy.y != 5000 || len(a.search.queue) != 0 {
+		t.Errorf("after 501 n: row %d, %d wait", a.copy.y, len(a.search.queue))
+	}
+
+	// A move ends the search and the n that wait.
+	a = markedApp(t, 15000, 3000, 7001, 11002)
+	typeKeys(a, "?MARK")
+	enter(a)
+	a.finishSearch()
+	a.search.memo = memo{}
+	typeKeys(a, "nnk")
+	a.finishSearch()
+	if a.copy.y != 11001 || len(a.search.queue) != 0 {
+		t.Errorf("n n k: row %d, %d wait", a.copy.y, len(a.search.queue))
+	}
+}
+
+// n among matches that the searches found before needs no scan while the
+// contents stay the same, also for one match in a long history. After
+// output, it reads again.
+func TestSearchRepeatsWhatItFound(t *testing.T) {
+	a := markedApp(t, 50000, 0)
+	typeKeys(a, "?MARK")
+	enter(a)
+	a.finishSearch()
+	typeKeys(a, "n") // on at the bottom, and back to the same match
+	a.finishSearch()
+	for i := range 10 {
+		typeKeys(a, "n")
+		if a.search.scan != nil || a.copy.y != 0 || a.msg != "search went on at the bottom" {
+			t.Fatalf("repeat %d: a scan %v, row %d, notice %q", i, a.search.scan != nil, a.copy.y, a.msg)
+		}
+	}
+	typeKeys(a, "N")
+	if a.search.scan != nil || a.copy.y != 0 || a.msg != "search went on at the top" {
+		t.Errorf("N: a scan %v, row %d, notice %q", a.search.scan != nil, a.copy.y, a.msg)
+	}
+	feedLeft(a, "MARK\r\n")
+	typeKeys(a, "n")
+	if a.search.scan == nil && a.copy.y == 0 {
+		t.Error("after output the repeat used what it knew")
+	}
+	a.finishSearch()
+	if a.copy.y == 0 {
+		t.Errorf("the new match is not found: row %d, notice %q", a.copy.y, a.msg)
+	}
+}
+
+// A scan goes past what the memo knows: the second search from the match
+// reads only the rows that the first did not.
+func TestScanSkipsWhatTheMemoKnows(t *testing.T) {
+	a := markedApp(t, 50000, 0)
+	typeKeys(a, "?MARK")
+	enter(a)
+	a.finishSearch()
+	typeKeys(a, "n")
+	steps := 0
+	for a.searchWork() != nil {
+		a.scanStep()
+		steps++
+	}
+	if steps > 6 || a.copy.y != 0 {
+		t.Errorf("the second search took %d steps, to row %d", steps, a.copy.y)
+	}
+}
+
+// A key that waits goes before the next part of a search.
+func TestKeyGoesBeforeASearchPart(t *testing.T) {
+	a, _ := scanApp(t)
+	typeKeys(a, "?absent")
+	enter(a)
+	sc := a.search.scan
+	if sc == nil {
+		t.Fatal("the search did not go on")
+	}
+	next, y := sc.next, a.copy.y
+	events := make(chan input.Event, 1)
+	events <- input.Event{Kind: input.EventKey, Key: input.Key{Rune: 'k'}}
+	a.searchTurn(events)
+	if sc.next != next || a.copy.y != y-1 {
+		t.Errorf("the search read a part before the key, or the key did not move the cursor")
+	}
+	a.searchTurn(events) // no key: the next part, where the search sees the move
+	if a.search.scan != nil {
+		t.Error("the search went on after the key moved the cursor")
+	}
+}
+
+// A part ends at a row that ends in text: the formatter writes the blank
+// cells at the end of a row only before the text of the next row, so a part
+// that ended there would lose them. In a line of 400 rows, rows 24 and 77
+// end in "Z " and the next ones begin with "Y": the first parts forward from
+// the top and back from row 100 would end there.
+func TestScanEndsPartsWhereTheTextGoesOn(t *testing.T) {
+	var line strings.Builder
+	for y := range 400 {
+		row := strings.Repeat("x", 80)
+		if y == 24 || y == 77 {
+			row = row[:78] + "Z "
+		}
+		if y == 25 || y == 78 {
+			row = "Y" + row[1:]
+		}
+		line.WriteString(row)
+	}
+	p := widePane(t, 80, line.String()+"\r\nend\r\n")
+	for _, c := range []struct {
+		back bool
+		cy   int
+		want matchAt
+	}{{false, 0, matchAt{78, 24}}, {true, 100, matchAt{78, 77}}} {
+		got, _, _, _ := scanFind(p, "z y", c.back, 0, c.cy)
+		native, _, _ := nativeFind(t, p.Term, "z y", c.back, 0, c.cy)
+		if got != c.want || native != c.want {
+			t.Errorf("back %v from row %d: got %v, libghostty %v, want %v", c.back, c.cy, got, native, c.want)
+		}
+	}
+}
+
+// A scan jumps over the cells where the memo knows no match starts: from a
+// cursor in them, to the next match after them, forward and back.
+func TestScanJumpsOverWhatTheMemoKnows(t *testing.T) {
+	for _, c := range []struct {
+		first, search string
+		from, then    int
+		want          int
+	}{
+		// Back from 25000 to 20000: none in 20000-25000; then forward from
+		// 21000 the scan begins again at 25000.
+		{"?MARK", "N", 25000, 21000, 26000},
+		// Forward from 21000 to 26000: none in 21000-26000; then back from
+		// 25000 the scan begins again at 21000.
+		{"/MARK", "N", 21000, 25000, 20000},
+	} {
+		a := markedApp(t, 30000, 20000, 26000)
+		p := a.panes["left"]
+		move := func(y int) { a.moveCopy(p, 0, y-a.copy.y) }
+		move(c.from)
+		typeKeys(a, c.first)
+		enter(a)
+		a.finishSearch()
+		move(c.then)
+		typeKeys(a, c.search)
+		steps := 0
+		for ; a.searchWork() != nil; steps++ {
+			a.scanStep()
+		}
+		// Without the jump, the 4000 rows after the cursor take 8 steps more.
+		if a.copy.y != c.want || a.msg != "" || steps > 4 {
+			t.Errorf("%s from %d, then %s from %d: row %d, notice %q, %d steps; want row %d", c.first, c.from, c.search, c.then, a.copy.y, a.msg, steps, c.want)
 		}
 	}
 }
