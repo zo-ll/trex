@@ -62,6 +62,7 @@ type app struct {
 	notified  map[string]time.Time
 	drawnNews []news    // of the other sessions, as the status line shows it
 	barSpots  []barSpot // where the status line takes a click
+	bar       statusBar // the status line of the last frame
 
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout

@@ -275,7 +275,7 @@ func (a *app) programState(w *rexapi.Window) string {
 // active is the window that the user sees in that session, or "".
 func (a *app) programStateIn(s *sessionState, active string, w *rexapi.Window) string {
 	state := ""
-	for _, id := range w.Blocks() {
+	for id := range w.EachBlock() {
 		b := s.blocks[id]
 		if b == nil {
 			continue
@@ -296,11 +296,10 @@ func (a *app) programStateIn(s *sessionState, active string, w *rexapi.Window) s
 // mark is a marker after a window's label on the status line.
 type mark struct{ text, sgr string }
 
-// windowMarks returns the markers after window w's label: its program
+// windowMarks adds to ms the markers after window w's label: its program
 // status, then a notification (●), a bell (!) and activity (#) since the user
 // was last there.
-func (a *app) windowMarks(w *rexapi.Window) []mark {
-	var ms []mark
+func (a *app) windowMarks(ms []mark, w *rexapi.Window) []mark {
 	switch a.programState(w) {
 	case "blocked":
 		ms = append(ms, mark{"?", "\x1b[1;31m"})

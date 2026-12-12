@@ -7,15 +7,13 @@ import (
 
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/text"
-
-	"github.com/zo-ll/trex/internal/rexapi"
 )
 
 func (a *app) drawStatus(f *screen.Frame) {
 	a.barSpots = nil
 	y := f.Rows - 1
-	for x := 0; x < f.Cols; x++ {
-		f.Set(x, y, screen.Cell{SGR: quietText})
+	if y < 0 || f.Cols < 1 {
+		return
 	}
 	// Only the color of the text tells things apart: the session is
 	// green, and the window that the user is in is white. The name of a mode
@@ -62,18 +60,88 @@ func (a *app) drawStatus(f *screen.Frame) {
 		}
 	}
 	right := strings.Join(parts, " ")
+	a.drawnNews = a.otherNews()
+
+	// What the line shows comes from these alone. When they are the same as
+	// for the last frame, so are its cells and the places that take a click.
+	b := &a.bar
+	now := &b.now
+	now.head = barHead{cols: f.Cols, y: y, label: label, labelSGR: labelSGR, right: right, keep: mode != ""}
+	now.windows, now.marks = now.windows[:0], now.marks[:0]
+	for i := range a.view.Windows {
+		w := &a.view.Windows[i]
+		from := len(now.marks)
+		now.marks = a.windowMarks(now.marks, w)
+		name := a.windowName(w)
+		now.windows = append(now.windows, barWindow{
+			id: w.WindowID, name: name, width: text.DisplayWidth(name),
+			active: w.WindowID == a.view.ActiveWindowID, marks: len(now.marks) - from,
+		})
+	}
+	now.news = append(now.news[:0], a.drawnNews...)
+	row := f.Cells[y*f.Cols : (y+1)*f.Cols]
+	if b.drawn && now.equal(&b.last) {
+		copy(row, b.row)
+		a.barSpots = b.spots
+		return
+	}
+
+	for x := range row {
+		row[x] = screen.Cell{SGR: quietText}
+	}
 	limit := f.Cols
 	if right != "" {
 		start := max(0, f.Cols-text.DisplayWidth(right)-1)
 		f.Text(start, y, right, "\x1b[33m")
 		limit = start - 1
 	}
-	a.drawnNews = a.otherNews()
 	first := piece{text: label, sgr: labelSGR}
 	if mode == "" {
 		first.click = a.pickSession
 	}
-	a.drawLine(f, y, limit, first, mode != "")
+	a.drawLine(f, y, limit, first, now)
+	b.row = append(b.row[:0], row...)
+	b.spots = a.barSpots
+	b.last, b.now = b.now, b.last
+	b.drawn = true
+}
+
+// statusBar keeps the status line of the last frame and what it came from.
+// The windows that it holds are copies, not those of a view.
+type statusBar struct {
+	now, last barState
+	drawn     bool          // last, row and spots are valid
+	row       []screen.Cell // the cells of the line
+	spots     []barSpot
+}
+
+// barState is all that the status line shows.
+type barState struct {
+	head    barHead
+	windows []barWindow
+	marks   []mark // of all windows, in their order
+	news    []news
+}
+
+// barHead is what the line shows apart from the windows and the news. keep
+// tells that the label is the name of a mode, which must stay.
+type barHead struct {
+	cols, y                int
+	label, labelSGR, right string
+	keep                   bool
+}
+
+// barWindow is a window as the status line shows it, with its next marks
+// marks of barState.
+type barWindow struct {
+	id, name     string
+	width, marks int
+	active       bool
+}
+
+func (s *barState) equal(o *barState) bool {
+	return s.head == o.head && slices.Equal(s.windows, o.windows) &&
+		slices.Equal(s.marks, o.marks) && slices.Equal(s.news, o.news)
 }
 
 // The colors of the status line. Bright text is the host's own text color, so
@@ -111,31 +179,42 @@ type barSpot struct {
 // drawLine draws the label, the windows and the news of other sessions before
 // column limit of row y. What does not fit goes in steps, the least important
 // first: the names of the news, and the label, unless it must stay. Then the
-// longest names of the other windows become shorter.
-func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
+// longest names of the other windows become shorter. st holds the windows and
+// the news.
+func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, st *barState) {
+	keep := st.head.keep
 	if limit > 0 && limit == f.Cols {
 		limit-- // as the space before the label
 	}
-	var left [][]piece
-	var right []piece
+	labelWidth := text.DisplayWidth(label.text)
 	fits := func(withLabel, news bool, longest int) bool {
-		left, right = a.windowPieces(longest), a.newsPieces(news)
+		w := a.windowsWidth(st, longest) + a.newsWidth(news)
 		if withLabel || keep {
-			left = append([][]piece{{label}}, left...)
+			w += labelWidth
 		}
-		return piecesWidth(slices.Concat(left...))+piecesWidth(right) <= limit
+		return w <= limit
 	}
 	longest := 0
-	for i := range a.view.Windows {
-		longest = max(longest, text.DisplayWidth(a.windowName(&a.view.Windows[i])))
+	for _, w := range st.windows {
+		longest = max(longest, w.width)
 	}
 	longest = min(longest, max(limit, shortName)) // a longer name cannot fit
-	if !fits(true, true, longest) && !fits(true, false, longest) {
+	withLabel, news := true, true
+	switch {
+	case fits(true, true, longest):
+	case fits(true, false, longest):
+		news = false
+	default:
+		withLabel, news = false, false
 		for !fits(false, false, longest) && longest > shortName {
 			longest--
 		}
 	}
-	at := len(left) - len(a.view.Windows) + slices.IndexFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == a.view.ActiveWindowID })
+	left, right := a.windowPieces(st, longest), a.newsPieces(news)
+	if withLabel || keep {
+		left = append([][]piece{{label}}, left...)
+	}
+	at := len(left) - len(st.windows) + slices.IndexFunc(st.windows, func(w barWindow) bool { return w.active })
 	// The news shows if the window that the user is in keeps some of its name.
 	need := 0
 	if keep {
@@ -149,7 +228,7 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 		}
 		need += ps[0].fixed + char + piecesWidth(ps[1:len(ps)-1])
 	}
-	if w := piecesWidth(right); w+min(need, piecesWidth(slices.Concat(left...))) <= limit {
+	if w := piecesWidth(right); w+min(need, groupsWidth(left)) <= limit {
 		a.drawPieces(f, limit-w, y, limit, right)
 		limit -= w
 	}
@@ -158,9 +237,11 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	if keep {
 		from = 1
 	}
-	for from < at && at < len(left) && piecesWidth(slices.Concat(left[:at+1]...)) > limit {
-		left = slices.Delete(left, from, from+1)
-		at--
+	if from < at && at < len(left) {
+		for w := groupsWidth(left[:at+1]); from < at && w > limit; at-- {
+			w -= piecesWidth(left[from])
+			left = slices.Delete(left, from, from+1)
+		}
 	}
 	// In the last resort the space before the window goes too.
 	if at == 0 && len(left[0]) > 1 && need > limit {
@@ -184,6 +265,15 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, keep bool) {
 	}
 }
 
+// groupsWidth is piecesWidth of all pieces of groups.
+func groupsWidth(groups [][]piece) int {
+	w := 0
+	for _, ps := range groups {
+		w += piecesWidth(ps)
+	}
+	return w
+}
+
 // drawPieces draws pieces from column x, up to column limit, and returns the
 // column after them.
 func (a *app) drawPieces(f *screen.Frame, x, y, limit int, ps []piece) int {
@@ -202,28 +292,65 @@ const shortName = 4
 
 // windowPieces returns the pieces of each window: its number, its name, and its
 // marks. A name wider than longest is cut, but not that of the active window.
-func (a *app) windowPieces(longest int) [][]piece {
-	var all [][]piece
-	for i := range a.view.Windows {
-		w := &a.view.Windows[i]
-		sgr, active := quietText, w.WindowID == a.view.ActiveWindowID
-		if active {
+func (a *app) windowPieces(st *barState, longest int) [][]piece {
+	all := make([][]piece, 0, len(st.windows))
+	marks := st.marks
+	for i, w := range st.windows {
+		sgr := quietText
+		if w.active {
 			sgr = hereText
 		}
-		name := a.windowName(w)
-		if !active && text.DisplayWidth(name) > longest {
-			name = fit(name, longest-1) + "…"
-		}
+		name := shownName(w, longest)
 		num := fmt.Sprintf(" %d ", i+1)
-		id := w.WindowID
+		id := w.id
 		click := func() { a.send("session.focus_window", map[string]any{"window_id": id}) }
 		ps := []piece{{num + name, sgr, click, len(num)}}
-		for _, m := range a.windowMarks(w) {
+		for _, m := range marks[:w.marks] {
 			ps = append(ps, piece{text: m.text, sgr: m.sgr, click: click})
 		}
+		marks = marks[w.marks:]
 		all = append(all, append(ps, piece{text: " ", sgr: quietText}))
 	}
 	return all
+}
+
+// shownName returns the name of window w as the line shows it with longest.
+func shownName(w barWindow, longest int) string {
+	if w.active || w.width <= longest {
+		return w.name
+	}
+	return fit(w.name, longest-1) + "…"
+}
+
+// shownWidth is the width of shownName, without the string.
+func shownWidth(w barWindow, longest int) int {
+	if w.active || w.width <= longest {
+		return w.width
+	}
+	return text.DisplayWidth(fit(w.name, longest-1)) + 1
+}
+
+// windowsWidth is groupsWidth of windowPieces(st, longest), without the pieces.
+func (a *app) windowsWidth(st *barState, longest int) int {
+	total := 0
+	marks := st.marks
+	for i, w := range st.windows {
+		total += numWidth(i+1) + shownWidth(w, longest) + 1 // the space after the window
+		for _, m := range marks[:w.marks] {
+			total += text.DisplayWidth(m.text)
+		}
+		marks = marks[w.marks:]
+	}
+	return total
+}
+
+// numWidth is the width of the number n of a window, with its spaces.
+func numWidth(n int) int {
+	w := 3
+	for ; n >= 10; n /= 10 {
+		w++
+	}
+	return w
 }
 
 // clickBar does what a click at x, y on the status line does. It reports
