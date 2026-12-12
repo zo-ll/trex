@@ -268,3 +268,19 @@ func TestRestoreSeparateResizeKeepsCopyMode(t *testing.T) {
 		t.Errorf("%d tries counted after a good restore", n)
 	}
 }
+
+// Output that waited for the restore is the answer to a key, as when it comes
+// at once: the frame comes at once, and the key is answered.
+func TestHeldAnswerIsUrgent(t *testing.T) {
+	s, _ := snapshotApp(t, bigSnapshot(t, 20000))
+	s.relayout()
+	s.dirty, s.urgent, s.typed = false, false, true // a key went to the focused pane
+	s.handlePane(paneMsg{blockID: "left", worker: 1, data: []byte("echo")})
+	if !s.typed || s.urgent {
+		t.Fatal("the answer that waits counts as shown")
+	}
+	s.finishRestores()
+	if !s.urgent || s.typed || !s.dirty {
+		t.Errorf("after the restore: dirty %v, urgent %v, typed %v", s.dirty, s.urgent, s.typed)
+	}
+}

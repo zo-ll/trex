@@ -48,8 +48,9 @@ func (a *app) restoreStep() {
 		a.copy.ay += step.Shift
 		a.dirty = true
 	}
-	if step.Output {
+	if step.Output { // output that waited: as when it comes
 		a.markWindow(id, func(w winMarks) winMarks { w.activity = true; return w })
+		a.paneOutput(id, true, false)
 	}
 	if step.More {
 		return

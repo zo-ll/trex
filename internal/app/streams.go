@@ -102,14 +102,15 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 	for err == nil {
 		var snapErr *snapshotError
 		var restored <-chan struct{}
-		if restored, err = a.collectSnapshot(ctx, s, blockID, worker); errors.As(err, &snapErr) {
+		var sent int // the output that the pane holds: first what came with FINISH
+		if restored, sent, err = a.collectSnapshot(ctx, s, blockID, worker); errors.As(err, &snapErr) {
 			// The main loop stops this worker, and tries again with another.
 			send(paneMsg{blockID: blockID, worker: worker, snapErr: snapErr.err})
 			break
 		}
 		// While the pane restores the history, it keeps the output for after
-		// it: up to liveHold, then the output waits here, and on the server.
-		sent := 0
+		// it: up to liveHold, then the output waits here, one message at
+		// most, and on the server.
 		for err == nil {
 			var b []byte
 			if b, err = s.Read(ctx); err != nil {
@@ -178,7 +179,10 @@ func (a *app) releaseQueued(limit time.Duration) {
 }
 
 // liveHold is the most output that a worker gives the main loop while the
-// pane restores the history of its snapshot. The pane keeps it until then.
+// pane restores the history of its snapshot, with the output that came with
+// the end of the snapshot. The pane keeps it until then; its buffer can have
+// up to twice the room. The worker can hold one more message, of up to
+// rexapi.MaxStreamMessage, until the restore ends.
 const liveHold = 1 << 20
 
 // snapStall is how long the snapshot at the start of a stream can make no
@@ -205,8 +209,9 @@ func (e *snapshotError) Error() string { return e.err.Error() }
 // for memory does not count.
 //
 // It returns a channel that closes when the main loop has the snapshot, with
-// all its history, in the terminal of the pane, or dropped it.
-func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID string, worker int) (<-chan struct{}, error) {
+// all its history, in the terminal of the pane, or dropped it; and the bytes of
+// output that came with the end of the snapshot.
+func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID string, worker int) (<-chan struct{}, int, error) {
 	stall := a.snapStall
 	if stall == 0 {
 		stall = snapStall
@@ -223,7 +228,7 @@ func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID str
 	}
 	for {
 		if err := reserve(rexapi.MaxStreamMessage); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		rctx, cancel := context.WithDeadline(ctx, deadline)
 		b, err := s.Read(rctx)
@@ -232,25 +237,25 @@ func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID str
 		switch {
 		case err == nil:
 		case stalled && ctx.Err() == nil:
-			return nil, &snapshotError{fmt.Errorf("no progress for %v", stall)}
+			return nil, 0, &snapshotError{fmt.Errorf("no progress for %v", stall)}
 		default:
-			return nil, err
+			return nil, 0, err
 		}
 		end, err := c.Add(b, reserve)
 		a.snaps.unreserve(h, rexapi.MaxStreamMessage)
 		switch {
 		case err != nil && ctx.Err() != nil:
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		case err != nil:
-			return nil, &snapshotError{err}
+			return nil, 0, &snapshotError{err}
 		case end >= 0:
 			held, restored := h, make(chan struct{})
 			release := func() { a.snaps.end(held); close(restored) } // the main loop calls it once
 			if !a.deliver(ctx, paneMsg{blockID: blockID, worker: worker, data: c.Bytes(), release: release}) {
-				return nil, ctx.Err() // the deferred end frees the memory
+				return nil, 0, ctx.Err() // the deferred end frees the memory
 			}
 			h = nil // the main loop frees it now
-			return restored, nil
+			return restored, len(c.Bytes()) - end, nil
 		case len(b) > 0:
 			deadline = time.Now().Add(stall)
 		}
@@ -352,11 +357,17 @@ func (a *app) handlePane(m paneMsg) {
 	if output {
 		a.markWindow(m.blockID, func(w winMarks) winMarks { w.activity = true; return w })
 	}
-	if _, shown := a.placedBlock(m.blockID); shown {
+	a.paneOutput(m.blockID, output, !wasReady && p.Ready())
+}
+
+// paneOutput asks for the frame that the output of pane id needs, if it is on the
+// screen: at once for the answer to a key, or a pane that appears.
+func (a *app) paneOutput(id string, output, appeared bool) {
+	if _, shown := a.placedBlock(id); shown {
 		a.dirty = true
 		// The user waits for a pane to appear, and for the answer to a key.
-		answer := a.typed && output && m.blockID == a.focusedBlock()
-		if answer || !wasReady && p.Ready() {
+		answer := a.typed && output && id == a.focusedBlock()
+		if answer || appeared {
 			a.urgent = true
 		}
 		if answer {

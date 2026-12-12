@@ -3,6 +3,7 @@ package pane
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -398,5 +399,53 @@ func TestRestoreWritesHeldOutputInParts(t *testing.T) {
 	}
 	if without, with := steps(0), steps(200<<10); with-without != 3 { // 4 parts of 64 KiB for 200 KiB, instead of an empty one
 		t.Errorf("%d steps without output, %d with 200 KiB", without, with)
+	}
+}
+
+// Each message of Rex that waited, such as a resize, has a step of its own:
+// a resize reflows all the history. Their order stays, also for one that
+// comes in two parts, and so does the final state.
+func TestRestoreOneResizePerStep(t *testing.T) {
+	snap := snapshotOf(t, 80, 24, outputs()["colored"])
+	resize := func(cols int) string {
+		return fmt.Sprintf("\x1b_rex1;1;{\"type\":\"resize\",\"cols\":%d,\"rows\":24}\x1b\\", cols)
+	}
+	var all string
+	for cols := 79; cols >= 74; cols-- {
+		all += resize(cols) + fmt.Sprintf("at %d\r\n", cols)
+	}
+	split := strings.Index(all, "\"cols\":77")
+	for name, parts := range map[string][]string{
+		"separate":      strings.SplitAfter(all, "\r\n"),
+		"one message":   {all},
+		"split message": {all[:split], all[split:]},
+	} {
+		p := New("b", 1, nil)
+		p.Feed(snap)
+		for _, part := range parts {
+			p.Feed([]byte(part))
+		}
+		var widths []int
+		for p.Restoring() {
+			before, _ := p.Term.Cols()
+			if step := p.RestoreStep(); step.Err != nil {
+				t.Fatal(step.Err)
+			}
+			if after, _ := p.Term.Cols(); after != before {
+				widths = append(widths, int(after))
+			}
+		}
+		if want := []int{79, 78, 77, 76, 75, 74}; !slices.Equal(widths, want) {
+			t.Errorf("%s: the widths after the steps are %v, want %v", name, widths, want)
+		}
+		want := fullDecode(t, snap)
+		ref := New("b", 1, nil)
+		ref.SetTerminal(want)
+		ref.Feed([]byte(all))
+		if got, wanted := state(t, p.Term), state(t, want); got != wanted {
+			t.Errorf("%s: the state differs from a full decode with the same resizes", name)
+		}
+		p.Close()
+		ref.Close()
 	}
 }

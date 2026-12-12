@@ -392,7 +392,7 @@ func (p *Pane) RestoreStep() Step {
 		}
 		return Step{More: true, Shift: shift}
 	}
-	n := min(len(r.held), heldStep)
+	n := p.heldPart(r.held)
 	output := p.write(r.held[:n]) > 0
 	r.held = r.held[n:]
 	if len(r.held) == 0 {
@@ -400,6 +400,30 @@ func (p *Pane) RestoreStep() Step {
 		return Step{Output: output}
 	}
 	return Step{More: true, Output: output}
+}
+
+// heldPart returns how much of held the next step writes: up to heldStep,
+// and not past the first message of Rex, such as a resize, so that each one
+// has a step of its own. A resize reflows all the history, which can take
+// tens of milliseconds. A message that starts in the part goes in whole; one
+// whose end is not there yet goes into pending, as write holds it back.
+func (p *Pane) heldPart(held []byte) int {
+	n := min(len(held), heldStep)
+	if len(p.pending) > 0 { // a message began in the last part: its end first
+		if end := bytes.Index(held, []byte("\x1b\\")); end >= 0 {
+			return end + 2
+		}
+		return len(held)
+	}
+	i := bytes.Index(held[:min(len(held), n+len(p.marker)-1)], p.marker)
+	if i < 0 {
+		return n
+	}
+	end := bytes.Index(held[i+len(p.marker):], []byte("\x1b\\"))
+	if end < 0 {
+		return len(held) // the rest of the message comes later
+	}
+	return i + len(p.marker) + end + 2
 }
 
 // endRestore frees the decoder, the snapshot and the output that waited, and

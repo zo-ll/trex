@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -634,4 +635,88 @@ func TestWaitingForTheRestoreStops(t *testing.T) {
 		used, n := w.snaps.inUse()
 		return w.liveWorkers.Load() == 0 && used == 0 && n == 0 && len(w.restoring) == 0
 	})
+}
+
+// The output that comes with the end of the snapshot counts against liveHold:
+// with 960 KiB of it and 1 MiB more after, the pane holds at most 1 MiB until
+// the restore. Then all of it comes, in its order.
+func TestOutputLimitCountsWhatCameWithTheSnapshot(t *testing.T) {
+	snap := bigSnapshot(t, 20000)
+	withEnd := append(append([]byte(nil), snap[len(snap)-10:]...), bytes.Repeat([]byte("X"), 960<<10)...)
+	w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": func(ctx context.Context, ws *websocket.Conn) {
+		if chunked(ctx, ws, snap[:len(snap)-10]) && ws.Write(ctx, websocket.MessageBinary, withEnd) == nil {
+			chunked(ctx, ws, append(bytes.Repeat([]byte("Y"), 1<<20), "DONE"...))
+		}
+	}}), 64<<20, 10*time.Second)
+	w.open("left")
+	for quiet := time.After(time.Second); ; { // the main loop, without the restore steps
+		select {
+		case m := <-w.dataCh:
+			w.handlePane(m)
+			continue
+		case <-quiet:
+		}
+		break
+	}
+	p := w.panes["left"]
+	if p == nil || !p.Restoring() || p.Held() > 1<<20 { // liveHold
+		t.Fatalf("pane %v: %d bytes wait in it", p, p.Held())
+	}
+	w.run(t, 10*time.Second, func() bool { return !p.Restoring() && strings.Contains(paneText(t, p), "DONE") })
+	text := paneText(t, p)
+	if x, y := strings.Count(text, "X"), strings.Count(text, "Y"); x != 960<<10 || y != 1<<20 || strings.LastIndex(text, "X") > strings.Index(text, "Y") {
+		t.Errorf("%d X and %d Y, in order %v", x, y, strings.LastIndex(text, "X") < strings.Index(text, "Y"))
+	}
+	if used, n := w.snaps.inUse(); used != 0 || n != 0 {
+		t.Errorf("%d bytes in %d collections after the restore", used, n)
+	}
+}
+
+// The stream of a restoring pane drops, and the worker opens a new one with a
+// fresh snapshot: right after the snapshot, and while the worker waits for the
+// restore with liveHold of output in the pane. The new snapshot replaces the
+// old pane, whose restore ends; the new one restores and
+// shows the output of the new stream. The budget of both is free after.
+func TestReopenDuringTheRestore(t *testing.T) {
+	snap := bigSnapshot(t, 20000)
+	for name, before := range map[string][]byte{"after the snapshot": nil, "at the limit": liveLines(20000)} {
+		t.Run(name, func(t *testing.T) {
+			streams := 0
+			w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": func(ctx context.Context, ws *websocket.Conn) {
+				streams++
+				if streams == 1 {
+					if chunked(ctx, ws, snap) {
+						chunked(ctx, ws, before)
+					}
+					time.Sleep(100 * time.Millisecond)
+					ws.CloseNow() // a drop, not the end of the block
+					return
+				}
+				if chunked(ctx, ws, snap) {
+					ws.Write(ctx, websocket.MessageBinary, []byte("SECOND STREAM"))
+				}
+			}}), 64<<20, 10*time.Second)
+			w.open("left")
+			var first *pane.Pane
+			for deadline := time.After(5 * time.Second); first == nil || !first.Restoring(); {
+				select {
+				case m := <-w.dataCh:
+					w.handlePane(m)
+					first = w.panes["left"]
+				case <-deadline:
+					t.Fatal("no restore")
+				}
+			}
+			w.run(t, 10*time.Second, func() bool {
+				p := w.panes["left"]
+				return p != first && p != nil && !p.Restoring() && strings.Contains(paneText(t, p), "SECOND STREAM")
+			})
+			if first.Restoring() {
+				t.Error("the old pane still restores")
+			}
+			if used, n := w.snaps.inUse(); used != 0 || n != 0 || len(w.restoring) != 0 || w.liveWorkers.Load() != 1 {
+				t.Errorf("%d bytes in %d collections, %d restores, %d workers", used, n, len(w.restoring), w.liveWorkers.Load())
+			}
+		})
+	}
 }
