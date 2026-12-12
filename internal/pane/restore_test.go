@@ -449,3 +449,80 @@ func TestRestoreOneResizePerStep(t *testing.T) {
 		ref.Close()
 	}
 }
+
+// Output that waited goes in parts of at most heldStep, wherever a sequence
+// lies: an ordinary one or a message of Rex that ends or begins at the edge of
+// a part, or one that the edge cuts. A resize still has a step of its own, and
+// the final state is that of a full decode.
+func TestRestoreHeldPartsAtTheEdge(t *testing.T) {
+	snap := snapshotOf(t, 80, 24, strings.Repeat(strings.Repeat("h", 78)+"\r\n", 1500)) // some pages
+	resize := func(cols int) string {
+		return fmt.Sprintf("\x1b_rex1;1;{\"type\":\"resize\",\"cols\":%d,\"rows\":24}\x1b\\", cols)
+	}
+	sequences := map[string]string{
+		"color":       "\x1b[31m",
+		"resize":      resize(70),
+		"two resizes": resize(70) + resize(60),
+		"link":        "\x1b]8;;https://x.org\x1b\\link\x1b]8;;\x1b\\",
+	}
+	for name, seq := range sequences {
+		resizes := strings.Count(seq, "resize")
+		// The edge before, at and after the sequence; in the start of a Rex
+		// message, in its middle and in its ST; and an ESC at the edge.
+		marker := len("\x1b_rex1;1;")
+		for _, k := range []int{len(seq) + 1, len(seq), len(seq) - 1, len(seq) - 2, len(seq) / 2, marker, marker - 1, 2, 1, 0, -1} {
+			off := heldStep - k
+			data := []byte(strings.Repeat("x", off) + seq + strings.Repeat("y\r\n", 1<<16))[:160<<10]
+			p := New("b", 1, nil)
+			p.Feed(snap)
+			ref := New("b", 1, nil)
+			ref.SetTerminal(fullDecode(t, snap))
+			for rest := data; len(rest) > 0; rest = rest[min(len(rest), 64<<10):] {
+				msg := rest[:min(len(rest), 64<<10)]
+				p.Feed(msg)
+				ref.Feed(msg)
+			}
+			seen := 0
+			for p.Restoring() {
+				held, cols := p.Held(), 0
+				if c, err := p.Term.Cols(); err == nil {
+					cols = int(c)
+				}
+				if step := p.RestoreStep(); step.Err != nil {
+					t.Fatal(step.Err)
+				}
+				if n := held - p.Held(); n > heldStep {
+					t.Fatalf("%s at %d: a step wrote %d bytes", name, off, n)
+				}
+				if c, _ := p.Term.Cols(); int(c) != cols {
+					seen++ // two resizes in one step count as one
+				}
+			}
+			if seen != resizes {
+				t.Errorf("%s at %d: %d steps changed the width, want %d", name, off, seen, resizes)
+			}
+			if got, want := visibleState(t, p.Term), visibleState(t, ref.Term); got != want {
+				t.Errorf("%s at %d: the state differs from a full decode", name, off)
+			}
+			p.Close()
+			ref.Close()
+		}
+	}
+}
+
+// visibleState is state without a new snapshot: what the terminal shows, with
+// all extras, and its scrollbar.
+func visibleState(t *testing.T, term *libghostty.Terminal) string {
+	t.Helper()
+	f, err := libghostty.NewFormatter(term, libghostty.WithFormatterFormat(libghostty.FormatterFormatVT), libghostty.WithFormatterExtras(libghostty.FormatterExtrasAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	vt, err := f.FormatString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := term.Scrollbar()
+	return fmt.Sprintf("%s\nscrollbar %+v", vt, sb)
+}

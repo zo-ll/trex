@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -673,23 +674,24 @@ func TestOutputLimitCountsWhatCameWithTheSnapshot(t *testing.T) {
 }
 
 // The stream of a restoring pane drops, and the worker opens a new one with a
-// fresh snapshot: right after the snapshot, and while the worker waits for the
-// restore with liveHold of output in the pane. The new snapshot replaces the
-// old pane, whose restore ends; the new one restores and
-// shows the output of the new stream. The budget of both is free after.
+// fresh snapshot. The new pane replaces the old one, whose restore stops; the
+// new one restores and shows the output of the new stream, and the budget of
+// both is free after.
+//
+// Right after the snapshot, the main loop does no restore step until the new
+// stream opens, so the old restore is still running when the new pane comes.
+// At the limit, the worker reads the drop only after the old restore ended,
+// because it waits for that before it reads on.
 func TestReopenDuringTheRestore(t *testing.T) {
 	snap := bigSnapshot(t, 20000)
 	for name, before := range map[string][]byte{"after the snapshot": nil, "at the limit": liveLines(20000)} {
 		t.Run(name, func(t *testing.T) {
-			streams := 0
+			var streams atomic.Int32
 			w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": func(ctx context.Context, ws *websocket.Conn) {
-				streams++
-				if streams == 1 {
-					if chunked(ctx, ws, snap) {
-						chunked(ctx, ws, before)
+				if streams.Add(1) == 1 {
+					if chunked(ctx, ws, snap) && chunked(ctx, ws, before) {
+						ws.CloseNow() // a drop, not the end of the block
 					}
-					time.Sleep(100 * time.Millisecond)
-					ws.CloseNow() // a drop, not the end of the block
 					return
 				}
 				if chunked(ctx, ws, snap) {
@@ -698,22 +700,34 @@ func TestReopenDuringTheRestore(t *testing.T) {
 			}}), 64<<20, 10*time.Second)
 			w.open("left")
 			var first *pane.Pane
-			for deadline := time.After(5 * time.Second); first == nil || !first.Restoring(); {
+			stepping := len(before) > 0 // at the limit the restore must go on
+			for deadline := time.After(5 * time.Second); first == nil || w.panes["left"] == first; {
+				var steps <-chan struct{}
+				if stepping {
+					steps = w.restoreWork()
+				}
 				select {
 				case m := <-w.dataCh:
+					if m.opened && first != nil && first.Restoring() != !stepping {
+						t.Fatalf("the old restore runs %v when the new stream opens", first.Restoring())
+					}
 					w.handlePane(m)
-					first = w.panes["left"]
+					if p := w.panes["left"]; first == nil && p != nil && p.Restoring() {
+						first = p
+					}
+				case <-steps:
+					w.restoreStep()
 				case <-deadline:
-					t.Fatal("no restore")
+					t.Fatal("the worker did not open a new stream")
 				}
+			}
+			if first.Restoring() {
+				t.Error("the old pane still restores after its replacement")
 			}
 			w.run(t, 10*time.Second, func() bool {
 				p := w.panes["left"]
 				return p != first && p != nil && !p.Restoring() && strings.Contains(paneText(t, p), "SECOND STREAM")
 			})
-			if first.Restoring() {
-				t.Error("the old pane still restores")
-			}
 			if used, n := w.snaps.inUse(); used != 0 || n != 0 || len(w.restoring) != 0 || w.liveWorkers.Load() != 1 {
 				t.Errorf("%d bytes in %d collections, %d restores, %d workers", used, n, len(w.restoring), w.liveWorkers.Load())
 			}

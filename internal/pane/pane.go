@@ -402,28 +402,37 @@ func (p *Pane) RestoreStep() Step {
 	return Step{More: true, Output: output}
 }
 
-// heldPart returns how much of held the next step writes: up to heldStep,
-// and not past the first message of Rex, such as a resize, so that each one
-// has a step of its own. A resize reflows all the history, which can take
-// tens of milliseconds. A message that starts in the part goes in whole; one
-// whose end is not there yet goes into pending, as write holds it back.
+// heldPart returns how much of held the next step writes: at most heldStep,
+// and never more than one message of Rex, such as a resize, so that each has a
+// step of its own: a resize reflows all the history, which can take tens of
+// milliseconds. A part ends before a message that starts in it, and after one
+// that it starts with or that the last part began. A message that does not
+// end within heldStep goes on in the next part, as write holds it back.
 func (p *Pane) heldPart(held []byte) int {
-	n := min(len(held), heldStep)
-	if len(p.pending) > 0 { // a message began in the last part: its end first
-		if end := bytes.Index(held, []byte("\x1b\\")); end >= 0 {
-			return end + 2
+	limit := min(len(held), heldStep)
+	st := []byte("\x1b\\")
+	if len(p.pending) > 0 && p.continuesMarker(held) {
+		if end := bytes.Index(held[:limit], st); end >= 0 {
+			return end + len(st)
 		}
-		return len(held)
+		return limit
 	}
-	i := bytes.Index(held[:min(len(held), n+len(p.marker)-1)], p.marker)
-	if i < 0 {
-		return n
+	switch i := bytes.Index(held[:limit], p.marker); {
+	case i > 0:
+		return i // the message starts the next part
+	case i == 0:
+		if end := bytes.Index(held[len(p.marker):limit], st); end >= 0 {
+			return len(p.marker) + end + len(st)
+		}
 	}
-	end := bytes.Index(held[i+len(p.marker):], []byte("\x1b\\"))
-	if end < 0 {
-		return len(held) // the rest of the message comes later
-	}
-	return i + len(p.marker) + end + 2
+	return limit
+}
+
+// continuesMarker reports whether the bytes that write holds back, followed by
+// held, start a message of Rex. The held back bytes alone can be only an ESC.
+func (p *Pane) continuesMarker(held []byte) bool {
+	start := append(append([]byte(nil), p.pending...), held[:min(len(held), len(p.marker))]...)
+	return bytes.HasPrefix(start, p.marker) || bytes.HasPrefix(p.marker, start)
 }
 
 // endRestore frees the decoder, the snapshot and the output that waited, and
