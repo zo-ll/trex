@@ -197,7 +197,7 @@ func TestFilterDropsEventsBeforeTheBuffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	c.SetFilter(func(ev Event) bool { return ev.SessionID == "s1" })
+	c.SetFilter(func(ev *Event) bool { return ev.SessionID == "s1" })
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := c.Call(cctx, "go", map[string]any{}, nil); err != nil {
@@ -208,5 +208,35 @@ func TestFilterDropsEventsBeforeTheBuffer(t *testing.T) {
 	}
 	if ev := <-c.Events; ev.SessionID != "s1" || ev.Type != "block_event" {
 		t.Fatalf("got %+v", ev)
+	}
+}
+
+// What the filter decodes on the read goroutine comes with the event to the
+// receiver, for each event on its own.
+func TestFilterDecodesForTheReceiver(t *testing.T) {
+	var events []string
+	for i := range 50 {
+		events = append(events, fmt.Sprintf(`{"type":"session_event","payload":{"session_id":"s1","event":{"type":"block_event","payload":{"block_id":"b%d","name":"bell"}}}}`, i))
+	}
+	ctx := context.Background()
+	c, err := Dial(ctx, eventServer(t, events), "test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetFilter(func(ev *Event) bool {
+		ev.Decoded = json.Unmarshal(ev.Payload, &ev.Block) == nil
+		return true
+	})
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := c.Call(cctx, "go", map[string]any{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		ev := <-c.Events
+		if want := fmt.Sprintf("b%d", i); !ev.Decoded || ev.Block.BlockID != want || ev.Block.Name != "bell" {
+			t.Fatalf("event %d: decoded %v, %+v", i, ev.Decoded, ev.Block)
+		}
 	}
 }

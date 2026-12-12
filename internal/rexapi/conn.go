@@ -110,11 +110,17 @@ type wire struct {
 
 // Event is one server event, unwrapped from its envelope. For a
 // session_event, SessionID is set and Type/Payload are the inner event.
+//
+// For a block_event, the filter of SetFilter can decode Payload into Block
+// and set Decoded, so that the receiver does not decode it again. Block then
+// belongs to this event alone.
 type Event struct {
 	Seq       int64
 	SessionID string
 	Type      string
 	Payload   json.RawMessage
+	Block     BlockEvent
+	Decoded   bool
 }
 
 // Control is a control connection.
@@ -125,7 +131,7 @@ type Control struct {
 	nextID  atomic.Int64
 	mu      sync.Mutex
 	pending map[string]chan msg
-	filter  atomic.Pointer[func(Event) bool]
+	filter  atomic.Pointer[func(*Event) bool]
 	Events  chan Event
 	Done    chan struct{}
 	Err     error
@@ -240,7 +246,7 @@ func (c *Control) readLoop() {
 					ev = Event{Seq: w.Seq, SessionID: se.SessionID, Type: se.Event.Type, Payload: se.Event.Payload}
 				}
 			}
-			if keep := c.filter.Load(); keep != nil && !(*keep)(ev) {
+			if keep := c.filter.Load(); keep != nil && !(*keep)(&ev) {
 				continue
 			}
 			select {
@@ -254,8 +260,9 @@ func (c *Control) readLoop() {
 // SetFilter makes the connection drop each event for which keep is false,
 // before the event goes into Events. Events that nobody uses then cannot fill
 // Events and push out the events that the caller needs. keep runs on the
-// read goroutine of the connection.
-func (c *Control) SetFilter(keep func(Event) bool) { c.filter.Store(&keep) }
+// read goroutine of the connection. It may fill in the Block of the event that
+// it keeps.
+func (c *Control) SetFilter(keep func(*Event) bool) { c.filter.Store(&keep) }
 
 // Call invokes a method and decodes its result into out (which may be nil).
 func (c *Control) Call(ctx context.Context, method string, payload, out any) error {

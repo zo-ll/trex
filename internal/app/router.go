@@ -58,29 +58,44 @@ func statusRoute(a *app, ev event)      { a.handleStatusEvent(ev.block) }
 func otherStatusRoute(a *app, ev event) { a.handleOtherStatus(ev.SessionID, ev.block) }
 
 // routed returns an event with its contents, and its routes. Block events of
-// other creators than the terminal have no routes.
-func routed(e rexapi.Event) (event, []route) {
-	ev := event{Event: e}
+// other creators than the terminal have no routes. It decodes a block event
+// only if the filter did not, and keeps what it decoded in e.
+func routed(e *rexapi.Event) (event, []route) {
 	key := e.Type
 	if e.Type == "block_event" {
-		if json.Unmarshal(e.Payload, &ev.block) != nil || ev.block.Creator != rexapi.TerminalCreator {
-			return ev, nil
+		if !e.Decoded {
+			if json.Unmarshal(e.Payload, &e.Block) != nil {
+				e.Block = rexapi.BlockEvent{}
+				return event{Event: *e}, nil
+			}
+			e.Decoded = true
 		}
-		key += ":" + ev.block.Name
+		if e.Block.Creator != rexapi.TerminalCreator {
+			return event{Event: *e}, nil
+		}
+		key += ":" + e.Block.Name
 	}
-	return ev, routes[key]
+	return event{Event: *e, block: e.Block}, routes[key]
 }
 
 // hasRoutes reports whether trex uses an event. The control connection drops
-// the other events before its buffer.
-func hasRoutes(e rexapi.Event) bool {
+// the other events before its buffer. A block event that it keeps carries
+// its decoded contents to handleEvent.
+func hasRoutes(e *rexapi.Event) bool {
 	_, rs := routed(e)
 	return len(rs) > 0
 }
 
-// handleEvent gives an event of the server to its routes.
+// handleEvent gives an event of the server to its routes. The status of
+// another session changes the news of that session alone: when that stays the
+// same, so does the status line, and the other sessions need no new look.
 func (a *app) handleEvent(e rexapi.Event) {
-	ev, rs := routed(e)
+	ev, rs := routed(&e)
+	other := e.Type == "block_event" && e.SessionID != "" && e.SessionID != a.sid
+	var before news
+	if other {
+		before = a.sessionNews(e.SessionID)
+	}
 	for _, r := range rs {
 		switch {
 		case r.scope == scopeShown && e.SessionID != a.sid:
@@ -89,7 +104,9 @@ func (a *app) handleEvent(e rexapi.Event) {
 			r.handle(a, ev)
 		}
 	}
-	a.checkNews()
+	if !other || a.sessionNews(e.SessionID) != before {
+		a.checkNews()
+	}
 }
 
 // viewChanged notes the newest revision of a session's view, also for a

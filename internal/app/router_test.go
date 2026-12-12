@@ -133,7 +133,7 @@ func TestHasRoutes(t *testing.T) {
 		{rexapi.Event{Type: "client_joined", Payload: []byte(`{}`)}, false},
 		{rexapi.Event{Type: "keymap_changed", Payload: []byte(`{}`)}, true},
 	} {
-		if got := hasRoutes(c.ev); got != c.want {
+		if got := hasRoutes(&c.ev); got != c.want {
 			t.Errorf("%s %s: %v, want %v", c.ev.Type, c.ev.Payload, got, c.want)
 		}
 	}
