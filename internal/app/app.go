@@ -77,6 +77,7 @@ type app struct {
 	layout []layout.Placed
 	boxes  []layout.Box // frames of the floating layers in layout
 	prev   *screen.Frame
+	outBuf []byte        // the output of the last frame, for the next one (see render)
 	spare  *screen.Frame // an older frame, for blankFrame to use again
 	dirty  bool
 	drawn  time.Time // when the last frame was done

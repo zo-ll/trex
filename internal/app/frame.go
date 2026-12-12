@@ -1,12 +1,9 @@
 package app
 
 import (
-	"io"
-	"strings"
 	"time"
 
 	"github.com/zo-ll/tide/screen"
-	"github.com/zo-ll/tide/term"
 	"github.com/zo-ll/trex/internal/layout"
 )
 
@@ -24,17 +21,33 @@ func (a *app) frameWait(now time.Time) time.Duration {
 	return frameInterval - now.Sub(a.drawn)
 }
 
+// maxOutBuf is the most memory that render keeps for its output between
+// frames. A full redraw of a large screen with many styles needs more; render
+// then makes that buffer for the frame, and drops it after.
+const maxOutBuf = 256 << 10
+
 func (a *app) render() {
 	a.dirty, a.urgent = false, false
 	defer func() { a.drawn = time.Now() }()
 	f := a.frame()
-	var sb strings.Builder
-	term.BeginSync(&sb)
-	f.Flush(&sb, a.prev)
-	term.EndSync(&sb)
-	io.WriteString(a.out, sb.String())
+	// One write, between the sequences of BeginSync and EndSync, from a
+	// buffer that the next frame uses again.
+	buf := append(a.outBuf[:0], beginSync...)
+	buf = f.AppendFlush(buf, a.prev)
+	buf = append(buf, endSync...)
+	a.out.Write(buf)
+	if cap(buf) > maxOutBuf {
+		buf = nil
+	}
+	a.outBuf = buf
 	a.prev, a.spare = f, a.prev
 }
+
+// The sequences that term.BeginSync and term.EndSync write.
+const (
+	beginSync = "\x1b[?2026h"
+	endSync   = "\x1b[?2026l"
+)
 
 // blankFrame returns an empty frame, in the memory of the frame before the
 // last one if it has the same size.

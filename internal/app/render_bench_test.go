@@ -12,11 +12,12 @@ import (
 )
 
 // BenchmarkRender draws frames of one pane of cols×rows (and a status row)
-// that does not change: plain, with the matches of a search marked, and, for
-// the other two, with new output in each frame. This is the probe of #99.
+// that does not change: plain, with the matches of a search marked; with one
+// changed row in each frame; and, for the other two, with new output in all
+// rows of each frame. These are the probes of #99 and #100.
 func BenchmarkRender(b *testing.B) {
 	for _, size := range [][2]int{{120, 40}, {240, 70}} {
-		for _, scenario := range []string{"plain", "highlight", "refresh", "styled"} {
+		for _, scenario := range []string{"plain", "highlight", "row", "refresh", "styled"} {
 			b.Run(fmt.Sprintf("%dx%d/%s", size[0], size[1], scenario), func(b *testing.B) {
 				cols, rows := size[0], size[1]
 				a := barApp(1, "bash")
@@ -46,6 +47,12 @@ func BenchmarkRender(b *testing.B) {
 						line = strings.Repeat("\x1b[31m"+x+"\x1b[32m"+x, (cols-1)/2)
 					}
 					data[i] = []byte("\x1b[H" + strings.Repeat(line+"\r\n", rows-2) + line)
+					if scenario == "row" {
+						data[i] = []byte("\x1b[5;1H" + line)
+					}
+				}
+				if scenario == "row" {
+					t.VTWrite([]byte("\x1b[H" + strings.Repeat(strings.Repeat("e", cols-1)+"\r\n", rows-2)))
 				}
 				t.VTWrite(data[0])
 				if scenario == "highlight" {
@@ -62,7 +69,7 @@ func BenchmarkRender(b *testing.B) {
 				b.ReportAllocs()
 				i := 0
 				for b.Loop() {
-					if scenario == "refresh" || scenario == "styled" {
+					if scenario == "row" || scenario == "refresh" || scenario == "styled" {
 						i++
 						t.VTWrite(data[i%2])
 					}
