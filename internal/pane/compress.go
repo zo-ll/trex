@@ -11,18 +11,29 @@ import "go.mitchellh.com/libghostty"
 // busyLimit is how much a pane with output can hold uncompressed.
 const busyLimit = 8 << 20
 
+// Flood is the output of one pane between two calls of WantsCompress from
+// which on the pane waits until it is quiet, even when it holds more than
+// busyLimit uncompressed. It needs the memory again
+// at once, so the compression makes trex slower than the output, and a key
+// waits behind it. Each pane counts its own output: several moderate writers
+// together are no flood, and their scrollback must not grow without limit.
+const Flood = 2 << 20
+
 // compression is how far the scrollback of a pane is compressed. The numbers
 // are activity tokens of libghostty, which change with the contents.
 type compression struct {
 	seen uint64 // at the last call of WantsCompress
 	done uint64 // when the last pass was complete
 	any  bool   // a pass was complete, so done is valid
+	fed  int    // bytes fed since the last call of WantsCompress
 }
 
 // WantsCompress reports whether the pane has scrollback to compress, and did
-// not change since the last call or, with busy, holds a lot. Call it at regular
-// times.
-func (p *Pane) WantsCompress(busy bool) bool {
+// not change since the last call or, without a Flood of output since then,
+// holds a lot. Call it at regular times.
+func (p *Pane) WantsCompress() bool {
+	busy := p.compress.fed < Flood
+	p.compress.fed = 0
 	if !p.Ready() {
 		return false
 	}

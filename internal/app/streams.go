@@ -161,7 +161,6 @@ func (a *app) handlePane(m paneMsg) {
 	}
 	// Every block streams, but only a placed pane, a new mark or a notice
 	// changes the screen; output in hidden panes must not redraw it.
-	a.fed += len(m.data)
 	wasReady := p.Ready()
 	output, err := p.Feed(m.data)
 	if err != nil {

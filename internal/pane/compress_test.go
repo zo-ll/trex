@@ -28,11 +28,12 @@ func TestCompressKeepsTheScrollback(t *testing.T) {
 	if !before.CompressionSupported {
 		t.Skip("no compression on this platform")
 	}
-	if p.WantsCompress(false) {
+	p.compress.fed = Flood
+	if p.WantsCompress() {
 		t.Error("wants to compress in a flood")
 	}
 	term.VTWrite([]byte("more\r\n"))
-	if !p.WantsCompress(true) {
+	if !p.WantsCompress() {
 		t.Fatal("does not want to compress a pane with a lot of scrollback")
 	}
 	steps, longest := 1, time.Duration(0)
@@ -54,7 +55,7 @@ func TestCompressKeepsTheScrollback(t *testing.T) {
 	if is > was/4 {
 		t.Errorf("%d bytes before, %d after", was, is)
 	}
-	if p.WantsCompress(true) || p.WantsCompress(true) {
+	if p.WantsCompress() || p.WantsCompress() {
 		t.Error("wants to compress again without a change")
 	}
 	// The first row of the scrollback is still there.
@@ -67,10 +68,10 @@ func TestCompressKeepsTheScrollback(t *testing.T) {
 	}
 	// A little new output waits until the pane is quiet again.
 	term.VTWrite([]byte("more\r\n"))
-	if p.WantsCompress(true) {
+	if p.WantsCompress() {
 		t.Error("wants to compress right after a little output")
 	}
-	if !p.WantsCompress(true) {
+	if !p.WantsCompress() {
 		t.Error("does not want to compress a quiet pane")
 	}
 }
@@ -98,7 +99,7 @@ func TestCompressWhileOutputGoesOn(t *testing.T) {
 				work = p.CompressStep()
 			}
 			if i == 0 {
-				work = p.WantsCompress(true)
+				work = p.WantsCompress()
 			}
 		}
 		most = max(most, p.uncompressed())

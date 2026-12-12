@@ -139,6 +139,7 @@ func snapshotEnd(b []byte) int {
 // output. output reports program output after the snapshot, not counting
 // Rex's own messages, such as a resize.
 func (p *Pane) Feed(data []byte) (output bool, err error) {
+	p.compress.fed += len(data)
 	live := p.Ready()
 	if !live {
 		p.Snap = append(p.Snap, data...)
