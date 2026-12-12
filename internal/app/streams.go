@@ -139,6 +139,9 @@ func (a *app) handlePane(m paneMsg) {
 		return
 	}
 	if m.err != nil {
+		if current && p.Failed() != nil {
+			return // the end of a stream that trex stopped; a retry follows
+		}
 		if current {
 			// The stream ended for good. If the block is still there, the
 			// next view opens its pane again.
@@ -164,7 +167,10 @@ func (a *app) handlePane(m paneMsg) {
 	wasReady := p.Ready()
 	output, err := p.Feed(m.data)
 	if err != nil {
-		a.status("snapshot: " + err.Error())
+		a.snapshotFailed(m.blockID, p)
+	}
+	if !wasReady && p.Ready() {
+		delete(a.snapFails, m.blockID)
 	}
 	if output {
 		a.markWindow(m.blockID, func(w *winMarks) { w.activity = true })

@@ -104,6 +104,11 @@ func (a *app) closePanes(keep map[string]bool) {
 			delete(a.owned, id)
 		}
 	}
+	for id := range a.snapFails {
+		if !keep[id] {
+			delete(a.snapFails, id)
+		}
+	}
 	for id, po := range a.opening { // also stop opens that are still pending
 		if !keep[id] {
 			po.cancel()

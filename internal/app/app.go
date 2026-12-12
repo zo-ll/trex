@@ -37,6 +37,7 @@ type app struct {
 	opening    map[string]pendingOpen // streams being opened, by block
 	workers    int                    // last stream worker ID handed out
 	owned      map[string]bool
+	snapFails  map[string]int       // by block, the snapshots in a row that failed
 	taking     map[string]bool      // the panes that takeBack took since the last view
 	actedAt    time.Time            // when the user last did something that can change the window
 	changedAt  time.Time            // when the user last did something that changes the view
@@ -96,6 +97,8 @@ type app struct {
 	// and read the host terminal's size.
 	sendHook func(method string, payload map[string]any)
 	sizeHook func() term.Size
+	// afterHook replaces the timer of after.
+	afterHook func(d time.Duration, f func())
 
 	stacks    map[string]*stack // the windows with the master and stack layout
 	unfocused bool              // the host terminal does not have the focus
