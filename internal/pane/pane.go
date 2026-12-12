@@ -28,6 +28,7 @@ type Pane struct {
 	rs      *libghostty.RenderState
 	rows    [][]screen.Cell // the screen as of the last update
 	pending []byte          // stream bytes held back because they may start a Rex APC
+	gen     uint64          // counts the writes to the terminal, see Gen
 
 	compress compression
 
@@ -213,10 +214,18 @@ func (p *Pane) Feed(data []byte) (output bool, err error) {
 	return p.write(data) > 0 && live, nil
 }
 
+// Gen changes when the contents of the terminal can change: with output and
+// with a resize. Other calls, such as a scroll or a selection, keep it. What
+// was read from the terminal at a Gen stays true while Gen stays the same.
+func (p *Pane) Gen() uint64 { return p.gen }
+
 // write sends program output to the terminal and applies Rex's own APC
 // messages, which mark where a resize takes effect in the byte stream. It
 // returns how many bytes of program output it sent.
 func (p *Pane) write(data []byte) (n int) {
+	if len(data) > 0 {
+		p.gen++
+	}
 	buf := data
 	if len(p.pending) > 0 {
 		buf = append(p.pending, data...)
