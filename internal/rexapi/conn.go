@@ -377,6 +377,9 @@ type Stream struct {
 	Nonce uint64 // marks Rex's own messages in the stream
 }
 
+// MaxStreamMessage is the largest message that a terminal stream reads.
+const MaxStreamMessage = 1 << 20
+
 // OpenTerminal opens a rex.data.terminal.v1 data connection with a ticket.
 func (c *Control) OpenTerminal(ctx context.Context, ticket string) (*Stream, error) {
 	tb, err := base64.RawURLEncoding.DecodeString(ticket)
@@ -390,7 +393,7 @@ func (c *Control) OpenTerminal(ctx context.Context, ticket string) (*Stream, err
 	if err != nil {
 		return nil, err
 	}
-	ws.SetReadLimit(1 << 20)
+	ws.SetReadLimit(MaxStreamMessage)
 	if err := ws.Write(ctx, websocket.MessageBinary, append([]byte{0x01}, tb...)); err != nil {
 		ws.CloseNow()
 		return nil, err

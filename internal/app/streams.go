@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -26,6 +27,8 @@ type paneMsg struct {
 	cancel  func()
 	data    []byte
 	err     error
+	snapErr error  // the worker could not collect the snapshot of its stream
+	release func() // frees the snapshot budget of data, once handled
 }
 
 // openPane starts a stream worker for a block of the session that trex
@@ -45,7 +48,14 @@ func (a *app) openPane(blockID string) {
 // When the stream drops, it opens a new one, which starts with a fresh
 // snapshot; it stops when the stream ends for good or the pane goes away.
 // sid is the session of the block: a.sid belongs to the main loop.
+//
+// Once ctx ends, the worker gives the main loop nothing more: the main loop
+// stopped it because the pane went away, or trex ends. The messages that it
+// sends after its own end, such as that the block closed, still come.
 func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string, worker int) {
+	a.liveWorkers.Add(1)
+	defer a.liveWorkers.Add(-1)
+	defer cancel() // after the last message, which needs ctx
 	var mu sync.Mutex
 	var cur *rexapi.Stream
 	stop := func() {
@@ -56,6 +66,7 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 			cur.Close()
 		}
 	}
+	send := func(m paneMsg) bool { return a.deliver(ctx, m) }
 	open := func() (*rexapi.Stream, error) {
 		cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
 		defer ccancel()
@@ -74,9 +85,14 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 			return nil, err
 		}
 		mu.Lock()
-		cur = s
+		cur = s // before the message: the main loop's stop closes it
 		mu.Unlock()
-		a.dataCh <- paneMsg{blockID: blockID, worker: worker, opened: true, nonce: s.Nonce, cancel: stop}
+		if !send(paneMsg{blockID: blockID, worker: worker, opened: true, nonce: s.Nonce, cancel: stop}) {
+			// The main loop stopped this worker before it knew the stream, so
+			// it cannot close it: the worker does, and opens no other.
+			s.Close()
+			return nil, ctx.Err()
+		}
 		return s, nil
 	}
 
@@ -84,18 +100,131 @@ func (a *app) streamPane(ctx context.Context, cancel func(), sid, blockID string
 	// until the control connection is back.
 	s, err := reopen(ctx, open)
 	for err == nil {
-		var b []byte
-		if b, err = s.Read(ctx); err == nil {
-			a.dataCh <- paneMsg{blockID: blockID, worker: worker, data: b}
-			continue
+		var snapErr *snapshotError
+		if err = a.collectSnapshot(ctx, s, blockID, worker); errors.As(err, &snapErr) {
+			// The main loop stops this worker, and tries again with another.
+			send(paneMsg{blockID: blockID, worker: worker, snapErr: snapErr.err})
+			break
+		}
+		for err == nil {
+			var b []byte
+			if b, err = s.Read(ctx); err == nil && !send(paneMsg{blockID: blockID, worker: worker, data: b}) {
+				err = ctx.Err()
+			}
 		}
 		if ctx.Err() != nil || rexapi.Final(err) {
 			break
 		}
 		s, err = reopen(ctx, open) // a new stream, with a fresh snapshot
 	}
-	cancel()
-	a.dataCh <- paneMsg{blockID: blockID, worker: worker, err: err}
+	send(paneMsg{blockID: blockID, worker: worker, err: err})
+}
+
+// deliver gives m to the main loop. It reports false, and gives nothing, once
+// ctx ends.
+func (a *app) deliver(ctx context.Context, m paneMsg) bool {
+	if ctx.Err() != nil {
+		return false // also when dataCh has room
+	}
+	select {
+	case a.dataCh <- m:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// releaseQueued frees the snapshot budget of the messages that the main loop
+// will not handle, when trex ends: it waits up to limit for the workers to
+// stop, and takes the messages that they left.
+func (a *app) releaseQueued(limit time.Duration) {
+	deadline := time.Now().Add(limit)
+	for {
+		select {
+		case m := <-a.dataCh:
+			if m.release != nil {
+				m.release()
+			}
+			continue
+		default:
+		}
+		if a.liveWorkers.Load() == 0 || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// snapStall is how long the snapshot at the start of a stream can make no
+// progress: then trex stops the stream and tries again. A live terminal can be
+// quiet as long as it likes.
+const snapStall = 15 * time.Second
+
+// snapshotError is a snapshot that a worker cannot collect: it does not come,
+// it is not one, or it is too large.
+type snapshotError struct{ err error }
+
+func (e *snapshotError) Error() string { return e.err.Error() }
+
+// collectSnapshot reads the snapshot at the start of stream s with the memory
+// that the snapshot budget gives, and hands it to the main loop, with the live
+// output that came with its end. The main loop frees the memory when it has
+// the snapshot in a terminal.
+//
+// Before each read it reserves the largest message that a read can return,
+// and gives it back after: a worker that waits for memory holds no message
+// that the budget does not count. A snapshot that brings no new byte for
+// snapStall, also before its first one, gives a snapshotError, as one that is
+// not valid. Empty messages are no progress; the time that the worker waits
+// for memory does not count.
+func (a *app) collectSnapshot(ctx context.Context, s *rexapi.Stream, blockID string, worker int) error {
+	stall := a.snapStall
+	if stall == 0 {
+		stall = snapStall
+	}
+	h := a.snaps.begin(blockID)
+	defer func() { a.snaps.end(h) }() // nil once the main loop has it
+	var c pane.Collector
+	deadline := time.Now().Add(stall)
+	reserve := func(n int) error {
+		start := time.Now()
+		err := a.snaps.reserve(ctx, h, n)
+		deadline = deadline.Add(time.Since(start))
+		return err
+	}
+	for {
+		if err := reserve(rexapi.MaxStreamMessage); err != nil {
+			return err
+		}
+		rctx, cancel := context.WithDeadline(ctx, deadline)
+		b, err := s.Read(rctx)
+		stalled := rctx.Err() == context.DeadlineExceeded
+		cancel()
+		switch {
+		case err == nil:
+		case stalled && ctx.Err() == nil:
+			return &snapshotError{fmt.Errorf("no progress for %v", stall)}
+		default:
+			return err
+		}
+		end, err := c.Add(b, reserve)
+		a.snaps.unreserve(h, rexapi.MaxStreamMessage)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			return &snapshotError{err}
+		case end >= 0:
+			held := h
+			if !a.deliver(ctx, paneMsg{blockID: blockID, worker: worker, data: c.Bytes(), release: func() { a.snaps.end(held) }}) {
+				return ctx.Err() // the deferred end frees the memory
+			}
+			h = nil // the main loop frees it now
+			return nil
+		case len(b) > 0:
+			deadline = time.Now().Add(stall)
+		}
+	}
 }
 
 // reopen retries open until it works, the block is gone (404), or ctx ends.
@@ -118,6 +247,9 @@ func reopen(ctx context.Context, open func() (*rexapi.Stream, error)) (*rexapi.S
 }
 
 func (a *app) handlePane(m paneMsg) {
+	if m.release != nil {
+		defer m.release() // after Feed: the snapshot is in the terminal, or gone
+	}
 	po, pending := a.opening[m.blockID]
 	pendingHere := pending && po.worker == m.worker
 	p := a.panes[m.blockID]
@@ -158,6 +290,11 @@ func (a *app) handlePane(m paneMsg) {
 	}
 	if !current {
 		return // data from a cancelled worker
+	}
+	if m.snapErr != nil {
+		p.FailSnapshot(m.snapErr)
+		a.snapshotFailed(m.blockID, p)
+		return
 	}
 	// Every block streams, but only a placed pane, a new mark or a notice
 	// changes the screen; output in hidden panes must not redraw it.

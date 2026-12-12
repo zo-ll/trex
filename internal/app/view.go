@@ -100,6 +100,10 @@ func (a *app) applyView(v *rexapi.View) {
 func (a *app) closePanes(keep map[string]bool) {
 	for id, p := range a.panes {
 		if !keep[id] {
+			if p.Cancel != nil { // its close can wait for the server
+				stopLater(p.Cancel)
+				p.Cancel = nil
+			}
 			p.Close()
 			delete(a.panes, id)
 			delete(a.owned, id)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zo-ll/tide/input"
@@ -33,29 +34,34 @@ type app struct {
 	emptied      []string // sessions without a window, kept attached for an undo
 	view         *rexapi.View
 
-	panes      map[string]*pane.Pane
-	opening    map[string]pendingOpen // streams being opened, by block
-	workers    int                    // last stream worker ID handed out
-	owned      map[string]bool
-	snapFails  map[string]int       // by block, the snapshots in a row that failed
-	taking     map[string]bool      // the panes that takeBack took since the last view
-	actedAt    time.Time            // when the user last did something that can change the window
-	changedAt  time.Time            // when the user last did something that changes the view
-	laidOut    string               // the window of the last relayout
-	visited    map[string]time.Time // by window, when the user was last in it
-	shown      string               // the active window of the last view
-	visitsFile string               // keeps visited between runs, or ""
-	savedFile  string               // the saved sessions, or ""
-	restores   sync.WaitGroup       // running restores, waited for on quit
-	quitting   chan struct{}        // closed when the main loop ends
-	dataCh     chan paneMsg
-	viewCh     chan *rexapi.View
-	laterCh    chan func() // the main loop part of work started with later
-	fetchIn    bool
-	fetchMore  bool
-	sessions   map[string]*sessionState // by session ID
-	order      []string                 // the session IDs, in the order of session.list
-	reading    *openRead                // a read of the other sessions, or nil
+	panes     map[string]*pane.Pane
+	opening   map[string]pendingOpen // streams being opened, by block
+	workers   int                    // last stream worker ID handed out
+	owned     map[string]bool
+	snapFails map[string]int // by block, the snapshots in a row that failed
+	snaps     *snapBudget    // the memory of the snapshots that workers collect
+	snapStall time.Duration  // for tests: snapStall, if not 0
+	// liveWorkers counts the stream workers that run, so that the end of trex
+	// can free the snapshots that they leave in dataCh.
+	liveWorkers atomic.Int64
+	taking      map[string]bool      // the panes that takeBack took since the last view
+	actedAt     time.Time            // when the user last did something that can change the window
+	changedAt   time.Time            // when the user last did something that changes the view
+	laidOut     string               // the window of the last relayout
+	visited     map[string]time.Time // by window, when the user was last in it
+	shown       string               // the active window of the last view
+	visitsFile  string               // keeps visited between runs, or ""
+	savedFile   string               // the saved sessions, or ""
+	restores    sync.WaitGroup       // running restores, waited for on quit
+	quitting    chan struct{}        // closed when the main loop ends
+	dataCh      chan paneMsg
+	viewCh      chan *rexapi.View
+	laterCh     chan func() // the main loop part of work started with later
+	fetchIn     bool
+	fetchMore   bool
+	sessions    map[string]*sessionState // by session ID
+	order       []string                 // the session IDs, in the order of session.list
+	reading     *openRead                // a read of the other sessions, or nil
 	// notified holds the blocks whose program sent a notification that the user
 	// did not see yet, and when. It is not part of the session, because a window
 	// can move to another one.
