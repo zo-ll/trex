@@ -181,6 +181,9 @@ func Run(sock, label string) error {
 	a.saveVisits()
 	// Give the terminal back first: the network cleanup below can wait
 	// for the server, and the user should not sit in raw mode meanwhile.
+	if a.quit != "input closed" {
+		a.endReports(events)
+	}
 	io.WriteString(os.Stdout, "\x1b[0 q\x1b[0m")
 	term.ShowCursor(os.Stdout)
 	tt.Close()
@@ -200,4 +203,28 @@ func Run(sock, label string) error {
 	// with a close frame, so the server ends that client at once.
 	a.reconnWG.Wait()
 	return nil
+}
+
+// endReports stops the reports of the host terminal and drops those that are on
+// the way. The shell would show them as text after trex ends.
+func (a *app) endReports(events <-chan input.Event) {
+	a.tt.DisableMouse()
+	a.tt.DisableFocusReports()
+	a.tt.DisableThemeReports()
+	// Each terminal tells the position of its cursor, and answers in order: after
+	// that, no report comes. In row 1 and column 16 the answer is ESC [ 1 ; 16 R,
+	// which tide reads as F3 with four modifiers. No user presses that by chance.
+	io.WriteString(a.out, "\x1b[1;16H\x1b[6n")
+	position := input.Key{Name: "f3", Mods: input.ModShift | input.ModAlt | input.ModCtrl | input.ModSuper}
+	end := time.After(2 * time.Second)
+	for {
+		select {
+		case ev, ok := <-events:
+			if !ok || ev.Kind == input.EventKey && ev.Key == position {
+				return
+			}
+		case <-end:
+			return
+		}
+	}
 }
