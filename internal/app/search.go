@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"slices"
 	"sort"
 	"strings"
@@ -218,16 +219,22 @@ const matchSGR = "\x1b[0;7;33m"
 // markMatches marks the matches in the cells at r. It finds them in what the
 // user sees, so a match over two rows has no mark. wraps reports whether the line
 // in a row goes on in the next one.
+//
+// It runs for each frame in copy mode with a search, so it reads the rows into
+// the same two buffers, which it keeps only while it runs. It makes the lower
+// case copy of find only for a row that has its bytes: a long pasted search
+// text costs nothing in a frame where no row can hold it.
 func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int) bool) {
-	find = lowerASCII(find)
 	if find == "" {
 		return
 	}
+	var needle []byte                   // find in lower case, which has the same bytes
+	row := make([]byte, 0, max(r.W, 0)) // the text of a row, lower case
+	cells := make([]int, 0, cap(row))   // the column of each byte in row
 	for y := r.Y; y < r.Y+r.H; y++ {
-		var row strings.Builder
-		var cells []int // the column of each byte in row
-		end := 0        // the length of row up to its last character
-		written := 0    // the same, with the spaces that a program wrote
+		row, cells = row[:0], cells[:0]
+		end := 0     // the length of row up to its last character
+		written := 0 // the same, with the spaces that a program wrote
 		for x := r.X; x < r.X+r.W; x++ {
 			c := f.At(x, y)
 			if c == nil || c.Cont {
@@ -237,45 +244,56 @@ func markMatches(f *screen.Frame, r layout.Rect, find string, wraps func(row int
 			if ch == "" {
 				ch = " "
 			}
-			row.WriteString(lowerASCII(ch))
+			row = appendLowerASCII(row, ch)
 			for range len(ch) {
 				cells = append(cells, x)
 			}
 			if ch != " " {
-				end = row.Len()
+				end = len(row)
 			}
 			if c.Ch != "" {
-				written = row.Len()
+				written = len(row)
 			}
 		}
 		// The search ignores the spaces at the end of a line. Before a wrap
 		// they count, but not the cell that a wide character left empty.
-		if wraps(y - r.Y) {
+		// Only spaces that a program wrote can make a difference.
+		if written != end && wraps(y-r.Y) {
 			end = written
 		}
-		line := row.String()[:end]
+		line := row[:end]
+		if len(line) < len(find) {
+			continue
+		}
+		if needle == nil {
+			needle = appendLowerASCII(make([]byte, 0, len(find)), find)
+		}
 		for from := 0; ; {
-			i := strings.Index(line[from:], find)
+			i := bytes.Index(line[from:], needle)
 			if i < 0 {
 				break
 			}
 			from += i
-			for x := cells[from]; x <= cells[from+len(find)-1]; x++ {
+			for x := cells[from]; x <= cells[from+len(needle)-1]; x++ {
 				f.At(x, y).SGR = matchSGR
 			}
-			from += len(find)
+			from += len(needle)
 		}
 	}
 }
 
-// lowerASCII makes only ASCII letters lower case, as the search of libghostty.
-func lowerASCII(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + 'a' - 'A'
+// appendLowerASCII appends s to b with its ASCII letters in lower case, as the
+// search of libghostty compares them. The bytes of other characters are never
+// ASCII letters.
+func appendLowerASCII(b []byte, s string) []byte {
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
 		}
-		return r
-	}, s)
+		b = append(b, c)
+	}
+	return b
 }
 
 // wraps reports whether the line in a row of the viewport goes on in the next.
