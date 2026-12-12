@@ -89,6 +89,8 @@ func hasRoutes(e *rexapi.Event) bool {
 // handleEvent gives an event of the server to its routes. The status of
 // another session changes the news of that session alone: when that stays the
 // same, so does the status line, and the other sessions need no new look.
+// When it changes, the line must change, and the next frame reads the news
+// of all sessions once, also after many such events.
 func (a *app) handleEvent(e rexapi.Event) {
 	ev, rs := routed(&e)
 	other := e.Type == "block_event" && e.SessionID != "" && e.SessionID != a.sid
@@ -104,8 +106,11 @@ func (a *app) handleEvent(e rexapi.Event) {
 			r.handle(a, ev)
 		}
 	}
-	if !other || a.sessionNews(e.SessionID) != before {
-		a.checkNews()
+	switch {
+	case !other:
+		a.checkNews() // the event can change the news of more than one session
+	case a.sessionNews(e.SessionID) != before:
+		a.dirty = true
 	}
 }
 
