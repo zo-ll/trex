@@ -110,11 +110,7 @@ func TestQueuedReopenAfterFailedSnapshot(t *testing.T) {
 	if s.panes["left"] != failed {
 		t.Error("the stale stream replaced the failed pane")
 	}
-	end := s.next(t)
-	if end.err == nil {
-		t.Fatal("the worker did not end")
-	}
-	s.handlePane(end)
+	s.untilStopped(t) // what the stopped worker still sent is stale
 	if s.panes["left"] != failed {
 		t.Error("the end of the stale worker removed the failed pane")
 	}
@@ -146,6 +142,26 @@ func TestFailedSnapshotDoesNotBlock(t *testing.T) {
 	if string(other.Snap) != "GHOSTSNP" {
 		t.Error("the other pane did not get its data")
 	}
-	for s.next(t).err == nil {
+	s.untilStopped(t)
+}
+
+// untilStopped gives the main loop what the workers send until they all
+// stopped.
+func (s *snapApp) untilStopped(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		select {
+		case m := <-s.dataCh:
+			s.handlePane(m)
+			continue
+		default:
+		}
+		if s.liveWorkers.Load() == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker did not stop")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -311,12 +312,12 @@ func TestStoppedWorkerFreesItsMemory(t *testing.T) {
 	w.closePanes(map[string]bool{"p0": true}) // p1 leaves
 	w.run(t, 5*time.Second, func() bool {
 		_, n := w.snaps.inUse()
-		return n == 1 && w.ended["p1"]
+		return n == 1 && w.liveWorkers.Load() == 1
 	})
 	w.closePanes(nil) // trex leaves the session
 	w.run(t, 5*time.Second, func() bool {
 		used, n := w.snaps.inUse()
-		return used == 0 && n == 0 && w.ended["p0"]
+		return used == 0 && n == 0 && w.liveWorkers.Load() == 0
 	})
 }
 
@@ -330,4 +331,150 @@ func TestOldWorkerSnapshotErrorIgnored(t *testing.T) {
 	if s.panes["left"] != p || p.Failed() != nil || len(s.then) != 0 {
 		t.Error("the error of an old worker reached the pane of its successor")
 	}
+}
+
+// waiters returns how many collections wait for memory.
+func (w *workerApp) waiters() int {
+	w.snaps.mu.Lock()
+	defer w.snaps.mu.Unlock()
+	return len(w.snaps.waiting)
+}
+
+// The removal of a pane whose worker waits for memory does not wait in the
+// main loop for the close of its stream, which the server does not answer;
+// the worker stops and frees its place soon after.
+func TestRemoveWaitingPaneIsQuick(t *testing.T) {
+	w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{
+		"first": partialSnapshot(2<<20, 256<<10), "second": partialSnapshot(2<<20, 64<<10),
+	}), 32<<10, 10*time.Second)
+	w.open("first")
+	w.run(t, 5*time.Second, func() bool { used, _ := w.snaps.inUse(); return used > 32<<10 })
+	w.open("second")
+	w.run(t, 5*time.Second, func() bool { return w.panes["second"] != nil && w.waiters() == 1 })
+	start := time.Now()
+	w.closePanes(map[string]bool{"first": true})
+	if took := time.Since(start); took > 150*time.Millisecond {
+		t.Errorf("the removal held the main loop for %v", took)
+	}
+	w.run(t, 5*time.Second, func() bool { _, n := w.snaps.inUse(); return n == 1 && w.waiters() == 0 })
+}
+
+// A worker that waits for memory holds no message that the budget does not
+// count: the heap does not grow with the workers that wait, also when each
+// stream sends messages of the largest size.
+func TestWaitingWorkersHoldNoMessage(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector changes the heap")
+	}
+	retained := func(n int) float64 {
+		data := make([]byte, rexapi.MaxStreamMessage)
+		copy(data, "GHOSTSNP")
+		binary.LittleEndian.PutUint16(data[8:], 1)
+		binary.LittleEndian.PutUint16(data[10:], 1)
+		binary.LittleEndian.PutUint32(data[12:], 8<<20) // a record of 8 MiB
+		plans := map[string]streamPlan{}
+		for i := range n {
+			plans[fmt.Sprint(i)] = func(ctx context.Context, ws *websocket.Conn) { ws.Write(ctx, websocket.MessageBinary, data) }
+		}
+		w := newWorkerApp(t, rexPeer(t, plans), 1<<20, 10*time.Second)
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		for i := range n {
+			w.open(fmt.Sprint(i))
+		}
+		w.run(t, 10*time.Second, func() bool { _, c := w.snaps.inUse(); return c == n && len(w.opening) == 0 })
+		time.Sleep(300 * time.Millisecond) // the reads that can be done, are
+		runtime.GC()
+		runtime.ReadMemStats(&after)
+		w.closePanes(nil)
+		w.run(t, 10*time.Second, func() bool { _, c := w.snaps.inUse(); return c == 0 })
+		return float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)) / (1 << 20)
+	}
+	few, many := retained(8), retained(32)
+	t.Logf("retained heap: %.1f MiB with 8 streams, %.1f MiB with 32", few, many)
+	if many > few+4 {
+		t.Errorf("the heap grows with the waiting workers: %.1f MiB with 8, %.1f MiB with 32", few, many)
+	}
+}
+
+// Empty messages are no progress of a snapshot, before its first byte and
+// after part of it: the stall ends it, and a healthy pane that waits behind
+// it gets its snapshot.
+func TestEmptyMessagesAreNoProgress(t *testing.T) {
+	empties := func(ctx context.Context, ws *websocket.Conn) {
+		for range 200 {
+			if ws.Write(ctx, websocket.MessageBinary, nil) != nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	for name, plan := range map[string]streamPlan{
+		"before the first byte": empties,
+		"after part of it": func(ctx context.Context, ws *websocket.Conn) {
+			partialSnapshot(1<<20, 64<<10)(ctx, ws)
+			empties(ctx, ws)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"empty": plan, "left": healthySnapshot(t)}), 32<<10, 100*time.Millisecond)
+			w.snaps.setVisible(map[string]bool{"left": true})
+			w.open("empty")
+			w.run(t, time.Second, func() bool { _, n := w.snaps.inUse(); return n == 1 && w.panes["empty"] != nil })
+			w.open("left")
+			w.run(t, time.Second, func() bool { return w.failed("empty") && w.ready("left") })
+			if err := w.panes["empty"].Failed(); !strings.Contains(err.Error(), "no progress") {
+				t.Errorf("the empty stream failed with %v", err)
+			}
+		})
+	}
+}
+
+// When trex ends with a full queue, a worker that hands over a snapshot stops
+// and frees its memory, and the snapshots that wait in the queue are freed
+// too, with no main loop that takes them.
+func TestEndFreesSnapshots(t *testing.T) {
+	t.Run("handover waits", func(t *testing.T) {
+		w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": healthySnapshot(t)}), 4<<10, time.Second)
+		w.dataCh = make(chan paneMsg, 1) // the open message fills it
+		ctx, cancel := context.WithCancel(w.ctx)
+		stopped := make(chan struct{})
+		go func() { w.streamPane(ctx, cancel, w.sid, "left", 1); close(stopped) }()
+		for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+			if used, _ := w.snaps.inUse(); used > 0 && len(w.dataCh) == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the worker did not wait to hand over its snapshot")
+			}
+		}
+		cancel()
+		select {
+		case <-stopped:
+		case <-time.After(time.Second):
+			t.Fatal("the worker still waits on the full queue")
+		}
+		if used, n := w.snaps.inUse(); used != 0 || n != 0 {
+			t.Errorf("%d bytes in %d collections after the end", used, n)
+		}
+	})
+	t.Run("in the queue", func(t *testing.T) {
+		w := newWorkerApp(t, rexPeer(t, map[string]streamPlan{"left": healthySnapshot(t)}), 1<<20, time.Second)
+		ctx, cancel := context.WithCancel(w.ctx)
+		go w.streamPane(ctx, cancel, w.sid, "left", 1)
+		for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+			if _, n := w.snaps.inUse(); n == 1 && len(w.dataCh) == 2 { // opened, snapshot
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the snapshot did not come into the queue")
+			}
+		}
+		cancel() // as the end of trex
+		w.releaseQueued(2 * time.Second)
+		if used, n := w.snaps.inUse(); used != 0 || n != 0 || w.liveWorkers.Load() != 0 {
+			t.Errorf("%d bytes in %d collections, %d workers after the end", used, n, w.liveWorkers.Load())
+		}
+	})
 }

@@ -110,6 +110,19 @@ func (b *snapBudget) reserve(ctx context.Context, h *snapHold, n int) error {
 	}
 }
 
+// unreserve gives back n bytes of h before its end.
+func (b *snapBudget) unreserve(h *snapHold, n int) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n = min(n, h.held)
+	b.used -= n
+	h.held -= n
+	b.wake()
+}
+
 // mayReserve reports whether h can have n bytes now. Call it with b.mu held.
 func (b *snapBudget) mayReserve(h *snapHold, n int) bool {
 	if len(b.active) > 0 && b.active[0] == h {

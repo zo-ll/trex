@@ -109,6 +109,7 @@ func Run(sock, label string) error {
 		for _, p := range a.panes {
 			p.Close() // frees the libghostty state
 		}
+		a.releaseQueued(time.Second) // ctx ended: the workers stop
 	}()
 
 	resize := make(chan struct{}, 1)
