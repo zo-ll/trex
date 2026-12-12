@@ -105,19 +105,8 @@ func (a *app) sessionNotified(sid string) bool {
 // otherNews returns the news of the other sessions, the most urgent first.
 func (a *app) otherNews() []news {
 	var all []news
-	for sid, s := range a.sessions {
-		if sid == a.sid || s.view == nil {
-			continue
-		}
-		n := news{sid: sid, label: s.view.Label}
-		for _, w := range s.view.Windows {
-			for _, id := range w.Blocks() {
-				if st := a.blockNews(s, id, a.visited[w.WindowID]); newsUrgency[st] > newsUrgency[n.state] {
-					n.state, n.window, n.block = st, w.WindowID, id
-				}
-			}
-		}
-		if n.state != "" {
+	for sid := range a.sessions {
+		if n := a.sessionNews(sid); n.state != "" {
 			all = append(all, n)
 		}
 	}
@@ -140,6 +129,27 @@ func (a *app) otherNews() []news {
 		return 1
 	})
 	return all
+}
+
+// sessionNews returns the most urgent news of the other session sid, with its
+// state "" if it has none, or trex shows it or does not know its view.
+func (a *app) sessionNews(sid string) news {
+	s := a.sessions[sid]
+	if sid == a.sid || s == nil || s.view == nil {
+		return news{}
+	}
+	n := news{sid: sid, label: s.view.Label}
+	for _, w := range s.view.Windows {
+		for id := range w.EachBlock() {
+			if st := a.blockNews(s, id, a.visited[w.WindowID]); newsUrgency[st] > newsUrgency[n.state] {
+				n.state, n.window, n.block = st, w.WindowID, id
+			}
+		}
+	}
+	if n.state == "" {
+		return news{}
+	}
+	return n
 }
 
 // blockNews returns the most urgent news of block id of session s for a user who
