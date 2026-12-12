@@ -278,8 +278,8 @@ func cursorChar(t *testing.T, a *app) string {
 	return sb.String()
 }
 
-// n and N on contents that did not change do not copy the list of matches
-// again, and the compression between them changes nothing.
+// n and N read only the rows near the copy cursor: they allocate little, also
+// with 100,000 matches, and the compression between them changes nothing.
 func TestRepeatedSearchReadsNoMatches(t *testing.T) {
 	a, _ := copyApp(t)
 	term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24), libghostty.WithMaxScrollbackBytes(64<<20))
@@ -296,8 +296,8 @@ func TestRepeatedSearchReadsNoMatches(t *testing.T) {
 	press(a, "[")
 	typeKeys(a, "?e")
 	enter(a)
-	if n := len(a.search.found); n < 100000 {
-		t.Fatalf("%d matches", n)
+	if a.search.scan != nil || a.copy.y != 19999 {
+		t.Fatalf("the search did not end at the last match: row %d", a.copy.y)
 	}
 	var want []int // the rows that n goes to
 	for range 5 {
@@ -361,7 +361,7 @@ func TestSearchAfterChanges(t *testing.T) {
 		t.Errorf("in the new terminal at %d, %d", a.copy.x, a.copy.y)
 	}
 	typeKeys(a, "q")
-	if a.search.found != nil {
-		t.Error("the matches stay after copy mode")
+	if a.search.on || a.search.scan != nil {
+		t.Error("the search stays after copy mode")
 	}
 }

@@ -12,7 +12,7 @@ import (
 
 // copyApp has a focused pane with 60 numbered lines, so the first ones are
 // in the scrollback.
-func copyApp(t *testing.T) (*app, *strings.Builder) {
+func copyApp(t testing.TB) (*app, *strings.Builder) {
 	t.Helper()
 	a, _ := testApp(t, twoPanes(), "left")
 	p := testPane(t, "")

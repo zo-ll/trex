@@ -2,8 +2,6 @@ package app
 
 import (
 	"bytes"
-	"slices"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -26,23 +24,20 @@ type search struct {
 	typed     []rune
 	typedBack bool // it started with ?
 
-	// s searches term for needle. It stays open in copy mode, so a repeated
-	// search reads only what is new.
-	s      *libghostty.Search
-	term   *libghostty.Terminal
-	needle string
-	// found holds where the matches start, from the newest to the oldest, as
-	// of the pane's Gen gen. n and N read it again only after a change.
-	found []matchAt
-	gen   uint64
-	fresh bool // found is for term, needle and gen
+	on   bool  // a search ran in this copy mode: its matches have marks
+	scan *scan // the search that goes on, or nil
+	// none is a search that found nothing in the contents of a terminal as of
+	// a Gen of its pane: the same search again knows that at once.
+	none struct {
+		term *libghostty.Terminal
+		gen  uint64
+		text string
+	}
 }
 
-// matchAt is where a match starts on the screen, scrollback included. The
-// points stay true while the contents stay the same, unlike the grid
-// references of libghostty, which any terminal call can make invalid.
+// matchAt is where a match starts on the screen, scrollback included.
 type matchAt struct {
-	x, y int32 // small: there can be a million matches
+	x, y int32
 }
 
 // startSearch lets the user type the text to find.
@@ -122,94 +117,77 @@ func (a *app) searchText(width int) string {
 }
 
 // find moves the copy cursor to the next match, or with other in the other
-// direction. After the last match it goes on at the other end.
+// direction. After the last match it goes on at the other end. It reads the
+// first part of the pane at once, and the main loop the others (see scan).
 func (a *app) find(p *pane.Pane, other bool) {
 	s, c := &a.search, a.copy
 	if s.text == "" {
 		a.status("no search yet")
 		return
 	}
-	matches, err := a.matches(p)
-	if err != nil {
-		a.status("search: " + err.Error())
-		return
-	}
-	if len(matches) == 0 {
+	s.on = true
+	if s.none.term == p.Term && s.none.gen == p.Gen() && s.none.text == s.text {
 		a.status("not found: " + s.text)
 		return
 	}
-	// The matches run from the newest, at the bottom, to the oldest.
-	at := func(i int) (x, y int) { return int(matches[i].x), int(matches[i].y) }
-	// compare is negative for a match above the cursor, and 0 at the cursor.
-	compare := func(i int) int {
-		x, y := at(i)
-		if y != c.y {
-			return y - c.y
-		}
-		return x - c.x
+	s.scan = newScan(p, s.text, s.back != other, c.x, c.y)
+	for read := 0; s.scan != nil && read < scanRows; { // a small pane at once
+		read += a.scanStep()
 	}
-	i, notice := 0, ""
-	if s.back != other { // up
-		if i = sort.Search(len(matches), func(i int) bool { return compare(i) < 0 }); i == len(matches) {
-			i, notice = 0, "search went on at the bottom"
-		}
-	} else if i = sort.Search(len(matches), func(i int) bool { return compare(i) <= 0 }) - 1; i < 0 {
-		i, notice = len(matches)-1, "search went on at the top"
+	if s.scan != nil {
+		a.status("searching " + s.text)
 	}
-	x, y := at(i)
-	a.moveCopy(p, x-c.x, y-c.y)
-	a.status(notice)
 }
 
-// matches returns where all matches in the pane start, from the newest to
-// the oldest. While the contents of the pane stay the same, it returns what it
-// found before: the list of libghostty is a copy of all matches.
-func (a *app) matches(p *pane.Pane) ([]matchAt, error) {
-	s := &a.search
-	if s.s == nil || s.term != p.Term {
-		a.closeSearch()
-		n, err := libghostty.NewSearch(p.Term)
-		if err != nil {
-			return nil, err
+// searchWork returns a channel that is ready while a search goes on.
+func (a *app) searchWork() <-chan struct{} {
+	if a.search.scan == nil {
+		return nil
+	}
+	return idleReady
+}
+
+// scanStep reads the next part of the search, and returns how many rows it
+// read. It drops a search whose pane, terminal, text or copy cursor changed,
+// or whose copy mode ended; output does not stop it.
+func (a *app) scanStep() int {
+	sc := a.search.scan
+	if sc == nil {
+		return 0
+	}
+	// copyPane ends copy mode after a resize, or when its pane went away.
+	p, c := a.copyPane(), a.copy
+	if p == nil || p != sc.p || p.Term != sc.term || a.search.text != sc.text || c.x != sc.cx || c.y != sc.cy {
+		a.search.scan = nil // stale
+		return 0
+	}
+	m, found, done, read := sc.step()
+	if !found && !done {
+		return read
+	}
+	a.search.scan = nil
+	if !found {
+		// As of the contents when it began: after output, the Gen differs.
+		a.search.none.term, a.search.none.gen, a.search.none.text = sc.term, sc.gen, sc.text
+		a.status("not found: " + sc.text)
+		return read
+	}
+	notice := ""
+	if sc.turned {
+		notice = "search went on at the top"
+		if sc.back {
+			notice = "search went on at the bottom"
 		}
-		s.s, s.term, s.needle = n, p.Term, ""
 	}
-	if s.needle != s.text {
-		if err := s.s.SetNeedle([]byte(s.text)); err != nil {
-			return nil, err
-		}
-		s.needle, s.fresh = s.text, false
-	}
-	if s.fresh && s.gen == p.Gen() {
-		return s.found, nil
-	}
-	s.fresh = false
-	if err := s.s.Run(); err != nil {
-		return nil, err
-	}
-	matches, err := s.s.Matches()
-	if err != nil {
-		return nil, err
-	}
-	s.found = slices.Grow(s.found[:0], len(matches))
-	for i := range matches {
-		var m matchAt
-		if pt, err := p.Term.PointFromGridRef(&matches[i].Start, libghostty.PointTagScreen); err == nil {
-			m = matchAt{int32(pt.X), int32(pt.Y)}
-		}
-		s.found = append(s.found, m)
-	}
-	s.gen, s.fresh = p.Gen(), true
-	return s.found, nil
+	a.moveCopy(sc.p, int(m.x)-c.x, int(m.y)-c.y)
+	a.status(notice)
+	return read
 }
 
 // closeSearch ends a search when copy mode ends. Its text stays.
 func (a *app) closeSearch() {
-	if a.search.s != nil {
-		a.search.s.Close()
-	}
-	a.search.s, a.search.term, a.search.typing = nil, nil, false
-	a.search.found, a.search.fresh = nil, false
+	a.search.on, a.search.scan, a.search.typing = false, nil, false
+	a.search.none.term = nil
 }
 
 // matchSGR marks the matches: the text in the color of the background, so it is

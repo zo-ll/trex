@@ -12,6 +12,13 @@ import (
 	"go.mitchellh.com/libghostty"
 )
 
+// finishSearch runs the steps of a search that goes on, as the main loop.
+func (a *app) finishSearch() {
+	for a.searchWork() != nil {
+		a.scanStep()
+	}
+}
+
 // finishRestores runs the restore steps that the main loop runs between its
 // other work, until no pane restores.
 func (a *app) finishRestores() {
@@ -196,11 +203,13 @@ func TestRestoreKeepsCopyModeOnItsText(t *testing.T) {
 	}
 	typeKeys(s.app, "?line 0 ")
 	enter(s.app)
+	s.finishSearch()
 	if got := charAt(); got != "l" || s.copy.y != 0 {
 		t.Errorf("the oldest line is at row %d, the cursor on %q", s.copy.y, got)
 	}
 	typeKeys(s.app, "/SCREEN")
 	enter(s.app)
+	s.finishSearch()
 	if got := charAt(); got != "S" {
 		t.Errorf("the search after the restore puts the cursor on %q", got)
 	}

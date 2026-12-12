@@ -174,6 +174,8 @@ func Run(sock, label string) error {
 			a.findIdle()
 		case <-a.restoreWork():
 			a.restoreStep()
+		case <-a.searchWork():
+			a.scanStep()
 		case <-a.idleWork():
 			a.idleStep()
 		case <-noColors:
