@@ -235,17 +235,24 @@ func (a *app) endReports(events <-chan input.Event) {
 	}
 }
 
-// searchTurn runs the next part of a search, but a key that waits goes first:
-// a key waits for no more than the part that runs when it comes.
+// searchTurn runs the next part of a search, but a key that waits goes
+// first, unless the last turn took one: keys and parts take turns. A key
+// waits for no more than one part, and a search goes on while keys come all
+// the time.
 func (a *app) searchTurn(events <-chan input.Event) {
-	select {
-	case ev, ok := <-events:
-		if !ok {
-			a.quit = "input closed"
+	if !a.search.keyed {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				a.quit = "input closed"
+				return
+			}
+			a.handleInput(ev)
+			a.search.keyed = true
 			return
+		default:
 		}
-		a.handleInput(ev)
-	default:
-		a.scanStep()
 	}
+	a.search.keyed = false
+	a.scanStep()
 }

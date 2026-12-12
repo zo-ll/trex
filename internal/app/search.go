@@ -24,15 +24,19 @@ type search struct {
 	typed     []rune
 	typedBack bool // it started with ?
 
-	on    bool    // a search ran in this copy mode: its matches have marks
-	scan  *scan   // the search that goes on, or nil
-	queue []bool  // the n (false) and N (true) that came while it went on
-	nd    *needle // the text to find, ready for a scan
-	memo  memo    // what the searches found
+	on    bool     // a search ran in this copy mode: its matches have marks
+	scan  *scan    // the search that goes on, or nil
+	queue []repeat // the n and N that came while it went on, in runs
+	keyed bool     // the last turn of the main loop took a key (see searchTurn)
+	nd    *needle  // the text to find, ready for a scan
+	memo  memo     // what the searches found
 }
 
-// maxQueue is the most n and N that wait for a search.
-const maxQueue = 1024
+// repeat is n (other false) or N, n times in a row.
+type repeat struct {
+	other bool
+	n     int
+}
 
 // matchAt is where a match starts on the screen, scrollback included.
 type matchAt struct {
@@ -128,9 +132,14 @@ func (a *app) find(p *pane.Pane, other bool) {
 		return
 	}
 	s.on = true
+	if s.scan != nil && a.stale(s.scan, p) {
+		a.cancelScan() // the cursor moved: this one begins from there
+	}
 	if s.scan != nil {
-		if len(s.queue) < maxQueue {
-			s.queue = append(s.queue, other)
+		if n := len(s.queue); n > 0 && s.queue[n-1].other == other {
+			s.queue[n-1].n++
+		} else {
+			s.queue = append(s.queue, repeat{other, 1})
 		}
 		return
 	}
@@ -197,8 +206,7 @@ func (a *app) scanStep() int {
 	if a.search.scan != sc {
 		return 0
 	}
-	c := a.copy
-	if p == nil || p != sc.p || p.Term != sc.term || a.search.text != sc.text || c.x != sc.cx || c.y != sc.cy {
+	if a.stale(sc, p) {
 		a.cancelScan()
 		return 0
 	}
@@ -216,12 +224,20 @@ func (a *app) scanStep() int {
 	}
 	a.foundAt(p, m, found, sc.turned, sc.back)
 	for a.search.scan == nil && len(a.search.queue) > 0 && a.copy != nil {
-		other := a.search.queue[0]
-		a.search.queue = a.search.queue[1:]
+		other := a.search.queue[0].other
+		if a.search.queue[0].n--; a.search.queue[0].n == 0 {
+			a.search.queue = a.search.queue[1:]
+		}
 		a.startScan(p, other)
 		a.status(searching + a.search.text)
 	}
 	return read
+}
+
+// stale reports whether scan sc is not for the copy cursor in pane p.
+func (a *app) stale(sc *scan, p *pane.Pane) bool {
+	c := a.copy
+	return p == nil || c == nil || p != sc.p || p.Term != sc.term || a.search.text != sc.text || c.x != sc.cx || c.y != sc.cy
 }
 
 // cancelScan ends the search that goes on, and the n and N that wait for it.

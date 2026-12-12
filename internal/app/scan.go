@@ -54,8 +54,20 @@ type scan struct {
 	next  int  // forward: the first row of the next part; back: the row after it
 	cells int  // the cells of the next part
 	sep   bool // the last part ended at the end of a line: a newline comes first
-	roll  *roller
-	parts []part // forward: the parts that can hold the start of the next match
+	// Forward: the blank cells at the end of the parts so far, from carryAt
+	// on, which come before the next text of their line. Back: the blank
+	// cells of parts with no text below the part that comes, and whether
+	// the text below goes on the line of that part.
+	carry   int
+	carryAt int64
+	takes   bool
+	// The cursor is in blank cells that the stream does not have yet.
+	// Forward: bound is at the end of the last part with text. Back: bound
+	// waits for a part with text above.
+	boundAtEnd bool
+	deferred   bool
+	roll       *roller
+	parts      []part // forward: the parts that can hold the start of the next match
 
 	// bound is where the copy cursor is in the stream, once a part with its
 	// row came. Forward, the offset of the first byte after the cursor; back,
@@ -65,13 +77,22 @@ type scan struct {
 
 	// The work of the step that runs, and the most of one step so far: the
 	// cells that it formats, and the cells and rows that it reads one by one.
-	formatted, reads       int
-	maxFormatted, maxReads int
+	formatted, reads, fed          int
+	maxFormatted, maxReads, maxFed int
 }
 
 // part is a part of the stream: rows from through to, n bytes from stream
-// offset g0.
-type part struct{ from, to, g0, n int }
+// offset g0. Of these, own are its text, and ins are at insAt for the blank
+// cells, blanks of them from cell run on, at the end of the text before:
+// the formatter writes them as spaces before the next text of the line. A
+// match has len(needle) bytes, so for many blank cells only the spaces at
+// their two ends go in, with a newline between, which no match has.
+type part struct {
+	from, to, g0, n int
+	own, ins, insAt int
+	blanks          int
+	run             int64
+}
 
 // needle is the text to find, once for each text: in lower case, and the
 // hashes and buffers of both directions. A long one gets ready in parts.
@@ -79,6 +100,8 @@ type needle struct {
 	text     string
 	fwd, rev roller
 	buf      []byte // the text of a part
+	join     []byte // the same, with spaces for blank cells
+	ahead    []byte // the text after the first part back
 }
 
 func newNeedle(text string) *needle {
@@ -137,6 +160,7 @@ func (s *scan) start() {
 	}
 	s.roll.reset()
 	s.parts, s.sep, s.known, s.cells = s.parts[:0], false, false, firstCells
+	s.carry, s.takes, s.boundAtEnd, s.deferred = 0, false, false, false
 	switch {
 	case !s.back && !s.turned:
 		s.next = s.cy
@@ -238,20 +262,25 @@ func (s *scan) length(y0, x1, y1 int) int {
 
 // format returns the text of rows from through to, in lower case.
 func (s *scan) format(from, to int) []byte {
+	return s.formatIn(&s.nd.buf, from, to)
+}
+
+// formatIn is format in the buffer at buf.
+func (s *scan) formatIn(buf *[]byte, from, to int) []byte {
 	f, err := s.formatter(from, s.cols-1, to)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	n, err := f.FormatBuf(s.nd.buf[:cap(s.nd.buf)])
-	if n > cap(s.nd.buf) {
-		s.nd.buf = make([]byte, n+n/4)
-		n, err = f.FormatBuf(s.nd.buf[:cap(s.nd.buf)])
+	n, err := f.FormatBuf((*buf)[:cap(*buf)])
+	if n > cap(*buf) {
+		*buf = make([]byte, n+n/4)
+		n, err = f.FormatBuf((*buf)[:cap(*buf)])
 	}
 	if err != nil {
 		return nil
 	}
-	t := s.nd.buf[:n]
+	t := (*buf)[:n]
 	for i, c := range t {
 		if c >= 'A' && c <= 'Z' {
 			t[i] = c + 'a' - 'A'
@@ -334,7 +363,7 @@ func (s *scan) at(pt part, off int) matchAt {
 	// from how long the text of the rows is, and halves the rows every other
 	// time, for a part where the rows are not alike.
 	lo, hi := pt.from, pt.to
-	short, long := 0, pt.n // the text through row lo-1, and through row hi
+	short, long := 0, pt.own // the text through row lo-1, and through row hi
 	for i := 0; lo < hi; i++ {
 		mid := (lo + hi) / 2
 		if i%2 == 0 && long > short {
@@ -394,6 +423,100 @@ func (s *scan) at(pt part, off int) matchAt {
 	return matchAt{int32(s.cols - 1 - d%s.cols), int32(max(y-2-d/s.cols, 0))}
 }
 
+// cellOf returns the cell of byte o of part pt in the stream.
+func (s *scan) cellOf(pt part, o int) matchAt {
+	if pt.ins > 0 && o >= pt.insAt {
+		if j := o - pt.insAt; j < pt.ins {
+			if size := len(s.roll.needle); pt.ins != pt.blanks && j > size {
+				j += pt.blanks - pt.ins // a space at the end
+			}
+			return s.pos(pt.run + int64(j))
+		}
+		o -= pt.ins
+	}
+	return s.at(pt, o)
+}
+
+// spaces returns the bytes that go in for n blank cells, and where the
+// first k of them end.
+func (s *scan) spaces(n, k int) (size, end int) {
+	if size := len(s.roll.needle); n > 2*size+1 {
+		switch {
+		case k <= size:
+			return 2*size + 1, k
+		case k >= n-size:
+			return 2*size + 1, k - (n - 2*size - 1)
+		default:
+			return 2*size + 1, size + 1 // in the middle, which has no match
+		}
+	}
+	return n, k
+}
+
+func (s *scan) pos(c int64) matchAt {
+	return matchAt{int32(c % int64(s.cols)), int32(c / int64(s.cols))}
+}
+
+// lin is the cell at x, y as one number.
+func (s *scan) lin(x, y int) int64 { return int64(y)*int64(s.cols) + int64(x) }
+
+// pending returns the blank cells at the end of part pt, after its last
+// cell with text, and the first of them. The formatter writes them only
+// before more text of the line. Rows with no text count as blank cells.
+func (s *scan) pending(pt part) (int, int64) {
+	if pt.own == 0 {
+		return (pt.to - pt.from + 1) * s.cols, s.lin(0, pt.from)
+	}
+	m := s.at(pt, pt.own-1) // the last cell with text
+	n, run := 0, s.lin(0, int(m.y)+1)
+	for x := int(m.x) + 1; x < s.cols; x++ {
+		if w, _, _ := s.cell(x, int(m.y)); w == libghostty.CellWideSpacerTail || w == libghostty.CellWideSpacerHead {
+			continue
+		}
+		if n == 0 {
+			run = s.lin(x, int(m.y))
+		}
+		n++
+	}
+	return n + (pt.to-int(m.y))*s.cols, run
+}
+
+// follows reports whether text of the line of row y comes in the rows after
+// it, as far as one part: the blank cells at the end of row y then come
+// before it. Further text is not looked for.
+func (s *scan) follows(y, rows int) bool {
+	end := min(y+max(partCells/s.cols, 1), rows-1)
+	if end <= y || !s.wraps(y) || s.cut(y) {
+		return false
+	}
+	t := s.formatIn(&s.nd.ahead, y+1, end)
+	return len(t) > 0 && t[0] != '\n'
+}
+
+// continues reports whether row y goes on the line of the row before.
+func (s *scan) continues(y int) bool {
+	ref, err := s.ref(0, y)
+	if err != nil {
+		return false
+	}
+	r, err := ref.Row()
+	if err != nil {
+		return false
+	}
+	c, err := r.WrapContinuation()
+	return err == nil && c
+}
+
+// activeTop returns the first row of the screen, which output can change.
+// The rows above it, the scrollback, stay as they are.
+func (s *scan) activeTop(rows int) int {
+	n, err := s.term.Rows()
+	if err != nil {
+		return 0
+	}
+	return max(rows-int(n), 0)
+}
+
 // skip goes past what memo k knows: at once to a match it knows, or to the
 // next pass, or past cells where no match starts. It reports a result as
 // step does, with handled true, or that the scan goes on.
@@ -425,10 +548,12 @@ func (s *scan) skip(k *memo) (m matchAt, found, done, handled bool) {
 			return m, false, false, false
 		case r >= hi:
 			return m, false, true, true
-		case r-f >= firstCells:
-			q := r + 1
+		case r-f >= firstCells && int((r+1)/cols) > s.next:
+			// Only on: with a long text, the rows it needs before a cell
+			// can be where the scan already is.
+			next := int((r + 1) / cols)
 			s.start()
-			s.next = int(q / cols)
+			s.next = next
 			if !s.turned && s.next > s.cy {
 				s.bound, s.known = -1, true // all of it is after the cursor
 			}
@@ -453,9 +578,10 @@ func (s *scan) skip(k *memo) (m matchAt, found, done, handled bool) {
 		return m, false, false, false
 	case r <= lo:
 		return m, false, true, true
-	case f-r >= firstCells:
+	case f-r >= firstCells && int(min(int64(s.rows()), (r-1)/cols+span+1)) < s.next:
+		next := int(min(int64(s.rows()), (r-1)/cols+span+1))
 		s.start()
-		s.next = int(min(int64(s.rows()), (r-1)/cols+span+1))
+		s.next = next
 		if !s.turned && s.next <= s.cy {
 			s.bound, s.known = -1, true // all of it is before the cursor
 		}
@@ -467,9 +593,10 @@ func (s *scan) skip(k *memo) (m matchAt, found, done, handled bool) {
 // if there is none; else the scan goes on with the next step. s.turned tells
 // that it went on at the other end.
 func (s *scan) step() (m matchAt, found, done bool, read int) {
-	s.formatted, s.reads = 0, 0
+	s.formatted, s.reads, s.fed = 0, 0, 0
 	defer func() {
 		s.maxFormatted, s.maxReads = max(s.maxFormatted, s.formatted), max(s.maxReads, s.reads)
+		s.maxFed = max(s.maxFed, s.fed)
 	}()
 	if !s.prepared {
 		if !s.nd.ready(s.back) {
@@ -486,7 +613,8 @@ func (s *scan) step() (m matchAt, found, done bool, read int) {
 }
 
 func (s *scan) stepForward() (matchAt, bool, bool, int) {
-	last := s.rows() - 1
+	rows := s.rows()
+	last := rows - 1
 	if !s.turned {
 		// Output that comes all the time does not keep it from the top: it
 		// reads to the bottom as it was when it began.
@@ -502,17 +630,48 @@ func (s *scan) stepForward() (matchAt, bool, bool, int) {
 	}
 	from := s.next
 	to := min(from+max(s.cells/s.cols, 1)-1, last)
-	if to < last {
+	if to >= s.activeTop(rows) {
+		// The rows that output can change come in one part, with the rows
+		// after them: the stream has no text from before an output.
+		to = last
+	} else if to < last {
 		to = s.cutNear(to, from, last)
 	}
 	s.cells = min(2*s.cells, partCells)
 	t := s.format(from, to)
+	pt := part{from: from, to: to, own: len(t)}
 	if s.sep {
 		s.roll.feed([]byte{'\n'}, nil)
+		s.carry = 0
 	}
-	pt := part{from, to, s.roll.n, len(t)}
+	feed := t
+	if s.carry > 0 && len(t) > 0 && t[0] != '\n' {
+		// The blank cells at the end of the parts before come before the
+		// text of their line. A newline first is the end of the line: the
+		// formatter does not write them then. (It is also what the formatter
+		// writes for a row with no text in the line, which is rare: then the
+		// blank cells are not in the stream.)
+		pt.blanks, pt.insAt, pt.run = s.carry, 0, s.carryAt
+		pt.ins, _ = s.spaces(s.carry, 0)
+		feed = s.withSpaces(t, 0, s.carry)
+	}
+	pt.g0, pt.n = s.roll.n, len(feed)
+	if s.boundAtEnd && pt.ins > 0 {
+		// The cursor is in the blank cells: those up to it are before it.
+		c := s.lin(s.cx, s.cy)
+		_, j := s.spaces(pt.blanks, int(min(max(c+1-pt.run, 0), int64(pt.blanks))))
+		s.bound = pt.g0 + pt.insAt + j
+	}
+	if len(t) > 0 {
+		s.boundAtEnd = false
+	}
 	if !s.known && from <= s.cy && s.cy <= to {
-		s.bound, s.known = pt.g0+s.firstByte(pt, t, s.cx+1, s.cy), true
+		b := s.firstByte(pt, t, s.cx+1, s.cy)
+		if pt.ins > 0 && b >= pt.insAt {
+			b += pt.ins
+		}
+		s.bound, s.known = pt.g0+b, true
+		s.boundAtEnd = b == pt.n
 	}
 	// Forget the parts where no match that is still to come can start.
 	keep := s.roll.n - len(s.roll.needle) + 1
@@ -520,12 +679,13 @@ func (s *scan) stepForward() (matchAt, bool, bool, int) {
 		s.parts = s.parts[1:]
 	}
 	s.parts = append(s.parts, pt)
-	feed := t
+	full := len(feed)
 	if s.turned && s.known {
 		// All matches that start before the cursor end before this.
 		stop := s.bound + len(s.roll.needle) - 1
-		feed = t[:max(min(len(t), stop-pt.g0), 0)]
+		feed = feed[:max(min(len(feed), stop-pt.g0), 0)]
 	}
+	s.fed += len(feed)
 	first, _, ok := s.roll.feed(feed, func(first, _ int) bool {
 		if !s.turned {
 			return first >= s.bound
@@ -536,12 +696,25 @@ func (s *scan) stepForward() (matchAt, bool, bool, int) {
 	if ok {
 		for _, q := range s.parts {
 			if first >= q.g0 && first < q.g0+q.n {
-				return s.at(q, first-q.g0), true, false, read
+				return s.cellOf(q, first-q.g0), true, false, read
 			}
 		}
 	}
 	s.next, s.sep = to+1, !s.wraps(to)
-	return matchAt{}, false, s.turned && s.known && len(feed) < len(t), read
+	switch {
+	case s.sep:
+		s.carry = 0
+	case len(t) == 0: // the blank cells go on
+		if s.carry == 0 {
+			s.carryAt = s.lin(0, from)
+		}
+		s.carry += read
+	case s.cut(to):
+		s.carry = 0
+	default:
+		s.carry, s.carryAt = s.pending(pt)
+	}
+	return matchAt{}, false, s.turned && s.known && len(feed) < full, read
 }
 
 func (s *scan) stepBack() (matchAt, bool, bool, int) {
@@ -553,39 +726,106 @@ func (s *scan) stepBack() (matchAt, bool, bool, int) {
 		s.start()
 		return matchAt{}, false, false, 0
 	}
-	to := min(s.next, s.rows()) - 1
+	rows := s.rows()
+	to := min(s.next, rows) - 1
 	from := max(to-max(s.cells/s.cols, 1)+1, 0)
 	if from > 0 && to > 0 {
 		from = s.cutNear(from-1, 0, to-1) + 1
 	}
+	if top := s.activeTop(rows); to >= top {
+		// The rows that output can change come in one part (see
+		// stepForward).
+		from = min(from, top)
+	}
 	s.cells = min(2*s.cells, partCells)
 	t := s.format(from, to)
-	pt := part{from, to, 0, len(t)}
+	pt := part{from: from, to: to, own: len(t)}
 	cursor := -1
 	if !s.known && from <= s.cy && s.cy <= to {
 		cursor = s.firstByte(pt, t, s.cx, s.cy)
 	}
-	slices.Reverse(t)
+	read := (to - from + 1) * s.cols
+	feed := t
+	if s.roll.n == 0 && !s.sep {
+		// The first part: the blank cells at its end come before the text
+		// below it, if that goes on its line.
+		s.takes, s.carry = s.follows(to, rows), 0
+	}
+	switch {
+	case s.sep:
+		s.carry = 0
+	case len(t) == 0: // blank cells, for the text above
+		s.carry += read
+	case s.takes:
+		// The blank cells at the end of this part, and those of the parts
+		// with no text below it, come before the text below.
+		n, run := 0, s.lin(0, to+1)
+		if !s.cut(to) {
+			n, run = s.pending(pt)
+		}
+		if n += s.carry; n > 0 {
+			pt.blanks, pt.insAt, pt.run = n, len(t), run
+			pt.ins, _ = s.spaces(n, 0)
+			feed = s.withSpaces(t, len(t), n)
+		}
+		s.carry = 0
+	default:
+		s.carry = 0
+	}
+	if len(t) > 0 {
+		s.takes = t[0] != '\n' && from > 0 && s.continues(from)
+	}
+	if cursor >= 0 && len(t) == 0 && s.takes {
+		// The cursor is in blank cells that come in the stream with the
+		// text above, if any.
+		cursor, s.deferred = -1, true
+	}
+	if s.deferred && len(t) > 0 {
+		cursor, s.deferred = pt.own, false // the text above is before it
+	}
+	if cursor == pt.own && pt.ins > 0 {
+		// The cursor is in the blank cells: those before it are before it.
+		_, j := s.spaces(pt.blanks, int(min(max(s.lin(s.cx, s.cy)-pt.run, 0), int64(pt.blanks))))
+		cursor += j
+	}
+	slices.Reverse(feed)
 	if s.sep {
 		s.roll.feed([]byte{'\n'}, nil)
 	}
-	pt.g0 = s.roll.n
+	pt.g0, pt.n = s.roll.n, len(feed)
 	if cursor >= 0 {
 		s.bound, s.known = pt.g0+pt.n-1-cursor, true
 	}
+	s.fed += len(feed)
 	// Back, the last byte of a window is where its match starts.
-	_, last, ok := s.roll.feed(t, func(_, last int) bool {
+	_, last, ok := s.roll.feed(feed, func(_, last int) bool {
 		if !s.turned {
 			return s.known && last > s.bound
 		}
 		return !s.known || last <= s.bound
 	})
-	read := (to - from + 1) * s.cols
 	if ok {
-		return s.at(pt, pt.n-1-(last-pt.g0)), true, false, read
+		return s.cellOf(pt, pt.n-1-(last-pt.g0)), true, false, read
 	}
 	s.next, s.sep = from, from > 0 && !s.wraps(from-1)
 	return matchAt{}, false, s.turned && s.known, read
+}
+
+// withSpaces returns t with the spaces for n blank cells at k (see part), in
+// a buffer of its own.
+func (s *scan) withSpaces(t []byte, k, n int) []byte {
+	b := append(s.nd.join[:0], t[:k]...)
+	size, _ := s.spaces(n, 0)
+	for i := range size {
+		if size != n && i == len(s.roll.needle) {
+			b = append(b, '\n')
+		} else {
+			b = append(b, ' ')
+		}
+	}
+	b = append(b, t[k:]...)
+	s.nd.join = b
+	return b
 }
 
 // roller finds a text in a stream of bytes with a rolling hash.
