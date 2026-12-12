@@ -122,9 +122,10 @@ func Spellings(k input.Key) []string {
 		return nil
 	}
 	var mods strings.Builder
-	for _, m := range []string{"ctrl", "alt", "shift", "super"} {
-		if slices.Contains(strings.Split(ev.Mods, "+"), m) {
-			mods.WriteString(strings.Replace(m, "super", "cmd", 1) + "+")
+	held := strings.Split(ev.Mods, "+")
+	for _, m := range [...]struct{ name, spelled string }{{"ctrl", "ctrl+"}, {"alt", "alt+"}, {"shift", "shift+"}, {"super", "cmd+"}} {
+		if slices.Contains(held, m.name) {
+			mods.WriteString(m.spelled)
 		}
 	}
 	base := k.Name
