@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/trex/internal/layout"
 	"github.com/zo-ll/trex/internal/pane"
+	"go.mitchellh.com/libghostty"
 )
 
 // lineAt returns the text of the line at the copy cursor, from the cursor on.
@@ -253,5 +255,113 @@ func TestMarksAgreeWithSearch(t *testing.T) {
 		if found != marked || found != c.found {
 			t.Errorf("%s: found %v, marked %v, want %v", c.name, found, marked, c.found)
 		}
+	}
+}
+
+// feedLeft sends stream bytes to the pane "left", as its stream does.
+func feedLeft(a *app, data string) {
+	a.handlePane(paneMsg{blockID: "left", data: []byte(data)})
+}
+
+// cursorChar returns the character at the copy cursor.
+func cursorChar(t *testing.T, a *app) string {
+	t.Helper()
+	ref, err := a.panes["left"].Term.GridRef(screenPoint(a.copy.x, a.copy.y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _ := ref.Graphemes()
+	var sb strings.Builder
+	for _, c := range g {
+		sb.WriteRune(rune(c))
+	}
+	return sb.String()
+}
+
+// n and N on contents that did not change do not copy the list of matches
+// again, and the compression between them changes nothing.
+func TestRepeatedSearchReadsNoMatches(t *testing.T) {
+	a, _ := copyApp(t)
+	term, err := libghostty.NewTerminal(libghostty.WithSize(80, 24), libghostty.WithMaxScrollbackBytes(64<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pane.New("left", 1, nil)
+	p.SetTerminal(term)
+	t.Cleanup(p.Close)
+	a.panes["left"] = p
+	for range 20000 {
+		p.Term.VTWrite([]byte("e e e e e\r\n"))
+	}
+	press(a, "[")
+	typeKeys(a, "?e")
+	enter(a)
+	if n := len(a.search.found); n < 100000 {
+		t.Fatalf("%d matches", n)
+	}
+	var want []int // the rows that n goes to
+	for range 5 {
+		typeKeys(a, "n")
+		want = append(want, a.copy.x, a.copy.y)
+	}
+	for p.CompressStep() {
+	}
+	a.copy.x, a.copy.y = 0, 0
+	typeKeys(a, "?e")
+	enter(a) // the same text: no new search
+	a.copy.x, a.copy.y = want[0], want[1]
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for i := 1; i < 5; i++ {
+		typeKeys(a, "n")
+		if a.copy.x != want[2*i] || a.copy.y != want[2*i+1] {
+			t.Errorf("repeat %d at %d, %d; want %d, %d", i, a.copy.x, a.copy.y, want[2*i], want[2*i+1])
+		}
+	}
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > 256<<10 {
+		t.Errorf("4 repeats allocated %d KiB", n>>10)
+	}
+}
+
+// New output, a resize, and a new terminal make the search read the matches
+// again.
+func TestSearchAfterChanges(t *testing.T) {
+	a, _ := copyApp(t)
+	press(a, "[")
+	typeKeys(a, "?L5")
+	enter(a) // L59, the newest
+	feedLeft(a, "L5 new\r\n")
+	typeKeys(a, "N") // down: the new line, not the oldest at the top
+	if got := lineAt(t, a); got != "L5 new" || a.msg != "" {
+		t.Errorf("after output at %q with %q, want the new line", got, a.msg)
+	}
+
+	// The resize moves the match to the next row.
+	feedLeft(a, strings.Repeat(".", 70)+"TAIL\r\n")
+	typeKeys(a, "?TAIL")
+	enter(a)
+	before := a.copy.y
+	feedLeft(a, "\x1b_rex1;1;{\"type\":\"resize\",\"cols\":40,\"rows\":24}\x1b\\")
+	a.copy.x, a.copy.y = 0, 0
+	typeKeys(a, "N")
+	if got := cursorChar(t, a); got != "T" || a.copy.y == before {
+		t.Errorf("after a resize at %q in row %d (was %d)", got, a.copy.y, before)
+	}
+
+	// A terminal from a new stream.
+	p := testPane(t, "one\r\ntwo TAIL\r\n")
+	p.BlockID = "left"
+	a.panes["left"].Close()
+	a.panes["left"] = p
+	a.copy.x, a.copy.y = 0, 0
+	typeKeys(a, "N")
+	if a.copy.x != 4 || a.copy.y != 1 {
+		t.Errorf("in the new terminal at %d, %d", a.copy.x, a.copy.y)
+	}
+	typeKeys(a, "q")
+	if a.search.found != nil {
+		t.Error("the matches stay after copy mode")
 	}
 }

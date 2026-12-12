@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -29,6 +30,18 @@ type search struct {
 	s      *libghostty.Search
 	term   *libghostty.Terminal
 	needle string
+	// found holds where the matches start, from the newest to the oldest, as
+	// of the pane's Gen gen. n and N read it again only after a change.
+	found []matchAt
+	gen   uint64
+	fresh bool // found is for term, needle and gen
+}
+
+// matchAt is where a match starts on the screen, scrollback included. The
+// points stay true while the contents stay the same, unlike the grid
+// references of libghostty, which any terminal call can make invalid.
+type matchAt struct {
+	x, y int32 // small: there can be a million matches
 }
 
 // startSearch lets the user type the text to find.
@@ -125,13 +138,7 @@ func (a *app) find(p *pane.Pane, other bool) {
 		return
 	}
 	// The matches run from the newest, at the bottom, to the oldest.
-	at := func(i int) (x, y int) {
-		pt, err := p.Term.PointFromGridRef(&matches[i].Start, libghostty.PointTagScreen)
-		if err != nil {
-			return 0, 0
-		}
-		return int(pt.X), int(pt.Y)
-	}
+	at := func(i int) (x, y int) { return int(matches[i].x), int(matches[i].y) }
 	// compare is negative for a match above the cursor, and 0 at the cursor.
 	compare := func(i int) int {
 		x, y := at(i)
@@ -153,8 +160,10 @@ func (a *app) find(p *pane.Pane, other bool) {
 	a.status(notice)
 }
 
-// matches returns all matches in the pane, from the newest to the oldest.
-func (a *app) matches(p *pane.Pane) ([]libghostty.Selection, error) {
+// matches returns where all matches in the pane start, from the newest to
+// the oldest. While the contents of the pane stay the same, it returns what it
+// found before: the list of libghostty is a copy of all matches.
+func (a *app) matches(p *pane.Pane) ([]matchAt, error) {
 	s := &a.search
 	if s.s == nil || s.term != p.Term {
 		a.closeSearch()
@@ -168,12 +177,29 @@ func (a *app) matches(p *pane.Pane) ([]libghostty.Selection, error) {
 		if err := s.s.SetNeedle([]byte(s.text)); err != nil {
 			return nil, err
 		}
-		s.needle = s.text
+		s.needle, s.fresh = s.text, false
 	}
+	if s.fresh && s.gen == p.Gen() {
+		return s.found, nil
+	}
+	s.fresh = false
 	if err := s.s.Run(); err != nil {
 		return nil, err
 	}
-	return s.s.Matches()
+	matches, err := s.s.Matches()
+	if err != nil {
+		return nil, err
+	}
+	s.found = slices.Grow(s.found[:0], len(matches))
+	for i := range matches {
+		var m matchAt
+		if pt, err := p.Term.PointFromGridRef(&matches[i].Start, libghostty.PointTagScreen); err == nil {
+			m = matchAt{int32(pt.X), int32(pt.Y)}
+		}
+		s.found = append(s.found, m)
+	}
+	s.gen, s.fresh = p.Gen(), true
+	return s.found, nil
 }
 
 // closeSearch ends a search when copy mode ends. Its text stays.
@@ -182,6 +208,7 @@ func (a *app) closeSearch() {
 		a.search.s.Close()
 	}
 	a.search.s, a.search.term, a.search.typing = nil, nil, false
+	a.search.found, a.search.fresh = nil, false
 }
 
 // matchSGR marks the matches: the text in the color of the background, so it is
