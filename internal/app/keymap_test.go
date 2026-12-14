@@ -67,10 +67,8 @@ func TestKeymapRequestedAndRefreshed(t *testing.T) {
 	if _, ok := req["defaults"]; ok {
 		t.Fatalf("trex sent bindings of its own: %v", req["defaults"])
 	}
-	// And client.idle and client.server_idle, which another trex asks for (see
-	// lastused.go).
-	if n := len(req["actions"].([]map[string]any)); n != len(actions)+2 {
-		t.Fatalf("declared %d actions, want %d", n, len(actions)+2)
+	if n := len(req["actions"].([]map[string]any)); n != len(actions) {
+		t.Fatalf("declared %d actions, want %d", n, len(actions))
 	}
 	*log = nil
 	a.keymapHash = "h1"

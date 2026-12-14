@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/zo-ll/trex/internal/rexapi"
 	"github.com/zo-ll/trex/internal/session"
@@ -122,4 +123,24 @@ func programName(p *rexapi.Process) string {
 		}
 	}
 	return ""
+}
+
+// plain returns at most limit characters of s, on one line, without characters
+// that do not show or change the direction of the text.
+func plain(s string, limit int) string {
+	const joiner = 0x200d // in emoji
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t' || r == '\r':
+			return ' '
+		case r == unicode.ReplacementChar || unicode.Is(unicode.C, r) && r != joiner:
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit-1]) + "…"
+	}
+	return s
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -33,6 +34,18 @@ var (
 	}
 	newsUrgency = map[string]int{"notified": 1, "done": 2, "error": 3, "blocked": 4}
 )
+
+// findInPane finds out whether trex runs in a pane of its server. Then the
+// notifications of its own pane are no news.
+func (a *app) findInPane() {
+	if a.c == nil || a.c.Done == nil { // tests without a server
+		return
+	}
+	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+		in := session.InPane(ctx, c)
+		return func() { a.inPane = in }
+	})
+}
 
 // noteNotification marks a block whose program sent a notification. trex can
 // run in a pane itself: its own notifications then come back as those of that
