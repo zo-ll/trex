@@ -4,6 +4,7 @@ package app
 
 import (
 	"math"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -16,8 +17,8 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// A restored session has the windows, layouts, folders and focus of the saved
-// one. It replaces a session with its label, which an undo brings back.
+// A restored session has the windows, layouts, folders, focus and zoom of the
+// saved one. It replaces a session with its label, which an undo brings back.
 func TestSaveAndRestoreSession(t *testing.T) {
 	s := newStackServer(t)
 	a := s.a
@@ -87,10 +88,17 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	dir, gone := t.TempDir(), "/no/such/folder"
 	pane := func(cwd string) *session.SavedNode { return &session.SavedNode{Cwd: cwd} }
 	focused := pane("/usr")
-	focused.Focused = true
+	focused.Focused, focused.Zoomed = true, true
 	single := pane("/")
+	single.Zoomed = true // the zoom of the layout stays while a floating pane has the focus
 	floating := pane("/usr")
 	floating.Focused = true
+	zoomedFloating := pane("/usr")
+	zoomedFloating.Focused, zoomedFloating.Zoomed = true, true
+	// Both zooms of a window are on at once.
+	zoomedTiled, bothFloating := pane("/etc"), pane("/usr")
+	zoomedTiled.Zoomed = true
+	bothFloating.Focused, bothFloating.Zoomed = true, true
 	want := session.Saved{Windows: []session.SavedWindow{
 		{Label: "code", Active: true, Layout: &session.SavedNode{Direction: "horizontal", Ratio: 0.6, Before: pane(dir),
 			After: &session.SavedNode{Direction: "vertical", Ratio: 0.3, Before: focused, After: pane("/etc")}},
@@ -98,8 +106,10 @@ func TestSaveAndRestoreSession(t *testing.T) {
 		{Layout: single, Floating: []session.SavedLayer{{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: floating}}},
 		{Label: "float", Floating: []session.SavedLayer{
 			{Bounds: [4]float64{0, 0, 0.5, 0.5}, Layout: &session.SavedNode{Direction: "vertical", Ratio: 0.25, After: pane("/etc"),
-				Before: &session.SavedNode{Direction: "horizontal", Ratio: 0.75, Before: pane("/"), After: floating}}},
+				Before: &session.SavedNode{Direction: "horizontal", Ratio: 0.75, Before: pane("/"), After: zoomedFloating}}},
 			{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: pane("/usr")}}},
+		{Label: "both", Layout: &session.SavedNode{Direction: "horizontal", Ratio: 0.5, Before: pane("/"), After: zoomedTiled},
+			Floating: []session.SavedLayer{{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: bothFloating}}},
 	}}
 	if err := a.changeSaved(func(m map[string]session.Saved) {
 		m["work"] = want
@@ -231,6 +241,51 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	restored("restore without the folder")
 	if a.sid == now || named("gone") != 1 {
 		t.Fatalf("not restored, notice %q", a.msg)
+	}
+
+	// A trusted program starts at once. trex asks about the others, and with no,
+	// their panes get only a shell.
+	ran := t.TempDir()
+	program := func(name string, trusted bool, args ...string) *session.SavedNode {
+		n := pane("/")
+		n.Program = &session.SavedProgram{Name: name, Trusted: trusted,
+			Command: append([]string{"sh", "-c", "echo ran > '" + filepath.Join(ran, name) + "'", "sh"}, args...)}
+		return n
+	}
+	if err := a.changeSaved(func(m map[string]session.Saved) {
+		m["programs"] = session.Saved{Windows: []session.SavedWindow{{Layout: &session.SavedNode{
+			Direction: "horizontal", Ratio: 0.5, Before: program("trusted", true),
+			After: &session.SavedNode{Direction: "vertical", Ratio: 0.5, Before: program("untrusted", false),
+				After: program("tab", true, "a\tb")}}}}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now = a.sid
+	a.restoreSession()
+	typeKeys(a, "programs")
+	enter()
+	if a.modal == nil {
+		t.Fatalf("no question about the untrusted program, notice %q", a.msg)
+	}
+	typeKeys(a, "n")
+	restored("restore with programs")
+	if a.sid == now || named("programs") != 1 {
+		t.Fatalf("not restored, notice %q", a.msg)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(ran, "trusted")); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("the trusted program did not run")
+		}
+	}
+	time.Sleep(500 * time.Millisecond) // the other shell has the same time to start
+	if _, err := os.Stat(filepath.Join(ran, "untrusted")); err == nil {
+		t.Error("the untrusted program ran after no")
+	}
+	// A control character would reach the line editor of the shell.
+	if _, err := os.Stat(filepath.Join(ran, "tab")); err == nil || !strings.Contains(a.msg, "control character in the command: tab") {
+		t.Errorf("a program with a tab: ran %v, notice %q", err == nil, a.msg)
 	}
 
 	// Another trex restores at the same time.

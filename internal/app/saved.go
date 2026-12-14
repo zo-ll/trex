@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// The user can save the windows, panes and folders of a session under its
-// label, and create the session from that again at any time, also after the
+// The user can save the windows, panes, folders and programs of a session under
+// its label, and create the session from that again at any time, also after the
 // server lost it.
 
 var errNoHome = errors.New("no home folder")
@@ -171,8 +172,28 @@ func (a *app) deleteSaved() {
 
 // restoreSession creates a saved session again and switches to it. If a session
 // with its label runs, trex asks first, and then replaces that one.
+//
+// A program that Rex does not trust starts only if the user says yes. With no,
+// its pane gets only a shell.
 func (a *app) restoreSession() {
-	a.pickSaved("Restore session", func(label string, s session.Saved) { a.restoreSaved(label, s, "") })
+	a.pickSaved("Restore session", func(label string, s session.Saved) {
+		names := s.Untrusted()
+		if len(names) == 0 {
+			a.restoreSaved(label, s, "")
+			return
+		}
+		// The count comes first: a narrow question box can cut off the names.
+		q := fmt.Sprintf("Start %d programs that Rex does not trust: %s?", len(names), strings.Join(names, ", "))
+		if len(names) == 1 {
+			q = "Start 1 program that Rex does not trust: " + names[0] + "?"
+		}
+		a.open(&widget.Confirm{Question: q}, func(ok bool) {
+			if !ok {
+				s = s.WithoutUntrusted()
+			}
+			a.restoreSaved(label, s, "")
+		})
+	})
 }
 
 // restoreSaved restores s. The user agreed to replace the session agreed, or
@@ -250,6 +271,9 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			// and can still bring back. An undoable destroy keeps them.
 			if left := a.showSession(sid, v); left != "" && left != old {
 				a.leaveSession(left)
+			}
+			if names := s.Untypable(); len(names) > 0 {
+				a.status("not started, a control character in the command: " + strings.Join(names, ", "))
 			}
 		})
 		if old != "" {
