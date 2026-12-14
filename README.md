@@ -223,35 +223,17 @@ rex.bind("alt+q>u", "session.undo_close")
 
 ## Notifications
 
-trex shows a desktop notification when a program asks for one (OSC 9 or OSC 777),
-and when a program that reports its status (OSC 7501), such as an agent, needs an
-answer, has an error or is done. It does so for the panes that are not in sight: in
-another window, or in another session of the server. A pane in sight gives none, also
-when your terminal does not have the focus. The title starts with the session, the
-number of the window and its name, such as `build 2:agent`.
+trex shows news only in the status line. It sends no desktop notification of any kind.
 
-A pane of another session is in sight if another trex shows that session, and the pane
-is in sight in its active window. trex calculates this at its own size, so a floating
-pane at the edge can count differently.
-
-At most 5 come in 30 seconds, from all sessions together. With several trex clients on
-the server, only the one that you used last (a key, a paste or a click) sends them.
-
-To get notifications only for the session that trex shows, start trex with
-`TREX_NOTIFY_OTHER_SESSIONS=0`.
+A program in a pane can send a notification (OSC 9 or OSC 777). trex then marks its
+window with `●` until you go there. A program that reports its status (OSC 7501), such as
+an agent, gets the marks `?`, `✗`, `…` or `✓`. At the right end of the status line, trex
+names the other sessions that have news for you. A click on a name goes there.
 
 The session picker (`session.pick`) marks each session with the most urgent status of
 its programs, with the marks of the status line: `?`, `✗`, `…` or `✓`, and `●` after a notification.
 `pane.focus_waiting` goes to the next pane where a program waits for you: first in
 the session that trex shows, then in the other sessions.
-
-The host terminal must know OSC 777. foot shows none while it has the focus. To get
-them for other windows of trex then too, set this in `foot.ini`:
-
-```ini
-[desktop-notifications]
-inhibit-when-focused=no
-```
 
 ## Key modes
 
@@ -402,7 +384,7 @@ The files of `app`:
 | Floating terminals | `floating.go` |
 | Saved sessions | `saved.go` |
 | Undo of a close | `undo.go` |
-| Notifications and the focus of the host terminal | `notify.go`, `lastused.go` |
+| The focus of the host terminal | `focus.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `news.go`, `names.go`, `theme.go`, `visits.go` |
 | Work while idle | `idle.go` |
 

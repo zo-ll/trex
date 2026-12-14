@@ -64,7 +64,8 @@ printf '\033]7501;id=build:state=blocked\033\\'  # working, blocked, done, error
 - A state stays until the next report with the same `id`. After the answer to a `blocked`,
   report what is true then: `working`, or `idle` for no mark. `done` tells the user that the
   work is complete.
-- trex gives no desktop notification about a pane that is in sight.
+- trex shows a notification only as the mark `●` in the status line. It sends no desktop
+  notification.
 
 ## Keys
 

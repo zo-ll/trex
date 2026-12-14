@@ -52,8 +52,8 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		a.markWindow(be.BlockID, func(m winMarks) winMarks { m.bell = true; return m })
 	case "desktop_notification":
 		var n rexapi.Notification
-		if json.Unmarshal(be.Payload, &n) == nil {
-			a.notifyProgram(a.sid, be.BlockID, n)
+		if json.Unmarshal(be.Payload, &n) == nil && (n.Title != "" || n.Body != "") {
+			a.noteNotification(a.sid, be.BlockID)
 		}
 	case "process_changed":
 		var p rexapi.ProcessChanged
@@ -66,14 +66,10 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 			return
 		}
 		b := a.block(be.BlockID)
-		reading := b.changed != nil
 		b.change(s.ID)
 		states := b.states
 		old, ok := states[s.ID]
-		if ok || !reading { // else it may be no change
-			s.Record.ID = s.ID
-			a.notifyStatus(a.sid, be.BlockID, old.State, s.Record)
-		}
+		s.Record.ID = s.ID
 		states[s.ID] = s.Record
 		// A program that is done again is news, also after the same state.
 		news := s.Record.State == "done" || s.Record.State == "error"
@@ -101,7 +97,7 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 }
 
 // handleOtherStatus keeps the program status of a block in session sid, which
-// trex does not show, and tells the user about it.
+// trex does not show, for the marks of the status line.
 func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 	if s := a.sessions[sid]; s == nil || s.view == nil {
 		a.refreshOthers() // the status line shows news only with the view
@@ -109,8 +105,8 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 	switch be.Name {
 	case "desktop_notification":
 		var n rexapi.Notification
-		if json.Unmarshal(be.Payload, &n) == nil {
-			a.notifyProgram(sid, be.BlockID, n)
+		if json.Unmarshal(be.Payload, &n) == nil && (n.Title != "" || n.Body != "") {
+			a.noteNotification(sid, be.BlockID)
 		}
 	case "program_status_changed":
 		var s rexapi.StatusChanged
@@ -119,16 +115,7 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 		}
 		s.Record.ID = s.ID
 		a.touch(sid, be.BlockID)
-		st := a.session(sid)
-		states := st.block(be.BlockID).states
-		old, known := states[s.ID]
-		states[s.ID] = s.Record
-		// A program can report the same status again. A record that trex
-		// does not know is news only if trex read the session: else it can
-		// be the same state as before trex started.
-		if known || st.loaded {
-			a.notifyStatus(sid, be.BlockID, old.State, s.Record)
-		}
+		a.session(sid).block(be.BlockID).states[s.ID] = s.Record
 	case "program_status_removed":
 		var s rexapi.StatusRemoved
 		if json.Unmarshal(be.Payload, &s) != nil {
