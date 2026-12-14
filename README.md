@@ -1,16 +1,46 @@
 # trex
 
-A terminal (TUI) linux client for a [Rex](https://www.superlogical.com/rex) server.
+A terminal (TUI) client for a [Rex](https://www.superlogical.com/rex) server on Linux.
 It shows a Rex session's windows and split panes inside another terminal, the
 way `tmux attach` does. Rex has no Linux desktop client yet; trex fills that
 gap from the terminal.
 
+- Draws every pane of a window at once, with three split layouts, a floating
+  pane, and a status line.
+- Copy mode with scrollback search, session save and restore, and desktop
+  notifications.
+- Keys come from your Rex config file, `~/.config/rex/init.lua`. trex has no
+  keys of its own.
+
 It speaks the server's protocol (served at `/llms.txt`), draws each pane
 with [libghostty-vt](https://lib.ghostty.org/vt/), and drives the host
 terminal with [tide](https://github.com/zo-ll/tide).
+Rex clients exist for Mac, iPhone, iPad, and Windows. trex is for Linux.
 
 Status: in daily use on Linux. It is still young, so details can change between
 releases; see the [issues](https://github.com/zo-ll/trex/issues) for gaps.
+
+## Quick start
+
+1. Start a Rex server: `rex server start`
+2. Install trex with the one line under [Install](#install).
+3. Give it keys. Without a config file, every key goes to the pane. This file
+   starts a tmux-like `alt+q` prefix:
+
+   ```lua
+   rex.bind("alt+q>p>n", "pane.split")
+   rex.bind("alt+q>p>h", "pane.focus", { direction = "left" })
+   rex.bind("alt+q>p>l", "pane.focus", { direction = "right" })
+   rex.bind("alt+q>1", "window.focus", { number = 1 })
+   rex.bind("alt+q>c", "window.new")
+   rex.bind("alt+q>d", "client.detach")
+   ```
+
+   Run `rex config reload` after you save the file.
+4. Run `trex`. It attaches to the first session, or it creates one.
+5. Press `alt+q`, then `p`, then `n` to split a pane.
+
+The full list of actions and the key syntax are in [Keys](#keys).
 
 ## Install
 
