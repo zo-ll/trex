@@ -90,10 +90,15 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	focused := pane("/usr")
 	focused.Focused, focused.Zoomed = true, true
 	single := pane("/")
+	single.Zoomed = true // the zoom of the layout stays while a floating pane has the focus
 	floating := pane("/usr")
 	floating.Focused = true
 	zoomedFloating := pane("/usr")
 	zoomedFloating.Focused, zoomedFloating.Zoomed = true, true
+	// Both zooms of a window are on at once.
+	zoomedTiled, bothFloating := pane("/etc"), pane("/usr")
+	zoomedTiled.Zoomed = true
+	bothFloating.Focused, bothFloating.Zoomed = true, true
 	want := session.Saved{Windows: []session.SavedWindow{
 		{Label: "code", Active: true, Layout: &session.SavedNode{Direction: "horizontal", Ratio: 0.6, Before: pane(dir),
 			After: &session.SavedNode{Direction: "vertical", Ratio: 0.3, Before: focused, After: pane("/etc")}},
@@ -103,6 +108,8 @@ func TestSaveAndRestoreSession(t *testing.T) {
 			{Bounds: [4]float64{0, 0, 0.5, 0.5}, Layout: &session.SavedNode{Direction: "vertical", Ratio: 0.25, After: pane("/etc"),
 				Before: &session.SavedNode{Direction: "horizontal", Ratio: 0.75, Before: pane("/"), After: zoomedFloating}}},
 			{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: pane("/usr")}}},
+		{Label: "both", Layout: &session.SavedNode{Direction: "horizontal", Ratio: 0.5, Before: pane("/"), After: zoomedTiled},
+			Floating: []session.SavedLayer{{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: bothFloating}}},
 	}}
 	if err := a.changeSaved(func(m map[string]session.Saved) {
 		m["work"] = want

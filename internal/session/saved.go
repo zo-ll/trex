@@ -128,7 +128,13 @@ func Save(ctx context.Context, c Caller, sid string) (label string, s *Saved, er
 			if len(l.Layout.Leaves()) == 0 {
 				continue
 			}
-			n, err := saveNode(ctx, c, sid, l.Layout, w.FocusedBlockID, w.ZoomedBlockID)
+			// A window has two zooms: one for its layout, and one for its floating
+			// layers. Both can be on at once.
+			zoomed := w.ZoomedBlockID
+			if l.Kind == "tiled" {
+				zoomed = w.TiledZoomedBlockID
+			}
+			n, err := saveNode(ctx, c, sid, l.Layout, w.FocusedBlockID, zoomed)
 			if err != nil {
 				return "", nil, err
 			}
@@ -347,7 +353,8 @@ func Restore(ctx context.Context, c Caller, s *Saved, theme map[string]any) (str
 // finish adds the floating layers to the new window id, which has the tiled
 // panes blocks, and sets its focus.
 func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, blocks []string, theme map[string]any) error {
-	focused, zoomed := w.Layout.pick(blocks, isFocused), w.Layout.pick(blocks, isZoomed)
+	// tiledZoom is the zoom of the layout, and floatZoom that of the floating layers.
+	focused, tiledZoom, floatZoom := w.Layout.pick(blocks, isFocused), w.Layout.pick(blocks, isZoomed), ""
 	var layers []string
 	for i, l := range w.Floating {
 		var made struct {
@@ -369,7 +376,7 @@ func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, bloc
 				focused = f
 			}
 			if z != "" {
-				zoomed = z
+				floatZoom = z
 			}
 			layers = append(layers, made.LayerID)
 			continue
@@ -383,18 +390,28 @@ func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, bloc
 			focused = f
 		}
 		if z := l.Layout.pick(made.BlockIDs, isZoomed); z != "" {
-			zoomed = z
+			floatZoom = z
 		}
 	}
-	if focused != "" {
+	// A zoom gives the block the focus. The zoom of the layout stays while a
+	// floating layer has the focus, but the zoom of a floating layer ends when
+	// the focus moves. So the order is: the zoom of the layout, then the focus,
+	// then the zoom of a floating layer.
+	zoom := func(block string) error {
+		return c.Call(ctx, "session.zoom_block", map[string]any{"session_id": sid, "block_id": block, "zoom": true}, nil)
+	}
+	if tiledZoom != "" {
+		if err := zoom(tiledZoom); err != nil {
+			return err
+		}
+	}
+	if focused != "" && focused != tiledZoom && focused != floatZoom {
 		if err := c.Call(ctx, "session.focus_block", map[string]any{"session_id": sid, "block_id": focused}, nil); err != nil {
 			return err
 		}
 	}
-	// The zoom gives the block the focus. A zoomed block has the focus in a save
-	// from Save, but someone can edit the file.
-	if zoomed != "" {
-		if err := c.Call(ctx, "session.zoom_block", map[string]any{"session_id": sid, "block_id": zoomed, "zoom": true}, nil); err != nil {
+	if floatZoom != "" {
+		if err := zoom(floatZoom); err != nil {
 			return err
 		}
 	}
