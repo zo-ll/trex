@@ -35,6 +35,7 @@ type SavedLayer struct {
 type SavedNode struct {
 	Cwd     string `json:"cwd,omitempty"`
 	Focused bool   `json:"focused,omitempty"`
+	Zoomed  bool   `json:"zoomed,omitempty"` // it fills its window
 
 	Direction string     `json:"direction,omitempty"`
 	Ratio     float64    `json:"ratio,omitempty"`
@@ -56,7 +57,7 @@ func Save(ctx context.Context, c Caller, sid string) (label string, s *Saved, er
 			if len(l.Layout.Leaves()) == 0 {
 				continue
 			}
-			n, err := saveNode(ctx, c, sid, l.Layout, w.FocusedBlockID)
+			n, err := saveNode(ctx, c, sid, l.Layout, w.FocusedBlockID, w.ZoomedBlockID)
 			if err != nil {
 				return "", nil, err
 			}
@@ -80,16 +81,16 @@ func Save(ctx context.Context, c Caller, sid string) (label string, s *Saved, er
 	return v.Label, s, nil
 }
 
-func saveNode(ctx context.Context, c Caller, sid string, n *rexapi.Node, focused string) (*SavedNode, error) {
+func saveNode(ctx context.Context, c Caller, sid string, n *rexapi.Node, focused, zoomed string) (*SavedNode, error) {
 	if n.Split == nil {
 		cwd, err := folder(ctx, c, sid, n.BlockID)
-		return &SavedNode{Cwd: cwd, Focused: n.BlockID == focused}, err
+		return &SavedNode{Cwd: cwd, Focused: n.BlockID == focused, Zoomed: n.BlockID == zoomed}, err
 	}
-	before, err := saveNode(ctx, c, sid, n.Split.Before, focused)
+	before, err := saveNode(ctx, c, sid, n.Split.Before, focused, zoomed)
 	if err != nil {
 		return nil, err
 	}
-	after, err := saveNode(ctx, c, sid, n.Split.After, focused)
+	after, err := saveNode(ctx, c, sid, n.Split.After, focused, zoomed)
 	return &SavedNode{Direction: n.Split.Direction, Ratio: n.Split.Ratio, Before: before, After: after}, err
 }
 
@@ -184,7 +185,7 @@ func Restore(ctx context.Context, c Caller, s *Saved, theme map[string]any) (str
 // finish adds the floating layers to the new window id, which has the tiled
 // panes blocks, and sets its focus.
 func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, blocks []string, theme map[string]any) error {
-	focused := w.Layout.focused(blocks)
+	focused, zoomed := w.Layout.pick(blocks, isFocused), w.Layout.pick(blocks, isZoomed)
 	var layers []string
 	for i, l := range w.Floating {
 		var made struct {
@@ -198,12 +199,15 @@ func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, bloc
 				"bounds": l.Bounds}, &made); err != nil {
 				return err
 			}
-			f, err := l.Layout.split(ctx, c, sid, blocks[0], theme)
+			f, z, err := l.Layout.split(ctx, c, sid, blocks[0], theme)
 			if err != nil {
 				return err
 			}
 			if f != "" {
 				focused = f
+			}
+			if z != "" {
+				zoomed = z
 			}
 			layers = append(layers, made.LayerID)
 			continue
@@ -213,12 +217,22 @@ func (w *SavedWindow) finish(ctx context.Context, c Caller, sid, id string, bloc
 			return err
 		}
 		layers = append(layers, made.LayerID)
-		if f := l.Layout.focused(made.BlockIDs); f != "" {
+		if f := l.Layout.pick(made.BlockIDs, isFocused); f != "" {
 			focused = f
+		}
+		if z := l.Layout.pick(made.BlockIDs, isZoomed); z != "" {
+			zoomed = z
 		}
 	}
 	if focused != "" {
 		if err := c.Call(ctx, "session.focus_block", map[string]any{"session_id": sid, "block_id": focused}, nil); err != nil {
+			return err
+		}
+	}
+	// The zoom gives the block the focus. A zoomed block has the focus in a save
+	// from Save, but someone can edit the file.
+	if zoomed != "" {
+		if err := c.Call(ctx, "session.zoom_block", map[string]any{"session_id": sid, "block_id": zoomed, "zoom": true}, nil); err != nil {
 			return err
 		}
 	}
@@ -243,24 +257,30 @@ func (n *SavedNode) first() *SavedNode {
 }
 
 // split adds the other panes of the node to block, its first pane. It returns the
-// block with the focus, or "".
-func (n *SavedNode) split(ctx context.Context, c Caller, sid, block string, theme map[string]any) (focused string, err error) {
+// block with the focus and the zoomed block, or "".
+func (n *SavedNode) split(ctx context.Context, c Caller, sid, block string, theme map[string]any) (focused, zoomed string, err error) {
 	for ; n != nil && n.Direction != ""; n = n.Before { // the outer split first
 		var made struct {
 			BlockIDs []string `json:"block_ids"`
 		}
 		if err := c.Call(ctx, "session.new_split", map[string]any{"session_id": sid, "anchor_id": block,
 			"direction": n.Direction, "side": "after", "ratio": n.Ratio, "layout": n.After.layout(theme)}, &made); err != nil {
-			return "", err
+			return "", "", err
 		}
-		if f := n.After.focused(made.BlockIDs); f != "" {
+		if f := n.After.pick(made.BlockIDs, isFocused); f != "" {
 			focused = f
+		}
+		if z := n.After.pick(made.BlockIDs, isZoomed); z != "" {
+			zoomed = z
 		}
 	}
 	if n != nil && n.Focused {
 		focused = block
 	}
-	return focused, nil
+	if n != nil && n.Zoomed {
+		zoomed = block
+	}
+	return focused, zoomed, nil
 }
 
 // layout is the node as session.create takes it.
@@ -275,24 +295,28 @@ func (n *SavedNode) layout(theme map[string]any) map[string]any {
 		"before": n.Before.layout(theme), "after": n.After.layout(theme)}}
 }
 
-// focused returns the block with the focus, or "". blocks are those of the node,
-// in layout order.
-func (n *SavedNode) focused(blocks []string) string {
-	for i, f := range n.focus() {
-		if f && i < len(blocks) {
+func isFocused(n *SavedNode) bool { return n.Focused }
+func isZoomed(n *SavedNode) bool  { return n.Zoomed }
+
+// pick returns the block of the first pane for which is is true, or "". blocks
+// are those of the node, in layout order.
+func (n *SavedNode) pick(blocks []string, is func(*SavedNode) bool) string {
+	for i, p := range n.panes() {
+		if p != nil && is(p) && i < len(blocks) {
 			return blocks[i]
 		}
 	}
 	return ""
 }
 
-// focus reports for each pane, in layout order, whether it has the focus.
-func (n *SavedNode) focus() []bool {
+// panes returns the panes of the node in layout order. A pane is nil where
+// someone removed it from the file.
+func (n *SavedNode) panes() []*SavedNode {
 	switch {
 	case n == nil:
-		return []bool{false}
+		return []*SavedNode{nil}
 	case n.Direction == "":
-		return []bool{n.Focused}
+		return []*SavedNode{n}
 	}
-	return append(n.Before.focus(), n.After.focus()...)
+	return append(n.Before.panes(), n.After.panes()...)
 }

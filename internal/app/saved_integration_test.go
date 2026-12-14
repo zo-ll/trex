@@ -16,8 +16,8 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// A restored session has the windows, layouts, folders and focus of the saved
-// one. It replaces a session with its label, which an undo brings back.
+// A restored session has the windows, layouts, folders, focus and zoom of the
+// saved one. It replaces a session with its label, which an undo brings back.
 func TestSaveAndRestoreSession(t *testing.T) {
 	s := newStackServer(t)
 	a := s.a
@@ -87,10 +87,12 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	dir, gone := t.TempDir(), "/no/such/folder"
 	pane := func(cwd string) *session.SavedNode { return &session.SavedNode{Cwd: cwd} }
 	focused := pane("/usr")
-	focused.Focused = true
+	focused.Focused, focused.Zoomed = true, true
 	single := pane("/")
 	floating := pane("/usr")
 	floating.Focused = true
+	zoomedFloating := pane("/usr")
+	zoomedFloating.Focused, zoomedFloating.Zoomed = true, true
 	want := session.Saved{Windows: []session.SavedWindow{
 		{Label: "code", Active: true, Layout: &session.SavedNode{Direction: "horizontal", Ratio: 0.6, Before: pane(dir),
 			After: &session.SavedNode{Direction: "vertical", Ratio: 0.3, Before: focused, After: pane("/etc")}},
@@ -98,7 +100,7 @@ func TestSaveAndRestoreSession(t *testing.T) {
 		{Layout: single, Floating: []session.SavedLayer{{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: floating}}},
 		{Label: "float", Floating: []session.SavedLayer{
 			{Bounds: [4]float64{0, 0, 0.5, 0.5}, Layout: &session.SavedNode{Direction: "vertical", Ratio: 0.25, After: pane("/etc"),
-				Before: &session.SavedNode{Direction: "horizontal", Ratio: 0.75, Before: pane("/"), After: floating}}},
+				Before: &session.SavedNode{Direction: "horizontal", Ratio: 0.75, Before: pane("/"), After: zoomedFloating}}},
 			{Bounds: [4]float64{0.25, 0.25, 0.5, 0.5}, Layout: pane("/usr")}}},
 	}}
 	if err := a.changeSaved(func(m map[string]session.Saved) {
