@@ -119,8 +119,9 @@ Punctuation needs more care:
   `.`, `/`, `;`, `=`, `[`, `]` or `\`. It refuses a shifted character, such as `?`, with
   `unknown key`, and trex shows that on the status line.
 - Punctuation that your layout types without shift works with alt in every terminal, such
-  as `alt+.`. With ctrl, such as `ctrl+-`, it needs a terminal with the kitty keyboard
-  protocol: other terminals send the key without ctrl.
+  as `alt+.`, except `alt+[`. With ctrl, such as `ctrl+-`, and for `alt+[`, it needs a
+  terminal with the kitty keyboard protocol. Other terminals send the key without ctrl,
+  and send `alt+[` as the start of an escape sequence.
 - For a character that needs shift, bind shift and a key. The key depends on the terminal:
 
 | Terminal | `?` on a US keyboard | `?` on an Italian keyboard |
