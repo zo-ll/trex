@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// The user can save the windows, panes and folders of a session under its
-// label, and create the session from that again at any time, also after the
+// The user can save the windows, panes, folders and programs of a session under
+// its label, and create the session from that again at any time, also after the
 // server lost it.
 
 var errNoHome = errors.New("no home folder")
@@ -171,8 +172,24 @@ func (a *app) deleteSaved() {
 
 // restoreSession creates a saved session again and switches to it. If a session
 // with its label runs, trex asks first, and then replaces that one.
+//
+// A program that Rex does not trust starts only if the user says yes. With no,
+// its pane gets only a shell.
 func (a *app) restoreSession() {
-	a.pickSaved("Restore session", func(label string, s session.Saved) { a.restoreSaved(label, s, "") })
+	a.pickSaved("Restore session", func(label string, s session.Saved) {
+		names := s.Untrusted()
+		if len(names) == 0 {
+			a.restoreSaved(label, s, "")
+			return
+		}
+		q := "Start programs that Rex does not trust: " + strings.Join(names, ", ") + "?"
+		a.open(&widget.Confirm{Question: q}, func(ok bool) {
+			if !ok {
+				s = s.WithoutUntrusted()
+			}
+			a.restoreSaved(label, s, "")
+		})
+	})
 }
 
 // restoreSaved restores s. The user agreed to replace the session agreed, or

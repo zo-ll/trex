@@ -4,6 +4,7 @@ package app
 
 import (
 	"math"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -233,6 +234,45 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	restored("restore without the folder")
 	if a.sid == now || named("gone") != 1 {
 		t.Fatalf("not restored, notice %q", a.msg)
+	}
+
+	// A trusted program starts at once. trex asks about the others, and with no,
+	// their panes get only a shell.
+	ran := t.TempDir()
+	program := func(name string, trusted bool) *session.SavedNode {
+		n := pane("/")
+		n.Program = &session.SavedProgram{Name: name, Trusted: trusted,
+			Command: []string{"sh", "-c", "echo ran > '" + filepath.Join(ran, name) + "'"}}
+		return n
+	}
+	if err := a.changeSaved(func(m map[string]session.Saved) {
+		m["programs"] = session.Saved{Windows: []session.SavedWindow{{Layout: &session.SavedNode{
+			Direction: "horizontal", Ratio: 0.5, Before: program("trusted", true), After: program("untrusted", false)}}}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now = a.sid
+	a.restoreSession()
+	typeKeys(a, "programs")
+	enter()
+	if a.modal == nil {
+		t.Fatalf("no question about the untrusted program, notice %q", a.msg)
+	}
+	typeKeys(a, "n")
+	restored("restore with programs")
+	if a.sid == now || named("programs") != 1 {
+		t.Fatalf("not restored, notice %q", a.msg)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(ran, "trusted")); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("the trusted program did not run")
+		}
+	}
+	time.Sleep(500 * time.Millisecond) // the other shell has the same time to start
+	if _, err := os.Stat(filepath.Join(ran, "untrusted")); err == nil {
+		t.Error("the untrusted program ran after no")
 	}
 
 	// Another trex restores at the same time.

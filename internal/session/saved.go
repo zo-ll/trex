@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
-// Saved is what a saved session has: its windows, with their panes and the
-// folders of these. It has no programs.
+// Saved is what a saved session has: its windows, with their panes, the
+// folders of these, and the programs that Rex can start again.
 type Saved struct {
 	Windows []SavedWindow `json:"windows"`
 }
@@ -36,11 +38,80 @@ type SavedNode struct {
 	Cwd     string `json:"cwd,omitempty"`
 	Focused bool   `json:"focused,omitempty"`
 	Zoomed  bool   `json:"zoomed,omitempty"` // it fills its window
+	// Program is the program that the pane ran, or nil.
+	Program *SavedProgram `json:"program,omitempty"`
 
 	Direction string     `json:"direction,omitempty"`
 	Ratio     float64    `json:"ratio,omitempty"`
 	Before    *SavedNode `json:"before,omitempty"`
 	After     *SavedNode `json:"after,omitempty"`
+}
+
+// SavedProgram is a program that a restore types into the new shell of its pane.
+// It comes from the resume record that Rex chose for the pane (OSC 7577). Command
+// and Env can hold secrets, such as a token in a flag: do not log them.
+type SavedProgram struct {
+	Name    string   `json:"name"` // to show to the user
+	Command []string `json:"command"`
+	Env     []string `json:"env,omitempty"` // NAME=value; only for a trusted program
+	// Trusted is true if a trust rule of Rex named the program at the save.
+	// A restore asks the user before it starts a program that is not trusted.
+	Trusted bool `json:"trusted,omitempty"`
+}
+
+// Untrusted returns the names of the programs that are not trusted, each once.
+func (s *Saved) Untrusted() []string {
+	var names []string
+	s.each(func(n *SavedNode) {
+		if p := n.Program; p != nil && !p.Trusted && !slices.Contains(names, p.Name) {
+			names = append(names, p.Name)
+		}
+	})
+	return names
+}
+
+// WithoutUntrusted returns a copy of s without the programs that are not trusted.
+func (s *Saved) WithoutUntrusted() Saved {
+	c := Saved{Windows: slices.Clone(s.Windows)}
+	for i := range c.Windows {
+		w := &c.Windows[i]
+		w.Layout = w.Layout.withoutUntrusted()
+		w.Floating = slices.Clone(w.Floating)
+		for j := range w.Floating {
+			w.Floating[j].Layout = w.Floating[j].Layout.withoutUntrusted()
+		}
+	}
+	return c
+}
+
+func (n *SavedNode) withoutUntrusted() *SavedNode {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	if c.Program != nil && !c.Program.Trusted {
+		c.Program = nil
+	}
+	c.Before, c.After = n.Before.withoutUntrusted(), n.After.withoutUntrusted()
+	return &c
+}
+
+// each runs f for each pane of s.
+func (s *Saved) each(f func(*SavedNode)) {
+	for _, w := range s.Windows {
+		for _, p := range w.Layout.panes() {
+			if p != nil {
+				f(p)
+			}
+		}
+		for _, l := range w.Floating {
+			for _, p := range l.Layout.panes() {
+				if p != nil {
+					f(p)
+				}
+			}
+		}
+	}
 }
 
 // Save reads session sid, to which the client is attached, and its label.
@@ -84,7 +155,14 @@ func Save(ctx context.Context, c Caller, sid string) (label string, s *Saved, er
 func saveNode(ctx context.Context, c Caller, sid string, n *rexapi.Node, focused, zoomed string) (*SavedNode, error) {
 	if n.Split == nil {
 		cwd, err := folder(ctx, c, sid, n.BlockID)
-		return &SavedNode{Cwd: cwd, Focused: n.BlockID == focused, Zoomed: n.BlockID == zoomed}, err
+		if err != nil {
+			return nil, err
+		}
+		p, pcwd, err := program(ctx, c, sid, n.BlockID)
+		if pcwd != "" {
+			cwd = pcwd
+		}
+		return &SavedNode{Cwd: cwd, Focused: n.BlockID == focused, Zoomed: n.BlockID == zoomed, Program: p}, err
 	}
 	before, err := saveNode(ctx, c, sid, n.Split.Before, focused, zoomed)
 	if err != nil {
@@ -115,7 +193,91 @@ func folder(ctx context.Context, c Caller, sid, block string) (string, error) {
 	return "", nil
 }
 
-// Restore creates a session from s, with a new shell in each pane, and attaches
+// program returns the program of the resume record that Rex chose for a block,
+// and the folder to start it in. Both are empty if there is no such record.
+func program(ctx context.Context, c Caller, sid, block string) (*SavedProgram, string, error) {
+	var r struct {
+		Records []struct {
+			Program string   `json:"program"`
+			Cwd     string   `json:"cwd"`
+			Chosen  bool     `json:"chosen"`
+			Trusted bool     `json:"trusted"`
+			Command []string `json:"command"`
+			Env     []string `json:"env"`
+		} `json:"records"`
+	}
+	err := c.Call(ctx, rexapi.TerminalCreator+".program_resume_records",
+		map[string]any{"session_id": sid, "block_id": block, "args": map[string]any{}}, &r)
+	var refused *rexapi.Error
+	if err != nil && !errors.As(err, &refused) { // a block that is no terminal, or an older server
+		return nil, "", err
+	}
+	for _, rec := range r.Records {
+		if rec.Chosen && len(rec.Command) > 0 {
+			p := &SavedProgram{Name: rec.Program, Command: rec.Command, Trusted: rec.Trusted}
+			if rec.Trusted {
+				p.Env = rec.Env
+			}
+			return p, rec.Cwd, nil
+		}
+	}
+	return nil, "", nil
+}
+
+// Line is the command line that starts the program in a shell. It works in POSIX
+// shells and in fish.
+func (p *SavedProgram) Line() string {
+	var words []string
+	if len(p.Env) > 0 {
+		words = append(words, "env")
+		for _, e := range p.Env {
+			words = append(words, quote(e))
+		}
+	}
+	for _, w := range p.Command {
+		words = append(words, quote(w))
+	}
+	return strings.Join(words, " ")
+}
+
+// quote makes s one word in a POSIX shell and in fish. The two shells read a
+// backslash in single quotes differently, so a quote and a backslash go outside
+// the single quotes, each after a backslash.
+func quote(s string) string {
+	if s == "" {
+		return "''"
+	}
+	if strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:,+@", r))
+	}) < 0 {
+		return s
+	}
+	var b strings.Builder
+	open := false
+	for _, r := range s {
+		if r == '\'' || r == '\\' {
+			if open {
+				b.WriteByte('\'')
+				open = false
+			}
+			b.WriteByte('\\')
+			b.WriteRune(r)
+			continue
+		}
+		if !open {
+			b.WriteByte('\'')
+			open = true
+		}
+		b.WriteRune(r)
+	}
+	if open {
+		b.WriteByte('\'')
+	}
+	return b.String()
+}
+
+// Restore creates a session from s, with a new shell in each pane, which starts
+// the program of the pane, and attaches
 // to it. The server gives it a label, and starts a shell in the home folder if its
 // folder is gone. After an error, a session that it created stays.
 func Restore(ctx context.Context, c Caller, s *Saved, theme map[string]any) (string, *rexapi.View, error) {
@@ -289,7 +451,13 @@ func (n *SavedNode) layout(theme map[string]any) map[string]any {
 	case n == nil: // someone edited the file
 		return NewShell("", theme)
 	case n.Direction == "":
-		return NewShell(n.Cwd, theme)
+		shell := NewShell(n.Cwd, theme)
+		if n.Program != nil && len(n.Program.Command) > 0 {
+			// Typed into the shell, the program gets the startup files of the shell,
+			// and the pane stays when it ends.
+			shell["block"].(map[string]any)["options"].(map[string]any)["initial_input"] = n.Program.Line() + "\n"
+		}
+		return shell
 	}
 	return map[string]any{"split": map[string]any{"direction": n.Direction, "ratio": n.Ratio,
 		"before": n.Before.layout(theme), "after": n.After.layout(theme)}}
