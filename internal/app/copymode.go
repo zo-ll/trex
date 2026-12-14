@@ -188,11 +188,15 @@ func (a *app) dragSelect(d mouseDest, from, m input.Mouse) {
 	cell := func(m input.Mouse) (int, int) {
 		return min(max(m.X-r.X, 0), r.W-1), int(sb.Offset) + min(max(m.Y-r.Y, 0), r.H-1)
 	}
+	x, y := cell(m)
 	if a.copy == nil || !a.copy.mouse || a.copy.blockID != d.blockID {
-		// Only the first motion after the press starts a selection. A
-		// drag whose selection ended, by a resize or a key, stays ended
-		// until the next press.
-		if !m.Motion || from.Motion {
+		// A drag whose selection ended stays ended until the next press.
+		if from.Motion {
+			return
+		}
+		// A release in a different cell can complete a drag without a motion report.
+		ax, ay := cell(from)
+		if !m.Motion && x == ax && y == ay {
 			return
 		}
 		switch { // a drag replaces a keyboard selection
@@ -204,12 +208,10 @@ func (a *app) dragSelect(d mouseDest, from, m input.Mouse) {
 		case a.copy != nil:
 			a.exitCopy()
 		}
-		x, y := cell(from)
-		a.copy = &copyMode{blockID: d.blockID, x: x, y: y, sel: true, ax: x, ay: y, mouse: true, size: termSize(p)}
+		a.copy = &copyMode{blockID: d.blockID, x: ax, y: ay, sel: true, ax: ax, ay: ay, mouse: true, size: termSize(p)}
 	} else if a.copyPane() == nil {
 		return // resized during the drag
 	}
-	x, y := cell(m)
 	a.moveCopy(p, x-a.copy.x, y-a.copy.y)
 	if !m.Motion {
 		a.copySelection(p)

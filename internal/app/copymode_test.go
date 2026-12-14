@@ -138,6 +138,37 @@ func TestDragCopiesSelection(t *testing.T) {
 	}
 }
 
+func TestDragCopiesSelectionWithoutMotionReport(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "right")
+	const text = "copy-this-command"
+	p := testPane(t, "echo "+text)
+	p.BlockID = "right"
+	a.panes[p.BlockID] = p
+	a.relayout()
+	var out strings.Builder
+	a.out = &out
+	pl, ok := a.placedBlock(p.BlockID)
+	if !ok {
+		t.Fatal("right pane has no position")
+	}
+	x, y := pl.R.X+5, pl.R.Y
+
+	// A click at the same cell must not copy.
+	a.handleMouse(input.Mouse{Press: true, X: x, Y: y})
+	a.handleMouse(input.Mouse{X: x, Y: y})
+	if out.Len() != 0 || a.copy != nil {
+		t.Fatal("a click copied or started copy mode")
+	}
+
+	// Windows Terminal can send only the press and release of a drag.
+	a.handleMouse(input.Mouse{Press: true, X: x, Y: y})
+	a.handleMouse(input.Mouse{X: x + len(text) - 1, Y: y})
+	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x1b\\"
+	if got := out.String(); got != want || a.copy != nil {
+		t.Fatalf("host got %q, want %q; copy mode on: %v", got, want, a.copy != nil)
+	}
+}
+
 // A drag whose selection a resize ended does not start again on the next
 // motion: it would select from another position on the reflowed lines.
 func TestResizedDragStaysEnded(t *testing.T) {
