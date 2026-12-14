@@ -207,9 +207,14 @@ rex.bind("alt+q>s>d", "session.delete_saved")
 
 Each pane starts with a new shell. If Rex has a resume record for the program of a pane
 (OSC 7577), trex saves its command and types it into the new shell. A program that a trust
-rule of Rex names starts at once. For the others, trex asks once, before the restore; with
-no, their panes get only a shell. A command can hold a secret, such as a token in a flag,
-and only you can read the file. trex does not save scrollback. If a restore fails halfway, the unfinished session stays, and the status line
+rule of Rex names starts at once, with the environment variables that the rule keeps. For
+the others, trex asks once, before the restore; with no, their panes get only a shell. A
+command with a control character, such as a tab, also gets only a shell, and the status line
+names it.
+
+A command or a variable can hold a secret, such as a token. Only you can read the file of
+the saves, but the shell of the pane can also write the typed line to its history. trex does
+not save scrollback. If a restore fails halfway, the unfinished session stays, and the status line
 names it. A second save with the same label replaces the first. The saves are in
 `$XDG_STATE_HOME/trex/sessions.json`, by default `~/.local/state/trex/sessions.json`.
 

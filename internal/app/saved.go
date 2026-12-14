@@ -182,7 +182,11 @@ func (a *app) restoreSession() {
 			a.restoreSaved(label, s, "")
 			return
 		}
-		q := "Start programs that Rex does not trust: " + strings.Join(names, ", ") + "?"
+		// The count comes first: a narrow question box can cut off the names.
+		q := fmt.Sprintf("Start %d programs that Rex does not trust: %s?", len(names), strings.Join(names, ", "))
+		if len(names) == 1 {
+			q = "Start 1 program that Rex does not trust: " + names[0] + "?"
+		}
 		a.open(&widget.Confirm{Question: q}, func(ok bool) {
 			if !ok {
 				s = s.WithoutUntrusted()
