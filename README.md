@@ -17,6 +17,8 @@ with [libghostty-vt](https://lib.ghostty.org/vt/), and drives the host
 terminal with [tide](https://github.com/zo-ll/tide).
 Rex clients exist for Mac, iPhone, iPad, and Windows. trex is for Linux.
 
+![trex attached to a Rex session: a git log on the left, git status at the top right, a test run at the bottom right, and a status line with two windows](docs/demo.png)
+
 Status: in daily use on Linux. It is still young, so details can change between
 releases; see the [issues](https://github.com/zo-ll/trex/issues) for gaps.
 
