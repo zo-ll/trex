@@ -60,14 +60,41 @@ type SavedProgram struct {
 }
 
 // Untrusted returns the names of the programs that are not trusted, each once.
+// A program that a restore cannot type is not in it.
 func (s *Saved) Untrusted() []string {
+	return s.names(func(p *SavedProgram) bool { return !p.Trusted && p.typable() })
+}
+
+// Untypable returns the names of the programs that a restore cannot type, each
+// once. Their panes get only a shell.
+func (s *Saved) Untypable() []string {
+	return s.names(func(p *SavedProgram) bool { return !p.typable() })
+}
+
+func (s *Saved) names(is func(*SavedProgram) bool) []string {
 	var names []string
 	s.each(func(n *SavedNode) {
-		if p := n.Program; p != nil && !p.Trusted && !slices.Contains(names, p.Name) {
+		if p := n.Program; p != nil && is(p) && !slices.Contains(names, p.Name) {
 			names = append(names, p.Name)
 		}
 	})
 	return names
+}
+
+// typable reports whether a restore can type the program. The line editor of
+// the shell reads a control character, such as a tab, delete or ctrl+c, before
+// the shell reads the quotes, and no quote protects it in every shell. A newline
+// in quotes is safe: the shell reads the next line as part of the word.
+func (p *SavedProgram) typable() bool {
+	if len(p.Command) == 0 {
+		return false
+	}
+	for _, w := range slices.Concat(p.Command, p.Env) {
+		if strings.ContainsFunc(w, func(r rune) bool { return r < 0x20 && r != '\n' || r == 0x7f }) {
+			return false
+		}
+	}
+	return true
 }
 
 // WithoutUntrusted returns a copy of s without the programs that are not trusted.
@@ -469,7 +496,7 @@ func (n *SavedNode) layout(theme map[string]any) map[string]any {
 		return NewShell("", theme)
 	case n.Direction == "":
 		shell := NewShell(n.Cwd, theme)
-		if n.Program != nil && len(n.Program.Command) > 0 {
+		if n.Program != nil && n.Program.typable() {
 			// Typed into the shell, the program gets the startup files of the shell,
 			// and the pane stays when it ends.
 			shell["block"].(map[string]any)["options"].(map[string]any)["initial_input"] = n.Program.Line() + "\n"

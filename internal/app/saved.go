@@ -268,6 +268,9 @@ func (a *app) restoreSaved(label string, s session.Saved, agreed string) {
 			if left := a.showSession(sid, v); left != "" && left != old {
 				a.leaveSession(left)
 			}
+			if names := s.Untypable(); len(names) > 0 {
+				a.status("not started, a control character in the command: " + strings.Join(names, ", "))
+			}
 		})
 		if old != "" {
 			if err := destroyLabeled(ctx, c, old, label); err != nil {

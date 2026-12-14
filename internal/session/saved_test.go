@@ -91,3 +91,27 @@ func TestSaveProgram(t *testing.T) {
 		t.Fatalf("refused: %v", err)
 	}
 }
+
+// A restore does not type a program with a control character: the line editor
+// of the shell would read it. A newline is safe in quotes.
+func TestUntypableProgram(t *testing.T) {
+	prog := func(name string, trusted bool, words ...string) *SavedNode {
+		return &SavedNode{Program: &SavedProgram{Name: name, Trusted: trusted, Command: words}}
+	}
+	s := &Saved{Windows: []SavedWindow{{Layout: &SavedNode{Direction: "horizontal", Ratio: 0.5,
+		Before: prog("tab", false, "x", "a\tb"),
+		After: &SavedNode{Direction: "vertical", Ratio: 0.5, Before: prog("del", true, "x", "a\x7fb"),
+			After: prog("lines", false, "x", "a\nb")}}}}}
+	if got := s.Untypable(); !reflect.DeepEqual(got, []string{"tab", "del"}) {
+		t.Errorf("untypable %q", got)
+	}
+	if got := s.Untrusted(); !reflect.DeepEqual(got, []string{"lines"}) {
+		t.Errorf("untrusted %q", got)
+	}
+	env := &SavedNode{Program: &SavedProgram{Name: "env", Trusted: true, Command: []string{"x"}, Env: []string{"K=\x03"}}}
+	for _, n := range []*SavedNode{s.Windows[0].Layout.Before, env} {
+		if _, typed := n.layout(nil)["block"].(map[string]any)["options"].(map[string]any)["initial_input"]; typed {
+			t.Errorf("%s: typed", n.Program.Name)
+		}
+	}
+}

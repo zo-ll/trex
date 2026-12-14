@@ -246,15 +246,17 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	// A trusted program starts at once. trex asks about the others, and with no,
 	// their panes get only a shell.
 	ran := t.TempDir()
-	program := func(name string, trusted bool) *session.SavedNode {
+	program := func(name string, trusted bool, args ...string) *session.SavedNode {
 		n := pane("/")
 		n.Program = &session.SavedProgram{Name: name, Trusted: trusted,
-			Command: []string{"sh", "-c", "echo ran > '" + filepath.Join(ran, name) + "'"}}
+			Command: append([]string{"sh", "-c", "echo ran > '" + filepath.Join(ran, name) + "'", "sh"}, args...)}
 		return n
 	}
 	if err := a.changeSaved(func(m map[string]session.Saved) {
 		m["programs"] = session.Saved{Windows: []session.SavedWindow{{Layout: &session.SavedNode{
-			Direction: "horizontal", Ratio: 0.5, Before: program("trusted", true), After: program("untrusted", false)}}}}
+			Direction: "horizontal", Ratio: 0.5, Before: program("trusted", true),
+			After: &session.SavedNode{Direction: "vertical", Ratio: 0.5, Before: program("untrusted", false),
+				After: program("tab", true, "a\tb")}}}}}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +282,10 @@ func TestSaveAndRestoreSession(t *testing.T) {
 	time.Sleep(500 * time.Millisecond) // the other shell has the same time to start
 	if _, err := os.Stat(filepath.Join(ran, "untrusted")); err == nil {
 		t.Error("the untrusted program ran after no")
+	}
+	// A control character would reach the line editor of the shell.
+	if _, err := os.Stat(filepath.Join(ran, "tab")); err == nil || !strings.Contains(a.msg, "control character in the command: tab") {
+		t.Errorf("a program with a tab: ran %v, notice %q", err == nil, a.msg)
 	}
 
 	// Another trex restores at the same time.
