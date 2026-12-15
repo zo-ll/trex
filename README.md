@@ -82,7 +82,8 @@ rex server start
 With a label, trex attaches to that session, or creates it. Without one, it
 attaches to the first session. When a session ends, trex moves to the first
 other session; it exits if there is none. Rex keeps a session whose last pane
-closed. When you switch to such a session, trex opens a new window in it.
+closed. When you start trex in such a session, or switch to it, trex opens a new
+window there.
 
 A session that trex creates without a name, also with `session.new` and an empty
 name, gets the lowest free number from 0, as in tmux: `0`, `1`, and so on.

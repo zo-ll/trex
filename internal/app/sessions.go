@@ -176,19 +176,14 @@ func (a *app) newSession() {
 }
 
 // switchSession attaches to session sid and then leaves the current one,
-// which keeps running. A session can have no windows: the server keeps one
-// whose last pane closed, also over a restart. It gets a new window then,
-// because the user asked for that session.
+// which keeps running. A session with no windows gets a new one.
 func (a *app) switchSession(sid string) {
 	if sid == "" || sid == a.sid {
 		return
 	}
 	theme := a.theme // read on the main loop
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		v, err := session.Attach(ctx, c, sid)
-		if err == nil && len(v.Windows) == 0 {
-			v, err = session.AddWindow(ctx, c, sid, theme)
-		}
+		v, err := session.Enter(ctx, c, sid, theme)
 		return func() {
 			if err != nil {
 				a.status("attach: " + err.Error())
