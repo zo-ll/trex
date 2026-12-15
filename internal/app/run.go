@@ -43,7 +43,7 @@ func Run(sock, label string) error {
 	if err != nil {
 		return err
 	}
-	view, err := session.Attach(ctx, c, sid)
+	view, err := session.Enter(ctx, c, sid, nil) // the theme comes later
 	if err != nil {
 		return fmt.Errorf("attach: %w", err)
 	}

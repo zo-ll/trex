@@ -95,6 +95,26 @@ func Pick(ctx context.Context, c *rexapi.Control, label string) (string, error) 
 	return created.SessionID, nil
 }
 
+// Enter attaches to session sid, which the user asked for, and returns its view.
+// A session can have no windows: the server keeps one whose last pane closed,
+// also over a restart. Enter then opens a window with a new shell in it. An empty
+// theme leaves the colors to the server.
+func Enter(ctx context.Context, c Caller, sid string, theme map[string]any) (*rexapi.View, error) {
+	v, err := Attach(ctx, c, sid)
+	if err != nil || len(v.Windows) > 0 {
+		return v, err
+	}
+	req := map[string]any{"session_id": sid, "layout": NewShell("", theme)}
+	if err := c.Call(ctx, "session.new_window", req, nil); err != nil {
+		return nil, fmt.Errorf("new window: %w", err)
+	}
+	v = &rexapi.View{}
+	if err := c.Call(ctx, "session.view", map[string]any{"session_id": sid}, v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
 // NumberName returns FreeNumber for the sessions on the server.
 func NumberName(ctx context.Context, c Caller) (string, error) {
 	var list struct {

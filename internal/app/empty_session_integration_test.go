@@ -9,7 +9,31 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// The user switches to a session that has no windows. trex goes back to its
+// The user switches to a session that has no windows, such as one whose last
+// pane closed. trex opens a window in it and stays there.
+func TestSwitchToSessionWithNoWindows(t *testing.T) {
+	s := newStackServer(t)
+	a := s.a
+	a.laterCh = make(chan func())
+	var empty struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := a.c.Call(a.ctx, "session.create", map[string]any{"label": "empty"}, &empty); err != nil {
+		t.Fatal(err)
+	}
+	a.switchSession(empty.SessionID)
+	select {
+	case f := <-a.laterCh:
+		f()
+	case <-time.After(10 * time.Second):
+		t.Fatal("no answer to the switch")
+	}
+	if a.sid != empty.SessionID || a.ended != "" || len(a.view.Windows) != 1 || len(a.layout) != 1 {
+		t.Fatalf("trex shows session %s with %d windows and %d panes, notice %q", a.sid, len(a.view.Windows), len(a.layout), a.msg)
+	}
+}
+
+// trex comes to a session that loses its windows. It goes back to the other
 // session, and the panes there show new output again (#46).
 func TestBackFromSessionWithNoWindows(t *testing.T) {
 	s := newStackServer(t)
@@ -67,7 +91,11 @@ func TestBackFromSessionWithNoWindows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a.switchSession(empty.SessionID)
+	v, err := session.Attach(a.ctx, a.c, empty.SessionID) // switchSession would open a window
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.enterSession(empty.SessionID, v)
 	run("trex leaves the empty session", func() bool { return a.sid == empty.SessionID })
 	run("trex goes back", func() bool { return a.sid == shown && a.view != nil && len(a.view.Windows) == 1 })
 	fresh = false

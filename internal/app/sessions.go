@@ -176,13 +176,14 @@ func (a *app) newSession() {
 }
 
 // switchSession attaches to session sid and then leaves the current one,
-// which keeps running.
+// which keeps running. A session with no windows gets a new one.
 func (a *app) switchSession(sid string) {
 	if sid == "" || sid == a.sid {
 		return
 	}
+	theme := a.theme // read on the main loop
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
-		v, err := session.Attach(ctx, c, sid)
+		v, err := session.Enter(ctx, c, sid, theme)
 		return func() {
 			if err != nil {
 				a.status("attach: " + err.Error())
