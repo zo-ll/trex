@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
@@ -75,4 +76,43 @@ func TestSessionSwitchClosesTheQuestion(t *testing.T) {
 	if count(*log, "session.close_window") != 0 || count(*log, "session.detach") != 1 {
 		t.Fatalf("sent %v", *log)
 	}
+}
+
+// Tab and Shift+Tab move through a list, for a phone keyboard without arrows.
+func TestTabMovesThroughList(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	p := &widget.Picker{Items: []string{"a", "b", "c"}}
+	choice := ""
+	a.open(p, func(ok bool) {
+		if ok {
+			choice = p.Choice()
+		}
+	})
+	for _, k := range []input.Key{{Name: input.KeyTab}, {Name: input.KeyTab}, {Name: input.KeyTab, Mods: input.ModShift}, {Name: input.KeyEnter}} {
+		a.handleInput(input.Event{Kind: input.EventKey, Key: k})
+	}
+	if choice != "b" {
+		t.Fatalf("picked %q, want b", choice)
+	}
+}
+
+// Down on the last item goes to the first, and Up on the first to the last.
+func TestListWraps(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	p := &widget.Picker{Items: []string{"a", "b", "c"}}
+	a.open(p, func(bool) {})
+	key := func(k input.Key, want string) {
+		t.Helper()
+		a.handleInput(input.Event{Kind: input.EventKey, Key: k})
+		if got := p.Choice(); got != want {
+			t.Fatalf("after %v: %q, want %q", k, got, want)
+		}
+	}
+	key(input.Key{Name: input.KeyUp}, "c")
+	key(input.Key{Name: input.KeyTab}, "a")
+	key(input.Key{Name: input.KeyDown}, "b")
+	key(input.Key{Name: input.KeyDown}, "c")
+	key(input.Key{Name: input.KeyDown}, "a")
+	key(input.Key{Name: input.KeyTab, Mods: input.ModShift}, "c")
+	key(input.Key{Rune: 'n', Mods: input.ModCtrl}, "a")
 }
