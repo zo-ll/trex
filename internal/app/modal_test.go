@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
@@ -74,5 +75,23 @@ func TestSessionSwitchClosesTheQuestion(t *testing.T) {
 	typeKeys(a, "y")
 	if count(*log, "session.close_window") != 0 || count(*log, "session.detach") != 1 {
 		t.Fatalf("sent %v", *log)
+	}
+}
+
+// Tab and Shift+Tab move through a list, for a phone keyboard without arrows.
+func TestTabMovesThroughList(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	p := &widget.Picker{Items: []string{"a", "b", "c"}}
+	choice := ""
+	a.open(p, func(ok bool) {
+		if ok {
+			choice = p.Choice()
+		}
+	})
+	for _, k := range []input.Key{{Name: input.KeyTab}, {Name: input.KeyTab}, {Name: input.KeyTab, Mods: input.ModShift}, {Name: input.KeyEnter}} {
+		a.handleInput(input.Event{Kind: input.EventKey, Key: k})
+	}
+	if choice != "b" {
+		t.Fatalf("picked %q, want b", choice)
 	}
 }

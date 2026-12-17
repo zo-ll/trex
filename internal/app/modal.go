@@ -42,11 +42,35 @@ func (a *app) open(w dialog, done func(ok bool)) {
 
 func (a *app) modalKey(k input.Key) {
 	m := a.modal
+	if isList(m.w) {
+		k = listKey(k)
+	}
 	if done, ok := m.w.Key(k); done {
 		a.modal = nil
 		m.done(ok)
 	}
 	a.dirty = true
+}
+
+// isList reports whether a dialog is a list to move through.
+func isList(w dialog) bool {
+	switch w.(type) {
+	case *widget.Picker, *keyList, *paletteList:
+		return true
+	}
+	return false
+}
+
+// listKey turns Tab into Down and Shift+Tab into Up, for a list. A phone
+// keyboard often has Tab, but no arrows and no Ctrl.
+func listKey(k input.Key) input.Key {
+	if k.Name != input.KeyTab {
+		return k
+	}
+	if k.Mods&input.ModShift != 0 {
+		return input.Key{Name: input.KeyUp}
+	}
+	return input.Key{Name: input.KeyDown}
 }
 
 // confirm asks a yes/no question and runs yes only on yes.
