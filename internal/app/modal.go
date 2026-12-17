@@ -42,8 +42,13 @@ func (a *app) open(w dialog, done func(ok bool)) {
 
 func (a *app) modalKey(k input.Key) {
 	m := a.modal
-	if isList(m.w) {
+	if p := listOf(m.w); p != nil {
 		k = listKey(k)
+		if step := listStep(k); step != 0 {
+			moveWrapping(p, step)
+			a.dirty = true
+			return
+		}
 	}
 	if done, ok := m.w.Key(k); done {
 		a.modal = nil
@@ -52,13 +57,48 @@ func (a *app) modalKey(k input.Key) {
 	a.dirty = true
 }
 
-// isList reports whether a dialog is a list to move through.
-func isList(w dialog) bool {
-	switch w.(type) {
-	case *widget.Picker, *keyList, *paletteList:
-		return true
+// listOf returns the list of a dialog that is one, or nil.
+func listOf(w dialog) *widget.Picker {
+	switch w := w.(type) {
+	case *widget.Picker:
+		return w
+	case *keyList:
+		return &w.Picker
+	case *paletteList:
+		return &w.Picker
 	}
-	return false
+	return nil
+}
+
+// listStep is 1 for a key that moves down a list, -1 for one that moves up,
+// and 0 for any other key.
+func listStep(k input.Key) int {
+	ctrl := k.Mods&input.ModCtrl != 0
+	switch {
+	case k.Name == input.KeyDown || ctrl && k.Rune == 'n':
+		return 1
+	case k.Name == input.KeyUp || ctrl && k.Rune == 'p':
+		return -1
+	}
+	return 0
+}
+
+// moveWrapping moves the selection one item, and from the last item down to
+// the first, or from the first up to the last. The list keeps its index to
+// itself, so a move that leaves the choice as it was is one at the end.
+func moveWrapping(p *widget.Picker, step int) {
+	one, page := input.Key{Name: input.KeyDown}, input.Key{Name: input.KeyPageUp}
+	if step < 0 {
+		one, page = input.Key{Name: input.KeyUp}, input.Key{Name: input.KeyPageDown}
+	}
+	before := p.Choice()
+	p.Key(one)
+	if p.Choice() != before {
+		return
+	}
+	for range len(p.Items)/10 + 1 { // to the other end, ten items a page
+		p.Key(page)
+	}
 }
 
 // listKey turns Tab into Down and Shift+Tab into Up, for a list. A phone
