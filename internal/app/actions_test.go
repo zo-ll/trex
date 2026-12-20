@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/screen"
+	"github.com/zo-ll/tide/widget"
 )
 
 const readmePath = "../../README.md"
@@ -199,6 +201,49 @@ func TestMouseHelpMatchesBehavior(t *testing.T) {
 			a.handleMouse(input.Mouse{X: 2, Y: 2})
 			if got := events(*log); len(got) != 0 {
 				t.Fatalf("sent %v, want everything local", got)
+			}
+		},
+		{"Click on the status line", "Go to the window, the list of sessions or the news there"}: func(t *testing.T) {
+			a, log := mouseApp(t)
+			a.barSpots = nil
+			statusLine(a, 80)
+			s := a.barSpots[len(a.barSpots)-1]
+			a.handleMouse(input.Mouse{Press: true, X: s.from, Y: s.y})
+			if count(*log, "session.focus_window") != 1 {
+				t.Fatalf("sent %v, want session.focus_window", *log)
+			}
+		},
+		{"Wheel on the status line, also sideways", "Scroll the windows, when they do not fit"}: func(t *testing.T) {
+			a := barApp(12, "backend-services")
+			before := statusLine(a, 40)
+			a.handleMouse(input.Mouse{Press: true, WheelX: -1, X: 3, Y: 2})
+			if got := statusLine(a, 40); got == before {
+				t.Fatalf("no scroll: %q", got)
+			}
+		},
+		{"Click and wheel in a list", "Pick a line and move in the list; a click outside closes it"}: func(t *testing.T) {
+			a, _ := mouseApp(t)
+			pick := func(events ...input.Mouse) (choice string, closed bool) {
+				p := &widget.Picker{Items: []string{"one", "two", "three"}}
+				a.open(p, func(ok bool) {
+					if closed = true; ok {
+						choice = p.Choice()
+					}
+				})
+				p.Draw(screen.NewFrame(40, 20)) // the items are on the lines 9 to 11
+				for _, m := range events {
+					a.handleInput(input.Event{Kind: input.EventMouse, Mouse: m})
+				}
+				return
+			}
+			if got, closed := pick(input.Mouse{Press: true, X: 5, Y: 10}); got != "two" || !closed || a.modal != nil {
+				t.Fatalf("a click picked %q, closed %v", got, closed)
+			}
+			if got, closed := pick(input.Mouse{Press: true, X: 5, Y: 0}); got != "" || !closed {
+				t.Fatalf("a click outside picked %q, closed %v", got, closed)
+			}
+			if _, closed := pick(input.Mouse{Press: true, Wheel: 1, X: 5, Y: 10}); closed || a.modal.w.(*widget.Picker).Choice() != "two" {
+				t.Fatal("the wheel did not move the selection")
 			}
 		},
 		{"Left-button drag that trex keeps", "Select text; the release copies it"}: func(t *testing.T) {

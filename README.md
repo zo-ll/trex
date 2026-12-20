@@ -144,6 +144,9 @@ A terminal without the kitty keyboard protocol tells trex only the character, su
 | Click | Focus a pane |
 | Mouse in a program that asks for it (vim `mouse=a`, htop) | Goes to the program |
 | Wheel elsewhere, Shift+mouse, or a pane scrolled back | Local scrollback; trex keeps the mouse |
+| Click on the status line | Go to the window, the list of sessions or the news there |
+| Wheel on the status line, also sideways | Scroll the windows, when they do not fit |
+| Click and wheel in a list | Pick a line and move in the list; a click outside closes it |
 | Left-button drag that trex keeps | Select text; the release copies it |
 
 Actions that `init.lua` can bind:
@@ -382,6 +385,8 @@ the built-in ones, also a pane that a script gave its own colors.
 
 The status line shows the session in green, its windows, and the window that you are in
 in white. A click on a window goes there, and a click on the session lists all sessions.
+When the line does not fit, as on a phone, scroll it with the wheel or with a swipe in
+a terminal that sends one. It then shows whole names, until you go to another window.
 
 A window has the name of the program that runs in its focused pane, such
 as `vim`. A shell has the name of its folder, such as `trex`, but in your home folder

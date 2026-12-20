@@ -46,6 +46,8 @@ func (a *app) handleMouse(m input.Mouse) {
 	}
 
 	switch {
+	case (m.Wheel != 0 || m.WheelX != 0) && a.onBar(m.Y):
+		a.scrollBar(2*m.WheelX + 8*m.Wheel)
 	case m.Wheel != 0 || m.WheelX != 0:
 		if toProgram {
 			a.forwardMouse(pl, m)
@@ -252,5 +254,8 @@ var mouseHelp = [][2]string{
 	{"Click", "Focus a pane"},
 	{"Mouse in a program that asks for it (vim `mouse=a`, htop)", "Goes to the program"},
 	{"Wheel elsewhere, Shift+mouse, or a pane scrolled back", "Local scrollback; trex keeps the mouse"},
+	{"Click on the status line", "Go to the window, the list of sessions or the news there"},
+	{"Wheel on the status line, also sideways", "Scroll the windows, when they do not fit"},
+	{"Click and wheel in a list", "Pick a line and move in the list; a click outside closes it"},
 	{"Left-button drag that trex keeps", "Select text; the release copies it"},
 }

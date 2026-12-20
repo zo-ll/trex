@@ -50,7 +50,20 @@ func (a *app) modalKey(k input.Key) {
 			return
 		}
 	}
-	if done, ok := m.w.Key(k); done {
+	done, ok := m.w.Key(k)
+	a.modalStep(done, ok)
+}
+
+// modalMouse gives a mouse event to a list. The other dialogs take no mouse.
+func (a *app) modalMouse(m input.Mouse) {
+	if p := listOf(a.modal.w); p != nil {
+		a.modalStep(p.Mouse(m))
+	}
+}
+
+// modalStep closes the dialog after the key or the click that ended it.
+func (a *app) modalStep(done, ok bool) {
+	if m := a.modal; done {
 		a.modal = nil
 		m.done(ok)
 	}

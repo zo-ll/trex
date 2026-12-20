@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -65,8 +66,14 @@ func (a *app) drawStatus(f *screen.Frame) {
 	// What the line shows comes from these alone. When they are the same as
 	// for the last frame, so are its cells and the places that take a click.
 	b := &a.bar
+	b.drawnIn = a.view.ActiveWindowID
 	now := &b.now
 	now.head = barHead{cols: f.Cols, y: y, label: label, labelSGR: labelSGR, right: right, keep: mode != ""}
+	if b.scrolledIn != "" && b.scrolledIn == a.view.ActiveWindowID { // a window switch shows the new window again
+		now.head.scrolled, now.head.offset = true, b.offset
+	} else {
+		b.scrolledIn = ""
+	}
 	now.windows, now.marks = now.windows[:0], now.marks[:0]
 	for i := range a.view.Windows {
 		w := &a.view.Windows[i]
@@ -113,6 +120,13 @@ type statusBar struct {
 	drawn     bool          // last, row and spots are valid
 	row       []screen.Cell // the cells of the line
 	spots     []barSpot
+
+	// scrolledIn is the window that was active when the user scrolled the
+	// line by offset columns, or "". width is that of the full line, room is the
+	// part of it that shows, and start is where the part of the last draw began.
+	// These are for drawnIn, the active window of the last draw.
+	scrolledIn, drawnIn        string
+	offset, width, room, start int
 }
 
 // barState is all that the status line shows.
@@ -129,6 +143,8 @@ type barHead struct {
 	cols, y                int
 	label, labelSGR, right string
 	keep                   bool
+	scrolled               bool
+	offset                 int
 }
 
 // barWindow is a window as the status line shows it, with its next marks
@@ -185,6 +201,11 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, st *barState)
 	keep := st.head.keep
 	if limit > 0 && limit == f.Cols {
 		limit-- // as the space before the label
+	}
+	a.measureBar(limit, label, st)
+	if st.head.scrolled {
+		a.drawScrolled(f, y, limit, label, st)
+		return
 	}
 	labelWidth := text.DisplayWidth(label.text)
 	fits := func(withLabel, news bool, longest int) bool {
@@ -248,6 +269,14 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, st *barState)
 		left[0][0].text = left[0][0].text[1:]
 		left[0][0].fixed--
 	}
+	// A scroll starts at the first window that shows.
+	if b := &a.bar; keep || !withLabel {
+		skipped := len(st.windows) - (len(left) - from)
+		b.start = a.windowsWidth(&barState{windows: st.windows[:skipped], marks: st.marks}, math.MaxInt)
+		if !keep {
+			b.start += labelWidth
+		}
+	}
 	x := 0
 	for _, ps := range left {
 		// A window and its marks fit as one: the name is cut first, so a whole
@@ -263,6 +292,93 @@ func (a *app) drawLine(f *screen.Frame, y, limit int, label piece, st *barState)
 		}
 		x = a.drawPieces(f, x, y, limit, ps)
 	}
+}
+
+// measureBar sets the width of the full line, with whole names, and the room
+// for it. The name of a mode does not scroll.
+func (a *app) measureBar(limit int, label piece, st *barState) {
+	b := &a.bar
+	w := text.DisplayWidth(label.text)
+	b.width, b.room, b.start = a.windowsWidth(st, math.MaxInt)+a.newsWidth(true), limit, 0
+	if st.head.keep {
+		b.room -= w
+	} else {
+		b.width += w
+	}
+}
+
+// drawScrolled draws the part of the full line that the user scrolled to: the
+// label, the windows with whole names, and the news. An arrow at an end tells
+// that there is more, and a click on it scrolls there.
+func (a *app) drawScrolled(f *screen.Frame, y, limit int, label piece, st *barState) {
+	b := &a.bar
+	x0 := 0
+	if st.head.keep {
+		x0 = a.drawPieces(f, 0, y, limit, []piece{label})
+	}
+	if b.room < 1 || b.width < 1 {
+		return
+	}
+	before := len(a.barSpots)
+	line := screen.NewFrame(b.width, 1)
+	for x := range line.Cells {
+		line.Cells[x] = screen.Cell{SGR: quietText}
+	}
+	x := 0
+	if !st.head.keep {
+		x = a.drawPieces(line, x, 0, b.width, []piece{label})
+	}
+	for _, ps := range append(a.windowPieces(st, math.MaxInt), a.newsPieces(true)) {
+		x = a.drawPieces(line, x, 0, b.width, ps)
+	}
+	b.start = min(max(st.head.offset, 0), max(b.width-b.room, 0))
+	n := min(b.room, b.width-b.start)
+	part := f.Cells[y*f.Cols+x0:][:n]
+	copy(part, line.Cells[b.start:])
+	if part[0].Cont { // half of a wide character
+		part[0] = screen.Cell{SGR: quietText}
+	}
+	more := b.start+n < b.width
+	if more && line.Cells[b.start+n].Cont {
+		part[n-1] = screen.Cell{SGR: quietText}
+	}
+	moved := slices.Clone(a.barSpots[before:])
+	spots := a.barSpots[:before]
+	from, to := 0, n // without the arrows, which hide what is under them
+	if b.start > 0 {
+		f.Text(x0, y, "‹", brightText)
+		spots = append(spots, barSpot{x0, x0 + 1, y, func() { a.scrollBar(-max(b.room/2, 1)) }})
+		from = 1
+	}
+	if more {
+		f.Text(x0+n-1, y, "›", brightText)
+		spots = append(spots, barSpot{x0 + n - 1, x0 + n, y, func() { a.scrollBar(max(b.room/2, 1)) }})
+		to = n - 1
+	}
+	for _, s := range moved {
+		s.from, s.to, s.y = max(s.from-b.start, from)+x0, min(s.to-b.start, to)+x0, y
+		if s.from < s.to {
+			spots = append(spots, s)
+		}
+	}
+	a.barSpots = spots
+}
+
+// onBar reports whether row y is the status line.
+func (a *app) onBar(y int) bool { return len(a.barSpots) > 0 && a.barSpots[0].y == y }
+
+// scrollBar scrolls the status line by some columns, if it does not fit. It
+// stays there until the user goes to another window.
+func (a *app) scrollBar(columns int) {
+	b := &a.bar
+	// After a window switch, the next draw shows the new window first.
+	if b.width <= b.room || b.drawnIn != a.view.ActiveWindowID {
+		return
+	}
+	b.scrolledIn = a.view.ActiveWindowID
+	b.offset = min(max(b.start+columns, 0), b.width-b.room)
+	b.start = b.offset // more events can come before the next draw
+	a.dirty = true
 }
 
 // groupsWidth is piecesWidth of all pieces of groups.

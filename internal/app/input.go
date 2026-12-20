@@ -21,12 +21,14 @@ func (a *app) handleInput(ev input.Event) {
 	if isUse(ev) {
 		a.takeBack()
 	}
-	if a.modal != nil { // it takes the keys; new gestures and pastes wait
+	if a.modal != nil { // it takes the keys and the mouse; pastes wait
 		switch m := ev.Mouse; {
 		case ev.Kind == input.EventKey:
 			a.modalKey(ev.Key)
 		case ev.Kind == input.EventMouse && a.held[m.Button].program && (m.Motion || !m.Press) && m.Wheel == 0 && m.WheelX == 0:
 			a.handleMouse(m) // a program still gets the drag and release of its press
+		case ev.Kind == input.EventMouse:
+			a.modalMouse(m)
 		}
 		return
 	}
