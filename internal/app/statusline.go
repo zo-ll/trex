@@ -66,6 +66,7 @@ func (a *app) drawStatus(f *screen.Frame) {
 	// What the line shows comes from these alone. When they are the same as
 	// for the last frame, so are its cells and the places that take a click.
 	b := &a.bar
+	b.drawnIn = a.view.ActiveWindowID
 	now := &b.now
 	now.head = barHead{cols: f.Cols, y: y, label: label, labelSGR: labelSGR, right: right, keep: mode != ""}
 	if b.scrolledIn != "" && b.scrolledIn == a.view.ActiveWindowID { // a window switch shows the new window again
@@ -123,7 +124,8 @@ type statusBar struct {
 	// scrolledIn is the window that was active when the user scrolled the
 	// line by offset columns, or "". width is that of the full line, room is the
 	// part of it that shows, and start is where the part of the last draw began.
-	scrolledIn                 string
+	// These are for drawnIn, the active window of the last draw.
+	scrolledIn, drawnIn        string
 	offset, width, room, start int
 }
 
@@ -307,7 +309,7 @@ func (a *app) measureBar(limit int, label piece, st *barState) {
 
 // drawScrolled draws the part of the full line that the user scrolled to: the
 // label, the windows with whole names, and the news. An arrow at an end tells
-// that there is more.
+// that there is more, and a click on it scrolls there.
 func (a *app) drawScrolled(f *screen.Frame, y, limit int, label piece, st *barState) {
 	b := &a.bar
 	x0 := 0
@@ -340,15 +342,21 @@ func (a *app) drawScrolled(f *screen.Frame, y, limit int, label piece, st *barSt
 	if more && line.Cells[b.start+n].Cont {
 		part[n-1] = screen.Cell{SGR: quietText}
 	}
+	moved := slices.Clone(a.barSpots[before:])
+	spots := a.barSpots[:before]
+	from, to := 0, n // without the arrows, which hide what is under them
 	if b.start > 0 {
 		f.Text(x0, y, "‹", brightText)
+		spots = append(spots, barSpot{x0, x0 + 1, y, func() { a.scrollBar(-max(b.room/2, 1)) }})
+		from = 1
 	}
 	if more {
 		f.Text(x0+n-1, y, "›", brightText)
+		spots = append(spots, barSpot{x0 + n - 1, x0 + n, y, func() { a.scrollBar(max(b.room/2, 1)) }})
+		to = n - 1
 	}
-	spots := a.barSpots[:before]
-	for _, s := range a.barSpots[before:] {
-		s.from, s.to, s.y = max(s.from-b.start, 0)+x0, min(s.to-b.start, n)+x0, y
+	for _, s := range moved {
+		s.from, s.to, s.y = max(s.from-b.start, from)+x0, min(s.to-b.start, to)+x0, y
 		if s.from < s.to {
 			spots = append(spots, s)
 		}
@@ -363,7 +371,8 @@ func (a *app) onBar(y int) bool { return len(a.barSpots) > 0 && a.barSpots[0].y 
 // stays there until the user goes to another window.
 func (a *app) scrollBar(columns int) {
 	b := &a.bar
-	if b.width <= b.room {
+	// After a window switch, the next draw shows the new window first.
+	if b.width <= b.room || b.drawnIn != a.view.ActiveWindowID {
 		return
 	}
 	b.scrolledIn = a.view.ActiveWindowID

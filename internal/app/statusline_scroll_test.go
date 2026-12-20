@@ -45,7 +45,21 @@ func TestScrollStatusLine(t *testing.T) {
 	if !a.clickBar(strings.Index(line, "first"), 2) || went != a.view.Windows[0].WindowID {
 		t.Fatalf("a click on the first window went to %q", went)
 	}
-	a.view.ActiveWindowID = a.view.Windows[11].WindowID
+	// The arrow hides a window: a click on it scrolls, and goes to no window.
+	went = ""
+	if !a.clickBar(len([]rune(strings.TrimRight(line, " ")))-1, 2) || went != "" {
+		t.Fatalf("a click on the right arrow went to %q", went)
+	}
+	if line = statusLine(a, cols); !strings.HasPrefix(line, "‹") || strings.Contains(line, "first") {
+		t.Fatalf("after a click on the right arrow: %q", line)
+	}
+	if !a.clickBar(0, 2) || went != "" {
+		t.Fatalf("a click on the left arrow went to %q", went)
+	}
+	if line = statusLine(a, cols); !strings.HasPrefix(line, " bench  1 first") {
+		t.Fatalf("after a click on the left arrow: %q", line)
+	}
+
 	for range 100 {
 		wheel(1)
 	}
@@ -54,6 +68,7 @@ func TestScrollStatusLine(t *testing.T) {
 	}
 
 	a.view.ActiveWindowID = a.view.Windows[0].WindowID
+	wheel(-1) // before the next draw: it must not keep the scroll
 	fresh := barApp(12, "shell")
 	fresh.view = a.view
 	if got, want := statusLine(a, cols), statusLine(fresh, cols); got != want {
