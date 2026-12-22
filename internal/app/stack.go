@@ -89,10 +89,13 @@ func (a *app) followStacks(old *rexapi.View) {
 		tiled := w.Tiled()
 		blocks := layout.Blocks(tiled)
 		var gained, lost []string
+		newWindow := false
 		if old != nil && old.SessionID == a.view.SessionID {
 			if was := old.Window(w.WindowID); was != nil {
 				gained = layout.Missing(layout.Missing(w.Blocks(), was.Blocks()), back)
 				lost = layout.Missing(layout.Blocks(was.Tiled()), blocks)
+			} else {
+				newWindow = true
 			}
 		}
 		st := a.stacks[w.WindowID]
@@ -110,6 +113,19 @@ func (a *app) followStacks(old *rexapi.View) {
 			} else {
 				a.manualSplits[w.WindowID] = n
 			}
+		}
+		if !ownManual && a.manualSplitLoose > 0 && w.WindowID == a.view.ActiveWindowID {
+			n := len(gained)
+			if newWindow && len(blocks) > 1 {
+				n = len(blocks) - 1
+			}
+			if n > 0 {
+				ownManual = true
+				a.manualSplitLoose = max(0, a.manualSplitLoose-n)
+			}
+		}
+		if ownManual {
+			a.stacks[w.WindowID] = &stack{manual: true}
 		}
 		if !added && !ownManual && len(gained) > 0 && len(blocks) > 1 && a.mayArrange(w.Owner(blocks[0])) {
 			if lay, size := a.configuredSplit(); lay != "" {

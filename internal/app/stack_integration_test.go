@@ -489,6 +489,45 @@ func TestConfiguredSplitLayoutManualSplitOtherWindow(t *testing.T) {
 	}
 }
 
+// A manual split after a pending window focus goes to the new window, not the
+// old one.
+func TestConfiguredSplitLayoutPendingFocus(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.newWindow()
+	s.focus(0) // window 1 is active again
+	s.a.focusWindow(map[string]any{"number": 2.0})
+	s.a.splitPane(map[string]any{"layout": "vertical", "size": 50.0})
+	s.settle()
+	if sp := s.a.view.Windows[1].Tiled().Split; sp == nil || sp.Direction != layout.Stacked || math.Abs(sp.Ratio-.5) > 1e-6 {
+		t.Fatalf("manual split window: layout %+v", s.a.view.Windows[1].Tiled())
+	}
+	s.split(s.panes(0)[0], layout.Stacked, .5)
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.SideBySide || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("first window after external split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+}
+
+// A manual split after a pending new window goes to the new window, not the
+// old one.
+func TestConfiguredSplitLayoutPendingNewWindow(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.a.send("session.new_window", map[string]any{"layout": s.pane})
+	s.a.splitPane(map[string]any{"layout": "vertical", "size": 50.0})
+	s.settle()
+	if len(s.a.view.Windows) != 2 {
+		t.Fatalf("%d windows, want 2", len(s.a.view.Windows))
+	}
+	if sp := s.a.view.Windows[1].Tiled().Split; sp == nil || sp.Direction != layout.Stacked || math.Abs(sp.Ratio-.5) > 1e-6 {
+		t.Fatalf("new window: layout %+v", s.a.view.Windows[1].Tiled())
+	}
+	s.split(s.panes(0)[0], layout.Stacked, .5)
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.SideBySide || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("first window after external split: dir=%v ratio=%v layout=%+v", sp.Direction, sp.Ratio, s.a.view.Windows[0].Tiled())
+	}
+}
+
 // Closing and undoing a pane in a configured vertical window keeps the vertical
 // layout instead of converting it to master-stack.
 func TestConfiguredVerticalCloseAndUndo(t *testing.T) {

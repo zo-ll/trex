@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -120,15 +121,16 @@ type app struct {
 	host      string            // the machine that trex runs on, if the user is remote
 	// inPane: trex runs in a pane of its server, so the notifications of that
 	// pane come from trex. See findInPane.
-	inPane       bool
-	closed       []*closedPane  // for an undo, the last one at the end
-	returning    bool           // a pane came back, and waits for a current view
-	splitting    int            // panes of newPane that are not in the view yet
-	manualSplits map[string]int // panes of splitPane with another layout not in the view yet, by window
-	changing     int            // requests that change the view, without an answer
-	changed      int64          // the highest revision in their answers
-	steps        []paneStep     // they wait for a current view
-	focuses      int            // requests that can change the focus
+	inPane           bool
+	closed           []*closedPane  // for an undo, the last one at the end
+	returning        bool           // a pane came back, and waits for a current view
+	splitting        int            // panes of newPane that are not in the view yet
+	manualSplits     map[string]int // panes of splitPane with another layout not in the view yet, by window
+	manualSplitLoose int            // panes of splitPane with another layout and no known window yet
+	changing         int            // requests that change the view, without an answer
+	changed          int64          // the highest revision in their answers
+	steps            []paneStep     // they wait for a current view
+	focuses          int            // requests that can change the focus
 	// nextWindow is the active window after all requests so far, or "" if trex
 	// does not know it yet.
 	nextWindow string
@@ -163,10 +165,15 @@ func (a *app) send(method string, payload map[string]any) {
 		if !keepsFocus[method] && !same {
 			a.focuses++
 		}
-		if method == "session.focus_window" {
+		switch method {
+		case "session.focus_window":
 			a.nextWindow = id
-		} else if changesWindow[method] {
-			a.nextWindow = ""
+		case "session.focus_next_window", "session.focus_previous_window":
+			a.nextWindow = a.adjacentWindow(method == "session.focus_next_window")
+		default:
+			if changesWindow[method] {
+				a.nextWindow = ""
+			}
 		}
 	}
 	if a.sendHook != nil {
@@ -178,6 +185,26 @@ func (a *app) send(method string, payload map[string]any) {
 		return
 	}
 	a.c.Send(a.ctx, method, payload)
+}
+
+// adjacentWindow returns the window after or before the pending active window.
+func (a *app) adjacentWindow(next bool) string {
+	if len(a.view.Windows) == 0 {
+		return ""
+	}
+	cur := a.nextWindow
+	if cur == "" {
+		cur = a.view.ActiveWindowID
+	}
+	i := slices.IndexFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == cur })
+	if i < 0 {
+		i = 0
+	} else if next {
+		i = (i + 1) % len(a.view.Windows)
+	} else {
+		i = (i - 1 + len(a.view.Windows)) % len(a.view.Windows)
+	}
+	return a.view.Windows[i].WindowID
 }
 
 func (a *app) hostSize() term.Size {

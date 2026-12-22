@@ -231,6 +231,7 @@ func (a *app) showSession(sid string, v *rexapi.View) string {
 	a.sid = sid
 	a.splitting, a.changed = 0, 0 // revisions belong to one session
 	clear(a.manualSplits)
+	a.manualSplitLoose = 0
 	a.actedAt = time.Now()
 	a.applyView(v)
 	if a.viewIsOld() {

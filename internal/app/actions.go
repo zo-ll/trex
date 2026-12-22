@@ -94,14 +94,22 @@ func (a *app) splitPane(args map[string]any) {
 	if !ok || size <= 0 || size >= 100 {
 		size = 50
 	}
-	if w := a.view.Active(); w != nil {
-		if a.viewIsCurrent() {
-			a.stacks[w.WindowID] = &stack{manual: true}
+	target := ""
+	if a.viewIsCurrent() {
+		if w := a.view.Active(); w != nil {
+			target = w.WindowID
+			a.stacks[target] = &stack{manual: true}
 		}
+	} else {
+		target = a.nextWindow
+	}
+	if target == "" {
+		a.manualSplitLoose++
+	} else {
 		if a.manualSplits == nil {
 			a.manualSplits = map[string]int{}
 		}
-		a.manualSplits[w.WindowID]++
+		a.manualSplits[target]++
 	}
 	a.send("session.new_split", map[string]any{
 		"direction": lay, "side": "after", "ratio": (100 - size) / 100,
