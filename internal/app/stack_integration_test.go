@@ -428,6 +428,70 @@ func TestNoConfiguredSplitLayoutLeavesOtherClient(t *testing.T) {
 	}
 }
 
+// A direction in the binding is not a layout. Another client's split keeps its
+// layout.
+func TestDirectionOnlyBindingDoesNotChangeOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"direction": "right"}}}
+	s.split(s.panes(0)[0], layout.Stacked, .5)
+	sp := s.a.view.Windows[0].Tiled().Split
+	if sp == nil || sp.Direction != layout.Stacked {
+		t.Fatalf("after another client split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+}
+
+// The configured layout still applies after trex itself made a manual split in
+// the window.
+func TestConfiguredSplitLayoutAfterManualSplit(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.a.splitPane(map[string]any{"layout": "horizontal", "size": 30.0})
+	s.settle()
+	first, focused := s.panes(0)[0], s.a.view.Windows[0].FocusedBlockID
+	s.split(focused, layout.Stacked, .5)
+	blocks := layout.Blocks(s.a.view.Windows[0].Tiled())
+	var fresh string
+	for _, id := range blocks {
+		if id != first && id != focused {
+			fresh = id
+		}
+	}
+	leaves := s.a.view.Windows[0].Tiled().Leaves()
+	pos := map[string][4]float64{}
+	for _, lf := range leaves {
+		pos[lf.BlockID] = lf.Rect
+	}
+	if fresh == "" || pos[fresh][0] <= pos[focused][0] || pos[fresh][1] != pos[focused][1] {
+		t.Fatalf("after another client split: panes %v at %v", blocks, pos)
+	}
+}
+
+// Closing and undoing a pane in a configured vertical window keeps the vertical
+// layout instead of converting it to master-stack.
+func TestConfiguredVerticalCloseAndUndo(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "vertical", "size": 30.0}}}
+	first := s.panes(0)[0]
+	s.split(first, layout.SideBySide, .5)
+	s.split(s.panes(0)[1], layout.SideBySide, .5)
+	before := s.panes(0)
+	last := before[len(before)-1]
+	s.a.view.Windows[0].FocusedBlockID = last
+	s.a.closePane()
+	s.settle()
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.Stacked {
+		t.Fatalf("after close: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+	s.a.send("client.undo_close", map[string]any{})
+	s.settle()
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.Stacked {
+		t.Fatalf("after undo: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+	if got := s.panes(0); !slices.Equal(got, before) {
+		t.Fatalf("after undo: panes %v, want %v", got, before)
+	}
+}
+
 // A pane that the user closed comes back to its place in the stack, also if trex
 // arranged the window again after the close.
 func TestUndoClosePane(t *testing.T) {

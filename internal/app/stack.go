@@ -101,7 +101,11 @@ func (a *app) followStacks(old *rexapi.View) {
 			a.splitting = max(0, a.splitting-len(gained))
 			added = len(layout.Missing(gained, blocks)) == 0 // not beside a floating pane
 		}
-		if !added && len(gained) > 0 && len(blocks) > 1 && (st == nil || !st.manual) && a.mayArrange(w.Owner(blocks[0])) {
+		ownManual := a.manualSplits > 0 && len(gained) > 0
+		if ownManual {
+			a.manualSplits = max(0, a.manualSplits-len(gained))
+		}
+		if !added && !ownManual && len(gained) > 0 && len(blocks) > 1 && a.mayArrange(w.Owner(blocks[0])) {
 			if lay, size := a.configuredSplit(); lay != "" {
 				var fresh []string
 				for _, id := range gained {
@@ -110,7 +114,13 @@ func (a *app) followStacks(old *rexapi.View) {
 					}
 				}
 				if len(fresh) > 0 {
-					a.expectChange(w.WindowID)
+					if lay == masterStack {
+						a.expectChange(w.WindowID)
+					} else {
+						// A configured horizontal or vertical layout is not a
+						// master-stack: closing a pane must not repair it.
+						a.stacks[w.WindowID] = &stack{manual: true}
+					}
 					a.applySplitLayout(w, old, fresh, lay, size)
 					continue
 				}
@@ -148,9 +158,9 @@ func (a *app) followStacks(old *rexapi.View) {
 }
 
 // configuredSplit returns the layout and size that the keymap gives to
-// pane.split, when a binding names a layout. A binding with no layout and no
-// direction defines no layout. Then a pane added by another client keeps its
-// layout, as before.
+// pane.split, when a binding names a layout. A binding with no layout defines
+// no layout, also when it has a direction. Then a pane added by another client
+// keeps its layout, as before.
 func (a *app) configuredSplit() (string, float64) {
 	for _, b := range a.bindings {
 		if b.Action != "pane.split" {
@@ -158,14 +168,7 @@ func (a *app) configuredSplit() (string, float64) {
 		}
 		lay, _ := b.Args["layout"].(string)
 		if lay == "" {
-			switch b.Args["direction"] {
-			case "right":
-				lay = layout.SideBySide
-			case "down":
-				lay = layout.Stacked
-			default:
-				continue
-			}
+			continue
 		}
 		switch lay {
 		case masterStack, layout.SideBySide, layout.Stacked:
