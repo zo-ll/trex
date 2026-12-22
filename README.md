@@ -201,9 +201,13 @@ Actions that `init.lua` can bind:
 - `vertical`: the focused pane is split, with the new pane below it.
 
 ```lua
-rex.bind("alt+q>p>n", "pane.split")
+rex.bind("alt+q>p>n", "pane.split", { layout = "master-stack" })
 rex.bind("alt+q>p>v", "pane.split", { layout = "vertical", size = 30 })
 ```
+
+When a `pane.split` binding gives a layout, trex also puts a pane added by
+another client, such as `rex split`, in that layout. Without a layout in a
+`pane.split` binding, trex leaves the layout of another client alone.
 
 `pane.resize` moves a border of the focused pane. The master keeps the width that
 you give it when panes come and go.

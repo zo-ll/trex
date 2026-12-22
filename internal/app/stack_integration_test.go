@@ -387,6 +387,47 @@ func TestMasterStackOnServer(t *testing.T) {
 	check("from another layout", 5, top)
 }
 
+// When the keymap gives pane.split a layout, trex puts a pane added by
+// another client in that layout.
+func TestConfiguredSplitLayoutOnOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "master-stack"}}}
+	first := s.panes(0)[0]
+	s.split(first, layout.Stacked, .5)
+	if got := s.panes(0); len(got) != 2 || got[0] != first || !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) {
+		t.Fatalf("after another client split: panes %v, layout %+v", got, s.a.view.Windows[0].Tiled())
+	}
+	s.split(s.panes(0)[1], layout.SideBySide, .5)
+	if got := s.panes(0); len(got) != 3 || got[0] != first || !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) {
+		t.Fatalf("after another client split: panes %v, layout %+v", got, s.a.view.Windows[0].Tiled())
+	}
+}
+
+// A horizontal or vertical layout in the keymap puts the new pane beside the
+// old focus with that layout and size.
+func TestConfiguredSplitLayoutSizeOnOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "vertical", "size": 30.0}}}
+	first := s.panes(0)[0]
+	s.split(first, layout.SideBySide, .5)
+	sp := s.a.view.Windows[0].Tiled().Split
+	if sp == nil || sp.Direction != layout.Stacked || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("after another client split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+}
+
+// Without a layout in a pane.split binding, another client's split keeps its
+// layout.
+func TestNoConfiguredSplitLayoutLeavesOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split"}}
+	s.split(s.panes(0)[0], layout.Stacked, .5)
+	sp := s.a.view.Windows[0].Tiled().Split
+	if sp == nil || sp.Direction != layout.Stacked {
+		t.Fatalf("after another client split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+}
+
 // A pane that the user closed comes back to its place in the stack, also if trex
 // arranged the window again after the close.
 func TestUndoClosePane(t *testing.T) {
