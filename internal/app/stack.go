@@ -89,10 +89,13 @@ func (a *app) followStacks(old *rexapi.View) {
 		tiled := w.Tiled()
 		blocks := layout.Blocks(tiled)
 		var gained, lost []string
+		newWindow := false
 		if old != nil && old.SessionID == a.view.SessionID {
 			if was := old.Window(w.WindowID); was != nil {
 				gained = layout.Missing(layout.Missing(w.Blocks(), was.Blocks()), back)
 				lost = layout.Missing(layout.Blocks(was.Tiled()), blocks)
+			} else {
+				newWindow = true
 			}
 		}
 		st := a.stacks[w.WindowID]
@@ -100,6 +103,50 @@ func (a *app) followStacks(old *rexapi.View) {
 		if added {
 			a.splitting = max(0, a.splitting-len(gained))
 			added = len(layout.Missing(gained, blocks)) == 0 // not beside a floating pane
+		}
+		ownManual := false
+		if n := a.manualSplits[w.WindowID]; n > 0 && len(gained) > 0 {
+			ownManual = n >= len(gained)
+			n = max(0, n-len(gained))
+			if n == 0 {
+				delete(a.manualSplits, w.WindowID)
+			} else {
+				a.manualSplits[w.WindowID] = n
+			}
+		}
+		if !ownManual && a.manualSplitLoose > 0 && w.WindowID == a.view.ActiveWindowID {
+			n := len(gained)
+			if newWindow && len(blocks) > 1 {
+				n = len(blocks) - 1
+			}
+			if n > 0 {
+				ownManual = true
+				a.manualSplitLoose = max(0, a.manualSplitLoose-n)
+			}
+		}
+		if ownManual {
+			a.stacks[w.WindowID] = &stack{manual: true}
+		}
+		if !added && !ownManual && len(gained) > 0 && len(blocks) > 1 && a.mayArrange(w.Owner(blocks[0])) {
+			if lay, size := a.configuredSplit(); lay != "" {
+				var fresh []string
+				for _, id := range gained {
+					if slices.Contains(blocks, id) {
+						fresh = append(fresh, id)
+					}
+				}
+				if len(fresh) > 0 {
+					if lay == masterStack {
+						a.expectChange(w.WindowID)
+					} else {
+						// A configured horizontal or vertical layout is not a
+						// master-stack: closing a pane must not repair it.
+						a.stacks[w.WindowID] = &stack{manual: true}
+					}
+					a.applySplitLayout(w, old, fresh, lay, size)
+					continue
+				}
+			}
 		}
 		switch {
 		case added:
@@ -129,6 +176,72 @@ func (a *app) followStacks(old *rexapi.View) {
 		case st != nil && !st.resized && len(blocks) > 1 && time.Now().After(st.until):
 			delete(a.stacks, w.WindowID) // someone chose another layout
 		}
+	}
+}
+
+// configuredSplit returns the layout and size that the keymap gives to
+// pane.split, when a binding names a layout. A binding with no layout defines
+// no layout, also when it has a direction. Then a pane added by another client
+// keeps its layout, as before.
+func (a *app) configuredSplit() (string, float64) {
+	for _, b := range a.bindings {
+		if b.Action != "pane.split" {
+			continue
+		}
+		lay, _ := b.Args["layout"].(string)
+		if lay == "" {
+			continue
+		}
+		switch lay {
+		case masterStack, layout.SideBySide, layout.Stacked:
+		default:
+			continue
+		}
+		size := 50.0
+		if v, ok := b.Args["size"].(float64); ok && v > 0 && v < 100 {
+			size = v
+		}
+		return lay, size
+	}
+	return "", 0
+}
+
+// applySplitLayout puts the new panes of window w in the layout that the
+// config gives to pane.split. The anchor of a side-by-side or stacked split is
+// the block that had the focus before the other client split it.
+func (a *app) applySplitLayout(w *rexapi.Window, old *rexapi.View, fresh []string, lay string, size float64) {
+	if lay == masterStack {
+		a.repairStack(w, fresh)
+		return
+	}
+	blocks := layout.Blocks(w.Tiled())
+	anchor := ""
+	if old != nil {
+		if was := old.Window(w.WindowID); was != nil && slices.Contains(blocks, was.FocusedBlockID) {
+			anchor = was.FocusedBlockID
+		}
+	}
+	if anchor == "" || slices.Contains(fresh, anchor) {
+		for _, id := range blocks {
+			if !slices.Contains(fresh, id) {
+				anchor = id
+				break
+			}
+		}
+	}
+	if anchor == "" {
+		anchor = blocks[0]
+	}
+	ratio := (100 - size) / 100
+	for _, id := range fresh {
+		if id == anchor {
+			continue
+		}
+		a.send("session.move_block", map[string]any{
+			"block_id": id, "anchor_block_id": anchor,
+			"direction": lay, "side": "after", "ratio": ratio,
+		})
+		anchor = id
 	}
 }
 

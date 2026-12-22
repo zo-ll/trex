@@ -387,6 +387,207 @@ func TestMasterStackOnServer(t *testing.T) {
 	check("from another layout", 5, top)
 }
 
+// When the keymap gives pane.split a layout, trex puts a pane added by
+// another client in that layout.
+func TestConfiguredSplitLayoutOnOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "master-stack"}}}
+	first := s.panes(0)[0]
+	s.split(first, layout.Stacked, .5)
+	if got := s.panes(0); len(got) != 2 || got[0] != first || !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) {
+		t.Fatalf("after another client split: panes %v, layout %+v", got, s.a.view.Windows[0].Tiled())
+	}
+	s.split(s.panes(0)[1], layout.SideBySide, .5)
+	if got := s.panes(0); len(got) != 3 || got[0] != first || !layout.IsExact(s.a.view.Windows[0].Tiled(), .5) {
+		t.Fatalf("after another client split: panes %v, layout %+v", got, s.a.view.Windows[0].Tiled())
+	}
+}
+
+// A horizontal or vertical layout in the keymap puts the new pane beside the
+// old focus with that layout and size.
+func TestConfiguredSplitLayoutSizeOnOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "vertical", "size": 30.0}}}
+	first := s.panes(0)[0]
+	s.split(first, layout.SideBySide, .5)
+	sp := s.a.view.Windows[0].Tiled().Split
+	if sp == nil || sp.Direction != layout.Stacked || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("after another client split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+}
+
+// Without a layout in a pane.split binding, another client's split keeps its
+// layout.
+func TestNoConfiguredSplitLayoutLeavesOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split"}}
+	s.split(s.panes(0)[0], layout.Stacked, .5)
+	sp := s.a.view.Windows[0].Tiled().Split
+	if sp == nil || sp.Direction != layout.Stacked {
+		t.Fatalf("after another client split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+}
+
+// A direction in the binding is not a layout. Another client's split keeps its
+// layout.
+func TestDirectionOnlyBindingDoesNotChangeOtherClient(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"direction": "right"}}}
+	s.split(s.panes(0)[0], layout.Stacked, .5)
+	sp := s.a.view.Windows[0].Tiled().Split
+	if sp == nil || sp.Direction != layout.Stacked {
+		t.Fatalf("after another client split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+}
+
+// The configured layout still applies after trex itself made a manual split in
+// the window.
+func TestConfiguredSplitLayoutAfterManualSplit(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.a.splitPane(map[string]any{"layout": "horizontal", "size": 30.0})
+	s.settle()
+	first, focused := s.panes(0)[0], s.a.view.Windows[0].FocusedBlockID
+	s.split(focused, layout.Stacked, .5)
+	blocks := layout.Blocks(s.a.view.Windows[0].Tiled())
+	var fresh string
+	for _, id := range blocks {
+		if id != first && id != focused {
+			fresh = id
+		}
+	}
+	leaves := s.a.view.Windows[0].Tiled().Leaves()
+	pos := map[string][4]float64{}
+	for _, lf := range leaves {
+		pos[lf.BlockID] = lf.Rect
+	}
+	if fresh == "" || pos[fresh][0] <= pos[focused][0] || pos[fresh][1] != pos[focused][1] {
+		t.Fatalf("after another client split: panes %v at %v", blocks, pos)
+	}
+}
+
+// A manual split in one window does not suppress the configured layout for
+// another client's split in another window.
+func TestConfiguredSplitLayoutManualSplitOtherWindow(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.newWindow()
+	first := s.panes(0)[0]
+	manualWin := s.a.view.ActiveWindowID
+	s.a.splitPane(map[string]any{"layout": "vertical", "size": 50.0})
+	s.call("session.new_split", map[string]any{"anchor_id": first, "direction": layout.Stacked, "side": "after", "ratio": .5, "layout": s.pane, "focus": true})
+	s.settle()
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.SideBySide || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("other window after external split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+	for i := range s.a.view.Windows {
+		if s.a.view.Windows[i].WindowID == manualWin {
+			if sp := s.a.view.Windows[i].Tiled().Split; sp == nil || sp.Direction != layout.Stacked {
+				t.Fatalf("manual split window: layout %+v", s.a.view.Windows[i].Tiled())
+			}
+		}
+	}
+}
+
+// A manual split after a pending window focus goes to the new window, not the
+// old one.
+func TestConfiguredSplitLayoutPendingFocus(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.newWindow()
+	s.focus(0) // window 1 is active again
+	s.a.focusWindow(map[string]any{"number": 2.0})
+	s.a.splitPane(map[string]any{"layout": "vertical", "size": 50.0})
+	s.settle()
+	if sp := s.a.view.Windows[1].Tiled().Split; sp == nil || sp.Direction != layout.Stacked || math.Abs(sp.Ratio-.5) > 1e-6 {
+		t.Fatalf("manual split window: layout %+v", s.a.view.Windows[1].Tiled())
+	}
+	s.split(s.panes(0)[0], layout.Stacked, .5)
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.SideBySide || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("first window after external split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+}
+
+// A manual split after a pending new window goes to the new window, not the
+// old one.
+func TestConfiguredSplitLayoutPendingNewWindow(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.a.send("session.new_window", map[string]any{"layout": s.pane})
+	s.a.splitPane(map[string]any{"layout": "vertical", "size": 50.0})
+	s.settle()
+	if len(s.a.view.Windows) != 2 {
+		t.Fatalf("%d windows, want 2", len(s.a.view.Windows))
+	}
+	if sp := s.a.view.Windows[1].Tiled().Split; sp == nil || sp.Direction != layout.Stacked || math.Abs(sp.Ratio-.5) > 1e-6 {
+		t.Fatalf("new window: layout %+v", s.a.view.Windows[1].Tiled())
+	}
+	s.split(s.panes(0)[0], layout.Stacked, .5)
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.SideBySide || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("first window after external split: dir=%v ratio=%v layout=%+v", sp.Direction, sp.Ratio, s.a.view.Windows[0].Tiled())
+	}
+}
+
+// A tab switch after a pending new window does not predict a window from the
+// old list.
+func TestConfiguredSplitLayoutNewWindowThenTabNext(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.newWindow()
+	s.focus(0)
+	s.a.send("session.new_window", map[string]any{"layout": s.pane})
+	s.a.send("session.focus_next_window", map[string]any{"wrap": true})
+	s.a.splitPane(map[string]any{"layout": "vertical", "size": 50.0})
+	s.settle()
+	if len(s.a.view.Windows) != 3 {
+		t.Fatalf("%d windows, want 3", len(s.a.view.Windows))
+	}
+	target := -1
+	for i := range s.a.view.Windows {
+		blocks := layout.Blocks(s.a.view.Windows[i].Tiled())
+		if len(blocks) == 2 {
+			target = i
+			if sp := s.a.view.Windows[i].Tiled().Split; sp == nil || sp.Direction != layout.Stacked || math.Abs(sp.Ratio-.5) > 1e-6 {
+				t.Fatalf("manual split window %d: layout %+v", i, s.a.view.Windows[i].Tiled())
+			}
+		}
+	}
+	if target < 0 {
+		t.Fatal("no window has the manual split")
+	}
+	other := (target + 1) % len(s.a.view.Windows)
+	s.split(s.panes(other)[0], layout.Stacked, .5)
+	if sp := s.a.view.Windows[other].Tiled().Split; sp == nil || sp.Direction != layout.SideBySide || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("other window after external split: layout %+v", s.a.view.Windows[other].Tiled())
+	}
+}
+
+// Closing and undoing a pane in a configured vertical window keeps the vertical
+// layout instead of converting it to master-stack.
+func TestConfiguredVerticalCloseAndUndo(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "vertical", "size": 30.0}}}
+	first := s.panes(0)[0]
+	s.split(first, layout.SideBySide, .5)
+	s.split(s.panes(0)[1], layout.SideBySide, .5)
+	before := s.panes(0)
+	last := before[len(before)-1]
+	s.a.view.Windows[0].FocusedBlockID = last
+	s.a.closePane()
+	s.settle()
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.Stacked {
+		t.Fatalf("after close: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+	s.a.send("client.undo_close", map[string]any{})
+	s.settle()
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.Stacked {
+		t.Fatalf("after undo: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+	if got := s.panes(0); !slices.Equal(got, before) {
+		t.Fatalf("after undo: panes %v, want %v", got, before)
+	}
+}
+
 // A pane that the user closed comes back to its place in the stack, also if trex
 // arranged the window again after the close.
 func TestUndoClosePane(t *testing.T) {

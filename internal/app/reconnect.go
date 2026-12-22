@@ -106,6 +106,8 @@ func (a *app) finishReconnect(res reconnResult) {
 	a.findInPane() // the server may have restarted
 	a.themed = map[string]bool{}
 	a.splitting, a.changed = 0, 0
+	clear(a.manualSplits)
+	a.manualSplitLoose = 0
 	if res.self {
 		a.sessionEnded(session.ErrSelf.Error()) // go to another one
 	} else {
