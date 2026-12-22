@@ -101,9 +101,15 @@ func (a *app) followStacks(old *rexapi.View) {
 			a.splitting = max(0, a.splitting-len(gained))
 			added = len(layout.Missing(gained, blocks)) == 0 // not beside a floating pane
 		}
-		ownManual := a.manualSplits > 0 && len(gained) > 0
-		if ownManual {
-			a.manualSplits = max(0, a.manualSplits-len(gained))
+		ownManual := false
+		if n := a.manualSplits[w.WindowID]; n > 0 && len(gained) > 0 {
+			ownManual = n >= len(gained)
+			n = max(0, n-len(gained))
+			if n == 0 {
+				delete(a.manualSplits, w.WindowID)
+			} else {
+				a.manualSplits[w.WindowID] = n
+			}
 		}
 		if !added && !ownManual && len(gained) > 0 && len(blocks) > 1 && a.mayArrange(w.Owner(blocks[0])) {
 			if lay, size := a.configuredSplit(); lay != "" {

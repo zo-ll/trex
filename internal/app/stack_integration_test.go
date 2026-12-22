@@ -466,6 +466,29 @@ func TestConfiguredSplitLayoutAfterManualSplit(t *testing.T) {
 	}
 }
 
+// A manual split in one window does not suppress the configured layout for
+// another client's split in another window.
+func TestConfiguredSplitLayoutManualSplitOtherWindow(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.newWindow()
+	first := s.panes(0)[0]
+	manualWin := s.a.view.ActiveWindowID
+	s.a.splitPane(map[string]any{"layout": "vertical", "size": 50.0})
+	s.call("session.new_split", map[string]any{"anchor_id": first, "direction": layout.Stacked, "side": "after", "ratio": .5, "layout": s.pane, "focus": true})
+	s.settle()
+	if sp := s.a.view.Windows[0].Tiled().Split; sp == nil || sp.Direction != layout.SideBySide || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("other window after external split: layout %+v", s.a.view.Windows[0].Tiled())
+	}
+	for i := range s.a.view.Windows {
+		if s.a.view.Windows[i].WindowID == manualWin {
+			if sp := s.a.view.Windows[i].Tiled().Split; sp == nil || sp.Direction != layout.Stacked {
+				t.Fatalf("manual split window: layout %+v", s.a.view.Windows[i].Tiled())
+			}
+		}
+	}
+}
+
 // Closing and undoing a pane in a configured vertical window keeps the vertical
 // layout instead of converting it to master-stack.
 func TestConfiguredVerticalCloseAndUndo(t *testing.T) {
