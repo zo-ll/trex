@@ -528,6 +528,40 @@ func TestConfiguredSplitLayoutPendingNewWindow(t *testing.T) {
 	}
 }
 
+// A tab switch after a pending new window does not predict a window from the
+// old list.
+func TestConfiguredSplitLayoutNewWindowThenTabNext(t *testing.T) {
+	s := newStackServer(t)
+	s.a.bindings = []rexapi.Binding{{Action: "pane.split", Args: map[string]any{"layout": "horizontal", "size": 30.0}}}
+	s.newWindow()
+	s.focus(0)
+	s.a.send("session.new_window", map[string]any{"layout": s.pane})
+	s.a.send("session.focus_next_window", map[string]any{"wrap": true})
+	s.a.splitPane(map[string]any{"layout": "vertical", "size": 50.0})
+	s.settle()
+	if len(s.a.view.Windows) != 3 {
+		t.Fatalf("%d windows, want 3", len(s.a.view.Windows))
+	}
+	target := -1
+	for i := range s.a.view.Windows {
+		blocks := layout.Blocks(s.a.view.Windows[i].Tiled())
+		if len(blocks) == 2 {
+			target = i
+			if sp := s.a.view.Windows[i].Tiled().Split; sp == nil || sp.Direction != layout.Stacked || math.Abs(sp.Ratio-.5) > 1e-6 {
+				t.Fatalf("manual split window %d: layout %+v", i, s.a.view.Windows[i].Tiled())
+			}
+		}
+	}
+	if target < 0 {
+		t.Fatal("no window has the manual split")
+	}
+	other := (target + 1) % len(s.a.view.Windows)
+	s.split(s.panes(other)[0], layout.Stacked, .5)
+	if sp := s.a.view.Windows[other].Tiled().Split; sp == nil || sp.Direction != layout.SideBySide || math.Abs(sp.Ratio-.7) > 1e-6 {
+		t.Fatalf("other window after external split: layout %+v", s.a.view.Windows[other].Tiled())
+	}
+}
+
 // Closing and undoing a pane in a configured vertical window keeps the vertical
 // layout instead of converting it to master-stack.
 func TestConfiguredVerticalCloseAndUndo(t *testing.T) {

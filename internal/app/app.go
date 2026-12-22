@@ -187,15 +187,14 @@ func (a *app) send(method string, payload map[string]any) {
 	a.c.Send(a.ctx, method, payload)
 }
 
-// adjacentWindow returns the window after or before the pending active window.
+// adjacentWindow returns the window after or before the active window. With a
+// pending change, the old window list can be stale, so it returns "" and the
+// caller records the split as loose until the next view.
 func (a *app) adjacentWindow(next bool) string {
-	if len(a.view.Windows) == 0 {
+	if !a.viewIsCurrent() || len(a.view.Windows) == 0 {
 		return ""
 	}
-	cur := a.nextWindow
-	if cur == "" {
-		cur = a.view.ActiveWindowID
-	}
+	cur := a.view.ActiveWindowID
 	i := slices.IndexFunc(a.view.Windows, func(w rexapi.Window) bool { return w.WindowID == cur })
 	if i < 0 {
 		i = 0
