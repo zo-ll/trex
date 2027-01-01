@@ -29,8 +29,9 @@ sidebar, is not in trex.
   other sessions that need the user. A click on a window or a session goes there.
 - A window has the name of the program in its focused pane, or of the folder of its
   shell. `rex window rename` gives it a fixed name.
-- Marks after a window: `?` a program waits for the user, `…` it works, `✓` it is done,
-  `✗` it failed, `●` it sent a notification, `!` it rang the bell, `#` new output.
+- Marks after a window: `?` a program waits for the user, `…` or a percentage it works,
+  `✓` it is done, `✗` it failed, `●` it sent a notification, `!` it rang the bell,
+  `#` new output.
 
 Tell the user the number and the name of a window, such as "window 2, `build`".
 
@@ -61,6 +62,8 @@ printf '\033]7501;id=build:state=blocked\033\\'  # working, blocked, done, error
 
 - This works only for output that the pane shows. Your own tools capture the output of a
   command, so there it does nothing.
+- `blocked` can tell what you wait for, with `:kind=permission`, `:kind=question` or
+  `:kind=auth`. `working` can tell how far it is, such as `:progress=40`. trex shows both.
 - A state stays until the next report with the same `id`. After the answer to a `blocked`,
   report what is true then: `working`, or `idle` for no mark. `done` tells the user that the
   work is complete.

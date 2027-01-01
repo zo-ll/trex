@@ -1,7 +1,9 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"strings"
 
 	"github.com/zo-ll/trex/internal/rexapi"
 )
@@ -180,19 +182,27 @@ func (a *app) sessionView(sid string) (v *rexapi.View, s *sessionState, active s
 }
 
 // sessionMark returns the most urgent program status of session sid as a
-// mark, or "" if there is none, or trex does not know the session.
+// mark, or "" if there is none, or trex does not know the session. The mark tells
+// what a program waits for, or how far its work is, if the program says it.
 func (a *app) sessionMark(sid string) string {
 	v, s, active := a.sessionView(sid)
 	if v == nil {
 		return ""
 	}
-	state := ""
+	var best rexapi.StatusRecord
 	for i := range v.Windows {
-		if st := a.programStateIn(s, active, &v.Windows[i]); urgency[st] > urgency[state] {
-			state = st
+		if r := a.programStatusIn(s, active, &v.Windows[i]); moreUrgent(r, best) {
+			best = r
 		}
 	}
-	return map[string]string{"blocked": "?", "error": "✗", "working": "…", "done": "✓"}[state]
+	d := detail(best)
+	switch best.State {
+	case "blocked":
+		return strings.TrimSpace("? " + d)
+	case "working":
+		return cmp.Or(d, "…")
+	}
+	return map[string]string{"error": "✗", "done": "✓"}[best.State]
 }
 
 // goToWaiting goes to the next pane where a program waits for the user
@@ -206,7 +216,35 @@ func (a *app) goToWaiting() {
 			return
 		}
 		a.goTo(sid, window, block)
+		a.status(a.waitNotice(a.session(sid).blocks[block])) // also "", in place of the last one
 	})
+}
+
+// waitNotice tells what a program of the block waits for, such as "claude needs
+// a permission", or "" if the program did not say.
+func (a *app) waitNotice(b *blockInfo) string {
+	var best rexapi.StatusRecord
+	for _, r := range b.states {
+		if r.State == "blocked" && detail(r) != "" && (best.State == "" || r.ID < best.ID) {
+			best = r
+		}
+	}
+	if best.State == "" {
+		return ""
+	}
+	// The program in the foreground can be one that a script runs, so the name in
+	// the report counts. The one in the foreground can be its short form, such as
+	// claude for claude-code.
+	name := best.App
+	if p := b.program; p != "" && !shells[p] && strings.HasPrefix(name, p) {
+		name = p
+	} else if name == "" {
+		name = "a program"
+		if p != "" && !shells[p] {
+			name = p
+		}
+	}
+	return name + " " + kinds[best.Kind].notice
 }
 
 // goTo gives the focus to a pane, also of a session that trex does not show.

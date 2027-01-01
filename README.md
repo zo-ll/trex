@@ -295,8 +295,11 @@ names the other sessions that have news for you. A click on a name goes there.
 
 The session picker (`session.pick`) marks each session with the most urgent status of
 its programs, with the marks of the status line: `?`, `✗`, `…` or `✓`, and `●` after a notification.
+If the program tells what it waits for, a word after `?` says it: `permission`,
+`question` or `password`.
 `pane.focus_waiting` goes to the next pane where a program waits for you: first in
-the session that trex shows, then in the other sessions.
+the session that trex shows, then in the other sessions. A notice then tells what the
+program waits for, such as `claude needs a permission`, if the program reports it.
 
 ## Key modes
 
@@ -450,7 +453,7 @@ Marks after a window label:
 | Mark | Meaning |
 | --- | --- |
 | `?` | A program waits for you (it reported "blocked" with OSC 7501) |
-| `…` | A program works (it reported "working" with OSC 7501) |
+| `…` | A program works (it reported "working" with OSC 7501). If it also reports its progress, the percentage shows instead, such as `40%` |
 | `✓` | A program is done since you were last in the window ("done" with OSC 7501) |
 | `✗` | A program failed since you were last in the window ("error" with OSC 7501) |
 | `●` | A program sent a notification since you were last in the window (OSC 9 or OSC 777) |

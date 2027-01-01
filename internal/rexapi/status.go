@@ -6,10 +6,19 @@ import "time"
 // a status with OSC 7501, such as state=working or state=blocked; a
 // report with an id makes a child record, as id=build/test.
 type StatusRecord struct {
-	ID        string    `json:"id"`
-	State     string    `json:"state"`
-	Title     string    `json:"title"`
-	Msg       string    `json:"msg"`
+	ID    string `json:"id"`
+	State string `json:"state"`
+	Title string `json:"title"`
+	Msg   string `json:"msg"`
+	// App is the name that the program gave itself or a record above this one,
+	// such as claude-code, or "".
+	App string `json:"effective_app"`
+	// Kind is what a blocked program waits for: permission, question or auth,
+	// or "" if it did not say. Another value counts as "".
+	Kind string `json:"kind"`
+	// Progress is the percentage of the work that is done, or nil. Only
+	// working and blocked programs can have it.
+	Progress  *int      `json:"progress"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 

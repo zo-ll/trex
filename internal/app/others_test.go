@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,85 @@ func TestSessionMark(t *testing.T) {
 	}
 	if m := a.sessionMark("session:unknown"); m != "" {
 		t.Fatalf("a session that trex does not know: %q", m)
+	}
+}
+
+// The marks tell what a program waits for and how far its work is, if it says so.
+func TestStatusDetails(t *testing.T) {
+	for _, c := range []struct{ name, records, line, picker string }{
+		{"no details", `{"id":"x","record":{"state":"blocked"}}`, "?", "?"},
+		{"permission", `{"id":"x","record":{"state":"blocked","kind":"permission"}}`, "?", "? permission"},
+		{"question", `{"id":"x","record":{"state":"blocked","kind":"question","progress":30}}`, "?", "? question"},
+		{"a password", `{"id":"x","record":{"state":"blocked","kind":"auth"}}`, "?", "? password"},
+		{"an unknown kind", `{"id":"x","record":{"state":"blocked","kind":"coffee"}}`, "?", "?"},
+		{"work", `{"id":"x","record":{"state":"working","progress":null}}`, "…", "…"},
+		{"the start", `{"id":"x","record":{"state":"working","progress":0}}`, " 0%", "0%"},
+		{"progress", `{"id":"x","record":{"state":"working","progress":40}}`, " 40%", "40%"},
+		{"a kind without a wait", `{"id":"x","record":{"state":"working","kind":"auth"}}`, "…", "…"},
+		{"one of two tells", `{"id":"a","record":{"state":"working"}} {"id":"b","record":{"state":"working","progress":7}}`, " 7%", "7%"},
+		{"two tell", `{"id":"b","record":{"state":"working","progress":7}} {"id":"a","record":{"state":"working","progress":9}}`, " 9%", "9%"},
+		{"the mark has no details", `{"id":"a","record":{"state":"working","progress":7}} {"id":"b","record":{"state":"blocked"}}`, "?", "?"},
+	} {
+		a, _ := othersApp(t)
+		for _, r := range strings.Split(c.records, "} {") {
+			r = "{" + strings.Trim(r, "{}") + "}}"
+			report(a, "other", "program_status_changed", r)
+			a.handleEvent(blockEvent("session:o", "a", "program_status_changed", r))
+		}
+		ms := a.windowMarks(nil, a.windowOf("other"))
+		if len(ms) != 1 || ms[0].text != c.line {
+			t.Errorf("%s: marks %v, want %s", c.name, ms, c.line)
+		}
+		for _, sid := range []string{a.sid, "session:o"} {
+			if m := a.sessionMark(sid); m != c.picker {
+				t.Errorf("%s: mark of %s is %q, want %q", c.name, sid, m, c.picker)
+			}
+		}
+	}
+}
+
+// A new percentage redraws only if it shows.
+func TestProgressRedraws(t *testing.T) {
+	a, _ := othersApp(t)
+	step := func(record string, redraw bool) {
+		t.Helper()
+		a.dirty = false
+		report(a, "other", "program_status_changed", record)
+		if a.dirty != redraw {
+			t.Errorf("%s: redraw %v, want %v", record, a.dirty, redraw)
+		}
+	}
+	step(`{"id":"x","record":{"state":"working"}}`, true)
+	step(`{"id":"x","record":{"state":"working","progress":1}}`, true)
+	step(`{"id":"x","record":{"state":"working","progress":1,"msg":"new"}}`, false)
+	step(`{"id":"x","record":{"state":"working","progress":2}}`, true)
+	step(`{"id":"x","record":{"state":"working"}}`, true)
+	step(`{"id":"y","record":{"state":"blocked"}}`, true)
+	step(`{"id":"x","record":{"state":"working","progress":3}}`, false) // the ? shows
+	step(`{"id":"y","record":{"state":"blocked","progress":3}}`, false)
+	if p := a.block("other").states["x"].Progress; p == nil || *p != 3 {
+		t.Errorf("progress %v is kept", p)
+	}
+}
+
+// pane.focus_waiting tells what the program waits for, if it says so.
+func TestWaitNotice(t *testing.T) {
+	for _, c := range []struct{ program, record, want string }{
+		{"claude", `{"state":"blocked","kind":"permission","effective_app":"claude-code"}`, "claude needs a permission"},
+		{"bash", `{"state":"blocked","kind":"auth","effective_app":"deploy"}`, "deploy needs a password"},
+		{"sleep", `{"state":"blocked","kind":"auth","effective_app":"deploy"}`, "deploy needs a password"},
+		{"vim", `{"state":"blocked","kind":"question"}`, "vim asks a question"},
+		{"", `{"state":"blocked","kind":"question"}`, "a program asks a question"},
+		{"claude", `{"state":"blocked"}`, ""},
+	} {
+		a, _ := othersApp(t)
+		report(a, "other", "program_status_changed", `{"id":"x","record":`+c.record+`}`)
+		a.block("other").program = c.program
+		a.status("deploy needs a password") // of the pane before: rex do presses no key
+		a.goToWaiting()
+		if a.msg != c.want {
+			t.Errorf("%s %s: notice %q, want %q", c.program, c.record, a.msg, c.want)
+		}
 	}
 }
 
