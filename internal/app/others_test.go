@@ -137,6 +137,14 @@ func TestWaitNoticeWithoutAKey(t *testing.T) {
 		report(a, "other", "program_status_changed", `{"id":"x","record":`+record+`}`)
 		a.goToWaiting()
 	}
+	a.goToWaiting()
+	if a.msg != "no program waits for you" {
+		t.Errorf("notice %q", a.msg)
+	}
+	wait(`{"state":"blocked"}`)
+	if a.msg != "" {
+		t.Errorf("a program waits now: %q", a.msg)
+	}
 	for range 2 {
 		wait(`{"state":"blocked","kind":"auth","effective_app":"deploy"}`)
 		if a.msg != "deploy needs a password" {

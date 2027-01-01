@@ -212,7 +212,8 @@ func (a *app) goToWaiting() {
 	a.readOthers(func() {
 		sid, window, block := a.nextWaiting()
 		if block == "" {
-			a.status("no program waits for you")
+			a.waitMsg = "no program waits for you"
+			a.status(a.waitMsg)
 			return
 		}
 		a.goTo(sid, window, block)
