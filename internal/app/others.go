@@ -212,11 +212,16 @@ func (a *app) goToWaiting() {
 	a.readOthers(func() {
 		sid, window, block := a.nextWaiting()
 		if block == "" {
-			a.status("no program waits for you")
+			a.waitMsg = "no program waits for you"
+			a.status(a.waitMsg)
 			return
 		}
 		a.goTo(sid, window, block)
-		a.status(a.waitNotice(a.session(sid).blocks[block])) // also "", in place of the last one
+		msg := a.waitNotice(a.session(sid).blocks[block])
+		if msg != "" || a.msg == a.waitMsg { // "" takes away only its own last notice
+			a.status(msg)
+		}
+		a.waitMsg = msg
 	})
 }
 

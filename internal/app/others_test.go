@@ -122,10 +122,42 @@ func TestWaitNotice(t *testing.T) {
 		a, _ := othersApp(t)
 		report(a, "other", "program_status_changed", `{"id":"x","record":`+c.record+`}`)
 		a.block("other").program = c.program
-		a.status("deploy needs a password") // of the pane before: rex do presses no key
 		a.goToWaiting()
 		if a.msg != c.want {
 			t.Errorf("%s %s: notice %q, want %q", c.program, c.record, a.msg, c.want)
+		}
+	}
+}
+
+// An action from rex do presses no key, which takes each notice away. A pane
+// without a notice then takes away that of the last pane, but no other notice.
+func TestWaitNoticeWithoutAKey(t *testing.T) {
+	a, _ := othersApp(t)
+	wait := func(record string) {
+		report(a, "other", "program_status_changed", `{"id":"x","record":`+record+`}`)
+		a.goToWaiting()
+	}
+	a.goToWaiting()
+	if a.msg != "no program waits for you" {
+		t.Errorf("notice %q", a.msg)
+	}
+	wait(`{"state":"blocked"}`)
+	if a.msg != "" {
+		t.Errorf("a program waits now: %q", a.msg)
+	}
+	for range 2 {
+		wait(`{"state":"blocked","kind":"auth","effective_app":"deploy"}`)
+		if a.msg != "deploy needs a password" {
+			t.Errorf("notice %q", a.msg)
+		}
+		wait(`{"state":"blocked"}`)
+		if a.msg != "" {
+			t.Errorf("the notice of the last pane stays: %q", a.msg)
+		}
+		a.status("init.lua:3: unknown action")
+		wait(`{"state":"blocked"}`)
+		if a.msg != "init.lua:3: unknown action" {
+			t.Errorf("another notice is gone: %q", a.msg)
 		}
 	}
 }
