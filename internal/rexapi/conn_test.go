@@ -289,3 +289,51 @@ func TestRequestsStayWithinTheLimit(t *testing.T) {
 		t.Errorf("the connection does not work after that: %v", err)
 	}
 }
+
+// A receiver that falls behind gets the events that fit, and then one
+// EventsLost in the place of all that are lost. Responses still come, and so
+// do the events after that.
+func TestFullBufferTellsOfLostEvents(t *testing.T) {
+	var events []string
+	for i := range 3000 {
+		events = append(events, fmt.Sprintf(`{"type":"session_created","payload":{"n":%d}}`, i))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := Dial(ctx, eventServer(t, events), "test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetFilter(func(ev *Event) bool { return ev.Type != EventsLost }) // it does not see the mark
+	read := func(n int) (types []string) {
+		for range n {
+			types = append(types, (<-c.Events).Type)
+		}
+		return types
+	}
+	count := func(types []string) (lost int) {
+		for _, typ := range types {
+			if typ == EventsLost {
+				lost++
+			}
+		}
+		return lost
+	}
+	for range 2 { // the buffer stays full in the second call
+		if err := c.Call(ctx, "go", map[string]any{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := read(len(c.Events))
+	if len(got) != cap(c.Events) || count(got) != 1 || got[len(got)-1] != EventsLost {
+		t.Fatalf("%d events, %d marks, the last is %s", len(got), count(got), got[len(got)-1])
+	}
+	// Events come again, and a new loss gets a new mark.
+	if err := c.Call(ctx, "go", map[string]any{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(len(c.Events)); got[0] != "session_created" || count(got) != 1 || got[len(got)-1] != EventsLost {
+		t.Fatalf("after a loss: first %s, %d marks, last %s", got[0], count(got), got[len(got)-1])
+	}
+}

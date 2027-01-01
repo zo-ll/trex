@@ -188,7 +188,11 @@ func keymapRequest() map[string]any {
 // loadKeymap reads the keymap from the server. Until it comes, and when
 // it fails, the keys keep the bindings they have: none at start, so every
 // key goes to the pane.
-func (a *app) loadKeymap() {
+func (a *app) loadKeymap() { a.readKeymap(false) }
+
+// readKeymap is loadKeymap. With onlyNew, it changes nothing if the keymap is
+// that of the same config file, so that an open key sequence goes on.
+func (a *app) readKeymap(onlyNew bool) {
 	req := keymapRequest()
 	if a.sendHook != nil {
 		a.sendHook("client.keymap", req)
@@ -202,7 +206,9 @@ func (a *app) loadKeymap() {
 				a.keymapNotice("keymap: " + err.Error())
 				return
 			}
-			a.applyKeymap(&km)
+			if !onlyNew || km.Config.Hash != a.keymapHash {
+				a.applyKeymap(&km)
+			}
 		}
 	})
 }

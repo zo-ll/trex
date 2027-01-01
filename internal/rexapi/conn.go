@@ -138,6 +138,12 @@ type Event struct {
 	Decoded   bool
 }
 
+// EventsLost is the type of the event that the connection itself puts into
+// Events where it dropped some, because Events was full. The events before it
+// are older than the lost ones, so the receiver must read the state again only
+// when it gets there.
+const EventsLost = "events_lost"
+
 // Control is a control connection.
 type Control struct {
 	sock    string
@@ -219,6 +225,7 @@ func Dial(ctx context.Context, sock, name, version, token string) (*Control, err
 
 func (c *Control) readLoop() {
 	defer close(c.Done)
+	marked := false // the last event in Events is EventsLost
 	for {
 		_, b, err := c.ws.Read(c.ctx)
 		if err != nil {
@@ -269,9 +276,16 @@ func (c *Control) readLoop() {
 			if keep := c.filter.Load(); keep != nil && !(*keep)(&ev) {
 				continue
 			}
-			select {
-			case c.Events <- ev:
-			default: // drop rather than block the reader; caller refreshes state
+			// Drop rather than wait: the responses come through here too. The
+			// last place is for EventsLost. Only this goroutine adds events, so
+			// a send never waits.
+			switch full := len(c.Events) >= cap(c.Events)-1; {
+			case !full:
+				c.Events <- ev
+				marked = false
+			case !marked:
+				c.Events <- Event{Type: EventsLost}
+				marked = true
 			}
 		}
 	}

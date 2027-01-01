@@ -38,6 +38,10 @@ type route struct {
 // routes holds the routes by event type, and for a block event of a terminal,
 // by "block_event:" and the name of the event.
 var routes = map[string][]route{
+	// Events that are gone: trex dropped them, or they were too large to send.
+	rexapi.EventsLost: {{scopeClient, func(a *app, _ event) { a.lost = true }}},
+	"event_dropped":   {{scopeClient, func(a *app, _ event) { a.lost = true }}},
+
 	"keymap_changed":           {{scopeClient, func(a *app, ev event) { a.keymapChanged(ev.Payload) }}},
 	"client_perform_requested": {{scopeClient, func(a *app, ev event) { a.performRequested(ev.Payload) }}},
 	"client_prompt_requested":  {{scopeClient, func(a *app, ev event) { a.promptRequested(ev.Payload) }}},

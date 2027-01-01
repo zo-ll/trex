@@ -78,6 +78,10 @@ func (a *app) handleInput(ev input.Event) {
 // request goes nowhere, and trex says so: in parts, it would be several pastes
 // for the program, and a shell or an editor can act on each one.
 func (a *app) paste(b, text string) {
+	if a.msg != "" { // as for a key
+		a.msg = ""
+		a.dirty = true
+	}
 	err := a.send("block.event", map[string]any{"block_id": b,
 		"event": map[string]any{"type": "paste", "payload": map[string]any{"text": text}}})
 	var large *rexapi.TooLargeError

@@ -33,6 +33,10 @@ func TestPasteTooLarge(t *testing.T) {
 	if want := "not pasted: the text is too large (Rex takes at most 64 KiB at once)"; a.msg != want || a.typed {
 		t.Errorf("large paste: message %q, typed %v", a.msg, a.typed)
 	}
+	a.handleInput(input.Event{Kind: input.EventPaste, Paste: "short"})
+	if a.msg != "" {
+		t.Errorf("after the next paste: message %q", a.msg)
+	}
 	if err := c.Call(a.ctx, "m", nil, nil); err != nil {
 		t.Errorf("the connection is gone: %v", err)
 	}

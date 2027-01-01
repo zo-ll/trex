@@ -123,6 +123,8 @@ type app struct {
 	// pane come from trex. See findInPane.
 	inPane           bool
 	closed           []*closedPane  // for an undo, the last one at the end
+	lost             bool           // events are gone, and trex must read the state again
+	refreshing       bool           // refresh waits for the view
 	returning        bool           // a pane came back, and waits for a current view
 	splitting        int            // panes of newPane that are not in the view yet
 	manualSplits     map[string]int // panes of splitPane with another layout not in the view yet, by window
