@@ -152,7 +152,9 @@ func (a *app) control() *rexapi.Control {
 	return a.c
 }
 
-func (a *app) send(method string, payload map[string]any) {
+// send sends a request for the current session, without waiting for its answer.
+// The error tells only that it did not go out.
+func (a *app) send(method string, payload map[string]any) error {
 	payload["session_id"] = a.sid
 	if changesWindow[method] {
 		a.actedAt = time.Now()
@@ -178,13 +180,13 @@ func (a *app) send(method string, payload map[string]any) {
 	}
 	if a.sendHook != nil {
 		a.sendHook(method, payload)
-		return
+		return nil
 	}
 	if changesView[method] {
 		a.sendChange(method, payload)
-		return
+		return nil
 	}
-	a.c.Send(a.ctx, method, payload)
+	return a.c.Send(a.ctx, method, payload)
 }
 
 // adjacentWindow returns the window after or before the active window. With a

@@ -4,6 +4,7 @@
 package rexapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -86,6 +87,20 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
+// TooLargeError is a request that is larger than the server accepts. It was
+// not sent: the server would close the connection.
+type TooLargeError struct {
+	Method      string
+	Size, Limit int // of the whole message, in bytes
+}
+
+func (e *TooLargeError) Error() string {
+	return fmt.Sprintf("%s: the request has %d bytes, and the server accepts at most %d", e.Method, e.Size, e.Limit)
+}
+
+// minMessageBytes is a message size that every server accepts.
+const minMessageBytes = 64 << 10
+
 type msg struct {
 	Type     string          `json:"type"`
 	ID       string          `json:"id,omitempty"`
@@ -131,6 +146,7 @@ type Control struct {
 	nextID  atomic.Int64
 	mu      sync.Mutex
 	pending map[string]chan msg
+	limit   int // the largest message that the server accepts, in bytes
 	filter  atomic.Pointer[func(*Event) bool]
 	Events  chan Event
 	Done    chan struct{}
@@ -174,6 +190,9 @@ func Dial(ctx context.Context, sock, name, version, token string) (*Control, err
 	}
 	var w struct {
 		msg
+		Limits struct {
+			MaxMessageBytes int `json:"max_message_bytes"`
+		} `json:"limits"`
 		Client *struct {
 			ID      string `json:"id"`
 			Token   string `json:"reconnect_token"`
@@ -187,6 +206,7 @@ func Dial(ctx context.Context, sock, name, version, token string) (*Control, err
 	c := &Control{
 		sock: sock, ws: ws, ctx: context.Background(),
 		pending: map[string]chan msg{},
+		limit:   max(w.Limits.MaxMessageBytes, minMessageBytes),
 		Events:  make(chan Event, 1024),
 		Done:    make(chan struct{}),
 	}
@@ -264,6 +284,28 @@ func (c *Control) readLoop() {
 // it keeps.
 func (c *Control) SetFilter(keep func(*Event) bool) { c.filter.Store(&keep) }
 
+// encode returns the message of a request, or a TooLargeError. It does not
+// escape <, > and & as encoding/json does by default: each would take six
+// bytes, and a paste of HTML would reach the limit much earlier.
+func (c *Control) encode(id, method string, payload any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(struct {
+		Type    string `json:"type"`
+		ID      string `json:"id"`
+		Method  string `json:"method"`
+		Payload any    `json:"payload,omitempty"`
+	}{"request", id, method, payload}); err != nil {
+		return nil, err
+	}
+	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	if len(b) > c.limit {
+		return nil, &TooLargeError{Method: method, Size: len(b), Limit: c.limit}
+	}
+	return b, nil
+}
+
 // Call invokes a method and decodes its result into out (which may be nil).
 func (c *Control) Call(ctx context.Context, method string, payload, out any) error {
 	wait, err := c.Start(ctx, method, payload)
@@ -278,6 +320,10 @@ func (c *Control) Call(ctx context.Context, method string, payload, out any) err
 // keeps the order of requests from one goroutine.
 func (c *Control) Start(ctx context.Context, method string, payload any) (wait func(ctx context.Context, out any) error, err error) {
 	id := strconv.FormatInt(c.nextID.Add(1), 10)
+	b, err := c.encode(id, method, payload)
+	if err != nil {
+		return nil, err
+	}
 	ch := make(chan msg, 1)
 	c.mu.Lock()
 	c.pending[id] = ch
@@ -289,16 +335,6 @@ func (c *Control) Start(ctx context.Context, method string, payload any) (wait f
 		delete(c.pending, id)
 		c.mu.Unlock()
 	}
-	var raw json.RawMessage
-	if payload != nil {
-		b, err := json.Marshal(payload)
-		if err != nil {
-			forget()
-			return nil, err
-		}
-		raw = b
-	}
-	b, _ := json.Marshal(msg{Type: "request", ID: id, Method: method, Payload: raw})
 	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
 		forget()
 		return nil, err
@@ -327,14 +363,13 @@ func (c *Control) Start(ctx context.Context, method string, payload any) (wait f
 
 // Send writes a request without waiting for its response. Requests from one
 // goroutine reach the server in order, so ordered methods such as client.key
-// run in the order sent. The response, and any error, is dropped.
+// run in the order sent. The response, and any error in it, is dropped.
 func (c *Control) Send(ctx context.Context, method string, payload any) error {
 	id := "s" + strconv.FormatInt(c.nextID.Add(1), 10)
-	raw, err := json.Marshal(payload)
+	b, err := c.encode(id, method, payload)
 	if err != nil {
 		return err
 	}
-	b, _ := json.Marshal(msg{Type: "request", ID: id, Method: method, Payload: raw})
 	return c.ws.Write(ctx, websocket.MessageText, b)
 }
 
