@@ -73,6 +73,7 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"copy.enter", nil, "copy mode"},
 		{"client.detach", nil, "quit detached"},
 		{"client.pass_keys", nil, ""}, // see TestPassKeys
+		{openURLAction, nil, ""},      // see TestOpenURLRequests
 	}
 	tested := map[string]bool{}
 	for _, c := range cases {

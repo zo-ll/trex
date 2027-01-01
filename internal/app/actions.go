@@ -59,6 +59,7 @@ var actionArgs = map[string]string{
 	"pane.resize":          "`direction`: `left`, `down`, `up` or `right`; `amount`: how far to move the border, in percent of the split, 5 if left out. A floating pane gets larger with `right` and `down`, and smaller with `left` and `up`, in percent of the window",
 	"pane.move":            "`direction`: `left`, `down`, `up` or `right`; `amount`: how far to move a floating pane, in percent of the window, 5 if left out",
 	"client.mode.enter":    "`name`: the mode; `once`: leave it after one key, `false` if left out",
+	openURLAction:          "`url`: the link, which starts with `http:`, `https:` or `mailto:`",
 	"window.focus":         "`number`: the window's number on the status line, from 1",
 }
 

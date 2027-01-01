@@ -172,7 +172,15 @@ func (a *app) pendingText() string {
 func keymapRequest() map[string]any {
 	var decl []map[string]any
 	for _, name := range slices.Sorted(maps.Keys(actions)) {
-		decl = append(decl, map[string]any{"name": name, "kind": "client", "title": actions[name].title})
+		d := map[string]any{"name": name, "kind": "client", "title": actions[name].title}
+		if name == openURLAction { // as in other Rex clients
+			d["args"] = map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"url": map[string]any{"type": "string"}},
+				"required":   []string{"url"},
+			}
+		}
+		decl = append(decl, d)
 	}
 	return map[string]any{"actions": decl}
 }
