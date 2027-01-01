@@ -22,7 +22,7 @@ func init() {
 // palette shows them only with the arguments of a binding.
 var needsArgs = map[string]bool{
 	"pane.focus": true, "pane.resize": true, "pane.move": true,
-	"client.mode.enter": true, "window.focus": true,
+	"client.mode.enter": true, "window.focus": true, openURLAction: true,
 }
 
 // notInPalette holds the actions that are not commands: the palette itself,

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -9,8 +10,9 @@ import (
 
 // performRequested runs an action that another client asked for with
 // client.perform, such as `rex -C <trex client> do pane.zoom`, and
-// answers it at once. trex acts only for programs of its own user on this
-// machine, and only on what it shows: its session and its focused pane.
+// answers it. trex acts only for programs of its own user on this machine, and
+// only on what it shows: its session and its focused pane. A link is not about
+// what trex shows, so it opens for every pane, also under a dialog.
 func (a *app) performRequested(payload json.RawMessage) {
 	var r rexapi.PerformRequest
 	if json.Unmarshal(payload, &r) != nil || r.CallID == "" {
@@ -23,6 +25,18 @@ func (a *app) performRequested(payload json.RawMessage) {
 		a.reply(r.CallID, "not_supported", "trex has no action "+r.Action)
 	case p.Kind != "peer" || p.UID == nil || *p.UID != os.Getuid():
 		a.reply(r.CallID, "refused", "trex performs actions only for its own user on this machine")
+	case r.Action == openURLAction:
+		a.openURL(r.Args, func(err error) {
+			var bad errURL
+			switch {
+			case errors.As(err, &bad):
+				a.reply(r.CallID, "refused", err.Error())
+			case err != nil:
+				a.reply(r.CallID, "internal", err.Error())
+			default:
+				a.reply(r.CallID, "", "")
+			}
+		})
 	case r.SessionID != "" && r.SessionID != a.sid:
 		a.reply(r.CallID, "refused", "trex shows another session")
 	case r.BlockID != "" && r.BlockID != a.focusedBlock():

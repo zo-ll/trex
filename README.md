@@ -162,6 +162,7 @@ Actions that `init.lua` can bind:
 | `client.pass_keys` | Pass Keys to the Pane |  |
 | `client.tab.next` | Next Window |  |
 | `client.tab.previous` | Previous Window |  |
+| `client.url.open` | Open URL | `url`: the link, which starts with `http:`, `https:` or `mailto:` |
 | `copy.enter` | Copy Mode |  |
 | `pane.close` | Close Pane |  |
 | `pane.focus` | Focus Pane | `direction`: `left`, `down`, `up` or `right` |
@@ -340,6 +341,15 @@ rex.bind("alt+q>c>l", "client.palette")
 trex passes the links that programs print (OSC 8) on to your terminal. In foot,
 for example, `ctrl+shift+o` shows them and opens one.
 
+Rex sets `BROWSER=rex-open` in its panes, so that programs open their links through your
+client. trex offers the action for this, `client.url.open`: `rex open https://example.com`
+opens the page on the machine where trex runs, with `xdg-open`, or `open` on macOS. It works
+from every pane, also one that trex does not show. If the link does not open, `rex open`
+prints the reason.
+
+trex opens only `http:`, `https:` and `mailto:` links, and only for programs of your own
+user on the same machine. It does not open files (`rex open FILE`).
+
 ## Agents
 
 The installation gives your agents a skill, so that they know that they run in trex, what
@@ -440,7 +450,7 @@ The files of `app`:
 | Concern | Files |
 | --- | --- |
 | Start and main loop | `run.go`, `app.go` |
-| Server events, sessions and connection | `router.go`, `sessionstate.go`, `view.go`, `sessions.go`, `streams.go`, `reconnect.go`, `perform.go`, `owner.go` |
+| Server events, sessions and connection | `router.go`, `sessionstate.go`, `view.go`, `sessions.go`, `streams.go`, `reconnect.go`, `perform.go`, `openurl.go`, `owner.go` |
 | Keys and mouse | `input.go`, `keymap.go`, `keys.go`, `palette.go`, `modes.go`, `actions.go`, `mouse.go` |
 | Copy mode, clipboard and questions | `copymode.go`, `search.go`, `clipboard.go`, `modal.go` |
 | New panes: the master and stack layout | `stack.go` |
