@@ -138,6 +138,7 @@ func (it questionItem) from(all string, at, width int) string {
 			return strings.TrimSpace(all[start:])
 		}
 	}
+	at = min(at, len(all)-1) // the other item can have more text after all of this one
 	at = max(at-min(8, max(width/2-3, 0)), 0)
 	for at > 0 && !utf8.RuneStart(all[at]) {
 		at--

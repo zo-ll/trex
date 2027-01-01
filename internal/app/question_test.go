@@ -3,6 +3,8 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -166,6 +168,49 @@ func TestQuestionLinesInANarrowTerminal(t *testing.T) {
 				if all := strings.Join(rows, "\n"); !strings.Contains(all, "st") || !strings.Contains(all, "pr") {
 					t.Errorf("%s %s, multiple %v:\n%s", title, dir, multiple, all)
 				}
+			}
+		}
+	}
+}
+
+// Any texts and widths give a different line for each item, which fits and keeps
+// its ID and its tick.
+func TestQuestionLinesOfRandomItems(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	parts := []string{"", "a", "ab", "/project/exports/", "staging.csv", ".bak", "界", "一覧", "é", "👨‍👩‍👧", " ", "  ", "\t", "\x1b", "\xff", strings.Repeat("long ", 30), "#2", "'", "…"}
+	word := func() string {
+		out := ""
+		for range r.IntN(4) {
+			out += parts[r.IntN(len(parts))]
+		}
+		return out
+	}
+	for range 5000 {
+		p := rexapi.Prompt{Multiple: r.IntN(2) == 0}
+		want := []string{}
+		title, used := word(), map[string]bool{}
+		for range r.IntN(6) {
+			it := rexapi.PromptItem{ID: word(), Title: title, Selected: p.Multiple && r.IntN(2) == 0}
+			if r.IntN(3) == 0 {
+				it.Title, it.Subtitle, it.Detail = word(), word(), word()
+			}
+			if used[it.ID] { // the server refuses equal IDs
+				continue
+			}
+			used[it.ID] = true
+			p.Items = append(p.Items, it)
+			if it.Selected {
+				want = append(want, it.ID)
+			}
+		}
+		l := newQuestionList("P", p)
+		for range 3 {
+			l.Draw(screen.NewFrame(r.IntN(130), r.IntN(15)))
+			if len(l.ids) != len(p.Items) {
+				t.Fatalf("%d lines for %+v at %d columns", len(l.ids), p.Items, l.cols)
+			}
+			if p.Multiple && !slices.Equal(l.answer()["ids"].([]string), want) {
+				t.Fatalf("answer %q, want %q, for %+v at %d columns", l.answer()["ids"], want, p.Items, l.cols)
 			}
 		}
 	}
