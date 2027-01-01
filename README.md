@@ -471,6 +471,11 @@ git): `go work init . ../tide`.
 time, memory and CPU time. It needs `tmux` and `rex`, uses servers of its
 own, and takes a few minutes. CI does not run it.
 
+## Contributing
+
+Issues are welcome. Pull requests are not accepted.
+See [CONTRIBUTING.md](.github/CONTRIBUTING.md).
+
 ## License
 
 MIT. Releases have the licenses of the included software in
