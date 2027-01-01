@@ -133,11 +133,11 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 		return
 	}
 	if a.running == nil {
-		a.running, a.moved = map[string]int{}, map[string]bool{}
+		a.running, a.asked = map[string]int{}, map[string]bool{}
 	}
 	a.running[name]++
 	a.ranAt = time.Now()
-	sid := a.sid
+	sid, block := a.sid, a.focusedBlock()
 	// It can ask the user questions, each for up to an hour.
 	a.laterWithin(0, func(ctx context.Context, c *rexapi.Control) func() {
 		var r struct {
@@ -146,22 +146,25 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 		err := c.Call(ctx, "client.action", req, &r)
 		return func() {
 			a.running[name]--
-			moved := a.moved[name]
-			delete(a.moved, name)
+			asked := a.asked[name]
+			if a.running[name] == 0 {
+				delete(a.asked, name)
+			}
 			if err != nil {
 				a.status(name + ": " + err.Error())
 				return
 			}
-			a.performQueued(r.ClientActions, sid, moved)
+			a.performQueued(r.ClientActions, sid, asked && a.focusedBlock() != block)
 		}
 	})
 }
 
 // performQueued performs the actions that a config file action queued
 // for trex, when it ran in session sid. It skips names that trex does not know.
-// Meanwhile trex can have gone to another session, or another client can have
-// moved the focus while a question was open (moved). Then the queued actions are
-// about another pane than the user thinks, and do not run.
+// Meanwhile trex can have gone to another session. moved tells that the action
+// asked a question, and another pane has the focus now than when it started: the
+// question can have named the pane from before. What is about the session, or the
+// focused pane, does not run then.
 func (a *app) performQueued(queued []rexapi.QueuedAction, sid string, moved bool) {
 	for _, q := range queued {
 		act, ok := actions[q.Action]

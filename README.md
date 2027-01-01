@@ -366,8 +366,9 @@ it. The status line shows `New… asks`. Open the question with a click there, w
 `client.question`, or from the command palette. While another dialog of trex is open, trex
 does not take a question, and the action gets the reason `failed` if no other app shows it.
 
-If another pane or session has the focus when you answer, trex does not run the actions
-that the action queued for the old one, such as `pane.close`. The status line tells so.
+If an action asked a question, and another pane or session has the focus at its end than at
+its start, trex does not run what it queued for the focused pane, such as `pane.close`. The
+status line tells so.
 
 ## Links
 

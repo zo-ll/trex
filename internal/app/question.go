@@ -14,7 +14,6 @@ import (
 type question struct {
 	rexapi.PromptRequest
 	until time.Time // the server takes no answer after that
-	block string    // the focused pane when it came, which it can be about
 	modal *modal
 }
 
@@ -33,6 +32,9 @@ func (a *app) promptRequested(payload json.RawMessage) {
 	if json.Unmarshal(payload, &q.PromptRequest) != nil || q.CallID == "" || a.reconnecting {
 		return
 	}
+	if a.running[q.Action] > 0 {
+		a.asked[q.Action] = true // also if only another client shows the question
+	}
 	p := q.Prompt
 	switch {
 	case p.Kind != "input" && p.Kind != "pick" || p.Multiple || p.AllowOther:
@@ -44,7 +46,6 @@ func (a *app) promptRequested(payload json.RawMessage) {
 		return
 	}
 	q.until = time.Now().Add(time.Duration(q.TimeoutMS) * time.Millisecond)
-	q.block = a.focusedBlock()
 	a.question = q
 	a.dirty = true
 	if a.running[q.Action] > 0 && !a.typedAt.After(a.ranAt) {
@@ -116,18 +117,9 @@ func (a *app) showQuestion() {
 		}
 		a.mayChangeAll() // the action goes on
 		a.ranAt = time.Now()
-		a.noteMove(q)
 		a.sendReply(map[string]any{"call_id": q.CallID, "result": result})
 	})
 	q.modal = a.modal
-}
-
-// noteMove notes for performQueued if another pane got the focus while the question
-// of an action that runs here was open. Another client can have answered it.
-func (a *app) noteMove(q *question) {
-	if a.running[q.Action] > 0 && a.focusedBlock() != q.block {
-		a.moved[q.Action] = true
-	}
 }
 
 // promptEnded closes a question that another client answered, or that ended in
@@ -155,9 +147,6 @@ func (a *app) promptEnded(payload json.RawMessage) {
 func (a *app) closeQuestion(why string) {
 	q := a.question
 	a.question = nil
-	if q != nil {
-		a.noteMove(q)
-	}
 	a.dirty = a.dirty || q != nil
 	if q != nil && q.modal != nil && a.modal == q.modal {
 		a.modal = nil

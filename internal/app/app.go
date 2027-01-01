@@ -125,7 +125,7 @@ type app struct {
 	closed           []*closedPane   // for an undo, the last one at the end
 	question         *question       // of a config action, or nil
 	running          map[string]int  // server actions that run now, by name
-	moved            map[string]bool // those whose question saw another pane get the focus
+	asked            map[string]bool // those that asked a question
 	ranAt            time.Time       // when the user last ran a server action or answered its question
 	typedAt          time.Time       // of the last key or paste outside a dialog
 	lost             bool            // events are gone, and trex must read the state again

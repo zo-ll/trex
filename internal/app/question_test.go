@@ -67,7 +67,7 @@ func TestQuestions(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
-			a.running = map[string]int{"act": 1}
+			a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
 			a.typedAt = time.Now() // the key that ran the action
 			a.ranAt = time.Now()
 			ask(a, c.prompt)
@@ -79,6 +79,9 @@ func TestQuestions(t *testing.T) {
 			}
 			if count(*log, "client.key") != 0 {
 				t.Error("the program got a key")
+			}
+			if !a.asked["act"] {
+				t.Error("trex does not know that the action asked")
 			}
 		})
 	}
@@ -164,7 +167,7 @@ func TestQuestionFilterAndResize(t *testing.T) {
 // A paste goes into the filter of a list.
 func TestPasteIntoPick(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
-	a.running = map[string]int{"act": 1}
+	a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
 	ask(a, `{"kind":"pick","title":"T","items":[{"id":"1","title":"same"},{"id":"2","title":"last one"}]}`)
 	a.handleInput(input.Event{Kind: input.EventPaste, Paste: "last\none"})
 	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
@@ -176,7 +179,7 @@ func TestPasteIntoPick(t *testing.T) {
 // A paste goes into the text, on one line.
 func TestPasteIntoQuestion(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
-	a.running = map[string]int{"act": 1}
+	a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
 	ask(a, `{"kind":"input","title":"T","value":"a"}`)
 	a.handleInput(input.Event{Kind: input.EventPaste, Paste: "b\nc"})
 	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
@@ -221,7 +224,7 @@ func TestQuestionOfAnotherClient(t *testing.T) {
 // opens at once.
 func TestQuestionAfterTyping(t *testing.T) {
 	a, _ := testApp(t, twoPanes(), "left")
-	a.running = map[string]int{"act": 1}
+	a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
 	a.ranAt = time.Now()
 	typeKeys(a, "l")
 	ask(a, `{"kind":"input","title":"T"}`)
@@ -252,31 +255,15 @@ func TestQueuedActionsOfAnotherSession(t *testing.T) {
 	}
 }
 
-// Another client moves the focus while the question is open: what the action
-// queued was about the pane from before.
+// After a question, another pane got the focus: what the action queued was about
+// the pane from before.
 func TestQueuedActionsAfterFocusMove(t *testing.T) {
-	for i, move := range []bool{false, true, true} {
+	queued := []rexapi.QueuedAction{{Action: "pane.close"}, {Action: "window.new"}}
+	for _, moved := range []bool{false, true} {
 		a, log := testApp(t, twoPanes(), "left")
-		a.running, a.moved = map[string]int{"act": 1}, map[string]bool{}
-		ask(a, `{"kind":"input","title":"Close left?"}`)
-		if move {
-			v := *a.view
-			v.Windows = append([]rexapi.Window(nil), v.Windows...)
-			v.Windows[0].FocusedBlockID = "right"
-			a.view = &v
-		}
-		if i == 2 { // the other client answers too
-			a.handleEvent(rexapi.Event{Type: "client_prompt_ended", Payload: []byte(`{"call_id":"9","reason":"answered"}`)})
-		} else {
-			a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
-		}
-		if a.moved["act"] != move {
-			t.Fatalf("moved %v, want %v", a.moved["act"], move)
-		}
-		*log = nil
-		a.performQueued([]rexapi.QueuedAction{{Action: "pane.close"}, {Action: "window.new"}}, a.sid, a.moved["act"])
-		if got := count(*log, "block.close"); (got == 0) != move || count(*log, "session.new_window") != 1 {
-			t.Errorf("moved %v: sent %q", move, methods(*log))
+		a.performQueued(queued, a.sid, moved)
+		if got := count(*log, "block.close"); (got == 0) != moved || count(*log, "session.new_window") != 1 {
+			t.Errorf("moved %v: sent %q", moved, methods(*log))
 		}
 	}
 }
@@ -346,7 +333,7 @@ func TestQuestionEnds(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
-			a.running, a.moved = map[string]int{"act": 1}, map[string]bool{}
+			a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
 			ask(a, `{"kind":"input","title":"T"}`)
 			if a.modal == nil {
 				t.Fatal("no question")
