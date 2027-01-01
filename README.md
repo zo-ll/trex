@@ -144,7 +144,7 @@ A terminal without the kitty keyboard protocol tells trex only the character, su
 | Click | Focus a pane |
 | Mouse in a program that asks for it (vim `mouse=a`, htop) | Goes to the program |
 | Wheel elsewhere, Shift+mouse, or a pane scrolled back | Local scrollback; trex keeps the mouse |
-| Click on the status line | Go to the window, the list of sessions or the news there |
+| Click on the status line | Go to the window, the list of sessions, the news or the question there |
 | Wheel on the status line, also sideways | Scroll the windows, when they do not fit |
 | Click and wheel in a list | Pick a line and move in the list; a click outside closes it |
 | Left-button drag that trex keeps | Select text; the release copies it |
@@ -160,6 +160,7 @@ Actions that `init.lua` can bind:
 | `client.mode.exit_all` | Exit All Modes |  |
 | `client.palette` | Command Palette… |  |
 | `client.pass_keys` | Pass Keys to the Pane |  |
+| `client.question` | Answer Question… |  |
 | `client.tab.next` | Next Window |  |
 | `client.tab.previous` | Previous Window |  |
 | `client.url.open` | Open URL | `url`: the link, which starts with `http:`, `https:` or `mailto:` |
@@ -341,13 +342,17 @@ rex.bind("alt+q>c>l", "client.palette")
 An action in your config file can ask you something with `rex.ui`:
 
 ```lua
-rex.action{ name = "new_branch", title = "New Branch…", run = function()
-  local name = rex.ui.input{ title = "Branch name", value = "feature/" }
-  if name == nil then return end
-  rex.block.call("com.superlogical.terminal", "write", { data = "git switch -c " .. name .. "\r" })
+rex.action{ name = "new", title = "New…", run = function()
+  local what = rex.ui.pick{ title = "New", items = {
+    { id = "window.new", title = "Window" },
+    { id = "pane.new_floating", title = "Floating terminal" },
+    { id = "session.new", title = "Session" },
+  } }
+  if what then rex.client.queue(what) end
 end }
 
-rex.bind("alt+q>b", "new_branch")
+rex.bind("alt+q>n", "new")
+rex.bind("alt+q>a", "client.question")
 ```
 
 trex shows `rex.ui.input` as a text field, and `rex.ui.pick` as a list. Enter answers,
@@ -356,9 +361,10 @@ other Rex app shows it, the action gets the reason `unsupported`. trex does not 
 `placeholder`, `confirm` and `icon`.
 
 Rex asks on all your connected apps, and the first answer counts. A question of an action
-that you did not run in this trex opens when you do not type for a moment, so that your
-keys do not answer it. While another dialog of trex is open, trex does not take a
-question, and the action gets the reason `failed` if no other app shows it.
+that you did not run in this trex does not open by itself, so that your keys do not answer
+it. The status line shows `New… asks`. Open the question with a click there, with
+`client.question`, or from the command palette. While another dialog of trex is open, trex
+does not take a question, and the action gets the reason `failed` if no other app shows it.
 
 ## Links
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/text"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
@@ -68,6 +69,7 @@ func TestQuestions(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
 			a.running = map[string]int{"act": 1}
 			a.typedAt = time.Now() // the key that ran the action
+			a.ranAt = time.Now()
 			ask(a, c.prompt)
 			for _, k := range c.keys {
 				a.handleInput(input.Event{Kind: input.EventKey, Key: k})
@@ -82,21 +84,99 @@ func TestQuestions(t *testing.T) {
 	}
 }
 
-// A pick can have 2000 items.
-func TestQuestionWithManyItems(t *testing.T) {
-	var items []rexapi.PromptItem
-	for i := range 2000 {
-		items = append(items, rexapi.PromptItem{ID: fmt.Sprint(i), Title: "same"})
+// lines lays a pick out for a terminal 76 columns wide, so a line has 70.
+func lines(t *testing.T, p rexapi.Prompt) *questionList {
+	t.Helper()
+	l := newQuestionList("P", p)
+	l.layout(76)
+	if len(l.ids) != len(p.Items) {
+		t.Fatalf("%d different lines for %d items", len(l.ids), len(p.Items))
 	}
-	l, ids := choices("P", rexapi.Prompt{Items: items})
-	if len(l.Items) != 2000 || len(ids) != 2000 || ids[l.Items[1999]] != "1999" {
-		t.Fatalf("%d lines, %d IDs, the last is %q", len(l.Items), len(ids), ids[l.Items[1999]])
+	for i, line := range l.Items {
+		if w := text.DisplayWidth(line); w > 70 {
+			t.Errorf("line %d is %d columns wide", i, w)
+		}
+		if l.ids[line] != p.Items[i].ID {
+			t.Errorf("line %d has the ID %q", i, l.ids[line])
+		}
+	}
+	return l
+}
+
+// The part of a line that fits shows what tells the item apart from the others.
+func TestQuestionLines(t *testing.T) {
+	long := strings.Repeat("very long report title ", 5)
+	path := strings.Repeat("/some/folder", 30)
+	for _, c := range []struct {
+		name  string
+		items []rexapi.PromptItem
+		want  []string // a part of each line
+	}{
+		{"subtitle after a long title", []rexapi.PromptItem{{ID: "a", Title: long, Subtitle: "staging"}, {ID: "b", Title: long, Subtitle: "production"}}, []string{"staging", "production"}},
+		{"ID after a long title", []rexapi.PromptItem{{ID: "staging", Title: long}, {ID: "production", Title: long}}, []string{"staging", "production"}},
+		{"end of a long title", []rexapi.PromptItem{{ID: "a", Title: long + "staging"}, {ID: "b", Title: long + "production"}}, []string{"staging", "production"}},
+		{"end of a long detail", []rexapi.PromptItem{{ID: "a", Title: "x", Detail: path + "/staging"}, {ID: "b", Title: "x", Detail: path + "/production"}}, []string{"staging", "production"}},
+		{"middle of long IDs", []rexapi.PromptItem{{ID: path + "/1/x", Title: "x"}, {ID: path + "/2/x", Title: "x"}, {ID: path + path + "/3", Title: "x"}}, []string{"/1/x", "/2/x", "/some"}},
+		{"nothing differs", []rexapi.PromptItem{{ID: "1", Title: "x"}, {ID: "1", Title: "x"}, {ID: "1", Title: "x  1  #2"}}, []string{"x  1", "#2", "#2"}},
+		{"wide characters", []rexapi.PromptItem{{ID: "a", Title: strings.Repeat("界", 60) + "一"}, {ID: "b", Title: strings.Repeat("界", 60) + "二"}}, []string{"一", "二"}},
+		{"no text", []rexapi.PromptItem{{ID: "", Title: "\x1b"}}, []string{"-"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := lines(t, rexapi.Prompt{Items: c.items})
+			for i, want := range c.want {
+				if !strings.Contains(l.Items[i], want) {
+					t.Errorf("line %q does not show %q", l.Items[i], want)
+				}
+			}
+		})
+	}
+}
+
+// A pick can have 2000 items, also with long texts that differ only at the end.
+func TestQuestionWithManyItems(t *testing.T) {
+	for _, id := range []string{"", strings.Repeat("long/path/", 90)} {
+		var items []rexapi.PromptItem
+		for i := range 2000 {
+			items = append(items, rexapi.PromptItem{ID: id + fmt.Sprint(i), Title: "same"})
+		}
+		start := time.Now()
+		lines(t, rexapi.Prompt{Items: items})
+		if d := time.Since(start); d > 2*time.Second { // a small part of that, without -race
+			t.Errorf("the list took %v", d)
+		}
+	}
+}
+
+// The filter finds text that the line has no room for, and a resize keeps the
+// selection.
+func TestQuestionFilterAndResize(t *testing.T) {
+	l := lines(t, rexapi.Prompt{Items: []rexapi.PromptItem{
+		{ID: "1", Title: "x", Detail: strings.Repeat("word ", 40) + "needle"}, {ID: "2", Title: "y"}, {ID: "3", Title: strings.Repeat("z", 90) + " needle"},
+	}})
+	typeText(&l.Picker, "needle")
+	l.Key(named(input.KeyDown))
+	l.layout(40)
+	if got := l.ids[l.Choice()]; got != "3" {
+		t.Fatalf("selected %q", got)
+	}
+}
+
+// A paste goes into the filter of a list.
+func TestPasteIntoPick(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	a.running = map[string]int{"act": 1}
+	ask(a, `{"kind":"pick","title":"T","items":[{"id":"1","title":"same"},{"id":"2","title":"last one"}]}`)
+	a.handleInput(input.Event{Kind: input.EventPaste, Paste: "last\none"})
+	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
+	if got := answers(t, *log); got != `{"ids":["2"]}` {
+		t.Fatalf("answers %q", got)
 	}
 }
 
 // A paste goes into the text, on one line.
 func TestPasteIntoQuestion(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
+	a.running = map[string]int{"act": 1}
 	ask(a, `{"kind":"input","title":"T","value":"a"}`)
 	a.handleInput(input.Event{Kind: input.EventPaste, Paste: "b\nc"})
 	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
@@ -105,33 +185,68 @@ func TestPasteIntoQuestion(t *testing.T) {
 	}
 }
 
-// A question that the user did not ask for does not take the keys that they type
-// for a program. It opens after a pause, and its title names the action.
-func TestQuestionWaitsForTyping(t *testing.T) {
+// A question of an action that the user did not run here leaves the keys to the
+// program. The status line tells of it, and the user opens it.
+func TestQuestionOfAnotherClient(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
 	a.serverActions = map[string]string{"act": "Do It"}
 	typeKeys(a, "l")
 	ask(a, `{"kind":"input","title":"T"}`)
+	a.checkQuestion(time.Now().Add(10 * time.Second))
 	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
 	if a.modal != nil || count(*log, "client.key") != 2 || answers(t, *log) != "" {
 		t.Fatalf("open %v, sent %q", a.modal != nil, methods(*log))
 	}
-	a.checkQuestion(a.typedAt.Add(typingPause / 2))
-	if a.modal != nil {
-		t.Fatal("the question opens too early")
+	if line := statusLine(a, 80); !strings.Contains(line, "Do It asks: click here") {
+		t.Fatalf("status line %q", line)
 	}
-	a.pending = []input.Key{{Rune: 'q', Mods: input.ModAlt}}
-	a.checkQuestion(a.typedAt.Add(typingPause))
-	if a.modal != nil {
-		t.Fatal("the question opens in a key sequence")
+	a.bindings = []rexapi.Binding{{Keys: []string{"alt+q", "a"}, Action: questionAction}}
+	if line := statusLine(a, 80); !strings.Contains(line, "Do It asks: alt+q a") {
+		t.Fatalf("status line with a key %q", line)
 	}
-	a.pending = nil
-	a.checkQuestion(a.typedAt.Add(typingPause))
+	a.barSpots[0].click()
 	if a.modal == nil {
 		t.Fatal("the question does not open")
 	}
 	if p := a.modal.w.(*widget.Prompt); p.Title != "T (Do It)" {
 		t.Errorf("title %q", p.Title)
+	}
+	if line := statusLine(a, 80); strings.Contains(line, "asks") {
+		t.Errorf("status line of the open question %q", line)
+	}
+}
+
+// An action that works for a while before it asks: the user types meanwhile, so
+// the question waits. The next question of the same action, right after an answer,
+// opens at once.
+func TestQuestionAfterTyping(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.running = map[string]int{"act": 1}
+	a.ranAt = time.Now()
+	typeKeys(a, "l")
+	ask(a, `{"kind":"input","title":"T"}`)
+	if a.modal != nil {
+		t.Fatal("the question took the keys")
+	}
+	a.showQuestion()
+	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
+	ask(a, `{"kind":"input","title":"T2"}`)
+	if a.modal == nil {
+		t.Fatal("the next question does not open")
+	}
+}
+
+// What an action queued for its session does not run in another one.
+func TestQueuedActionsOfAnotherSession(t *testing.T) {
+	a, log := testApp(t, twoPanes(), "left")
+	a.performQueued([]rexapi.QueuedAction{{Action: "pane.close"}, {Action: "client.keys"}}, "session:old")
+	if len(*log) != 0 || a.modal == nil || !strings.Contains(a.msg, "pane.close not run") {
+		t.Fatalf("sent %q, list %v, notice %q", methods(*log), a.modal != nil, a.msg)
+	}
+	for name := range anySession {
+		if _, ok := actions[name]; !ok {
+			t.Errorf("no action %s", name)
+		}
 	}
 }
 
@@ -169,6 +284,7 @@ func TestQuestionEnds(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
+			a.running = map[string]int{"act": 1}
 			ask(a, `{"kind":"input","title":"T"}`)
 			if a.modal == nil {
 				t.Fatal("no question")

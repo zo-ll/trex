@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
@@ -18,16 +17,19 @@ type question struct {
 	modal *modal
 }
 
-// typingPause is how long the user must not type before a question that they did
-// not ask for opens. Keys for a program, such as Enter, would answer it.
-const typingPause = 500 * time.Millisecond
+func init() {
+	actions[questionAction] = action{"Answer Question…", func(a *app, _ map[string]any) { a.showQuestion() }}
+}
 
-// promptRequested shows a question. One of an action that the user ran here opens
-// at once. An action that another client ran asks here too: its question waits
-// until the user does not type.
+const questionAction = "client.question"
+
+// promptRequested shows a question. It opens at once only if the user ran the
+// action here and typed nothing for a program since. Otherwise, such as for an
+// action that another client ran, a key for a program could answer it: the
+// status line tells of the question, and the user opens it.
 func (a *app) promptRequested(payload json.RawMessage) {
 	q := &question{}
-	if json.Unmarshal(payload, &q.PromptRequest) != nil || q.CallID == "" {
+	if json.Unmarshal(payload, &q.PromptRequest) != nil || q.CallID == "" || a.reconnecting {
 		return
 	}
 	p := q.Prompt
@@ -42,28 +44,47 @@ func (a *app) promptRequested(payload json.RawMessage) {
 	}
 	q.until = time.Now().Add(time.Duration(q.TimeoutMS) * time.Millisecond)
 	a.question = q
-	if a.running[q.Action] > 0 {
-		a.openQuestion()
-	} else {
-		a.checkQuestion(time.Now())
+	a.dirty = true
+	if a.running[q.Action] > 0 && !a.typedAt.After(a.ranAt) {
+		a.showQuestion()
 	}
 }
 
-// checkQuestion opens the question that waits, when it can, and closes one that
-// is too old. The server tells of the end too, but that event can be lost.
+// checkQuestion closes a question that is too old. The server tells of the end
+// too, but that event can be lost.
 func (a *app) checkQuestion(now time.Time) {
+	if a.question != nil && now.After(a.question.until) {
+		a.closeQuestion("the question timed out")
+	}
+}
+
+// questionNotice is what the status line shows while a question waits for the
+// user to open it: the action that asks, and how to open the question.
+func (a *app) questionNotice() string {
+	q := a.question
+	if q == nil || q.modal != nil {
+		return ""
+	}
+	how := "click here"
+	for _, b := range a.workingBindings() {
+		if b.Action == questionAction {
+			how = keysText(b)
+			break
+		}
+	}
+	return plain(cmp.Or(a.serverActions[q.Action], q.Action), 30) + " asks: " + how
+}
+
+// showQuestion opens the question that waits.
+func (a *app) showQuestion() {
 	q := a.question
 	switch {
 	case q == nil:
-	case now.After(q.until):
-		a.closeQuestion("the question timed out")
-	case q.modal == nil && a.modal == nil && len(a.pending) == 0 && now.Sub(a.typedAt) >= typingPause:
-		a.openQuestion()
+		a.status("no question waits for you")
+		return
+	case a.modal != nil:
+		return
 	}
-}
-
-func (a *app) openQuestion() {
-	q := a.question
 	title := plain(q.Prompt.Title, 200)
 	if a.running[q.Action] == 0 { // the user did not run it here
 		title += " (" + plain(cmp.Or(a.serverActions[q.Action], q.Action), 60) + ")"
@@ -74,8 +95,9 @@ func (a *app) openQuestion() {
 		p := widget.NewPrompt(title, "", q.Prompt.Value)
 		w, answer = p, func() map[string]any { return map[string]any{"text": p.Text()} }
 	} else {
-		p, ids := choices(title, q.Prompt)
-		w, answer = p, func() map[string]any { return map[string]any{"ids": []string{ids[p.Choice()]}} }
+		p := newQuestionList(title, q.Prompt)
+		p.layout(a.hostSize().Cols) // Enter can come before the first draw
+		w, answer = p, func() map[string]any { return map[string]any{"ids": []string{p.ids[p.Choice()]}} }
 	}
 	a.open(w, func(ok bool) {
 		a.question = nil
@@ -84,44 +106,10 @@ func (a *app) openQuestion() {
 			result = answer()
 		}
 		a.mayChangeAll() // the action goes on
+		a.ranAt = time.Now()
 		a.sendReply(map[string]any{"call_id": q.CallID, "result": result})
 	})
 	q.modal = a.modal
-}
-
-// choices returns the list for a pick, and the IDs of its lines. Two items can
-// have the same text; then the line has the ID too.
-func choices(title string, p rexapi.Prompt) (*questionList, map[string]string) {
-	l := &questionList{widget.Picker{Title: title}}
-	ids := map[string]string{}
-	for _, it := range p.Items {
-		line := cmp.Or(plain(it.Title, 200), plain(it.ID, 200), "-")
-		for _, more := range []string{it.Subtitle, it.Detail} {
-			if more = plain(more, 200); more != "" {
-				line += "  " + more
-			}
-		}
-		for _, taken := ids[line]; taken; _, taken = ids[line] {
-			line += "  (" + cmp.Or(plain(it.ID, 200), "-") + ")"
-		}
-		ids[line] = it.ID
-		l.Items = append(l.Items, line)
-	}
-	for _, r := range p.Value { // the filter starts with it
-		l.Picker.Key(input.Key{Rune: r})
-	}
-	return l, ids
-}
-
-// questionList is a list that stays open at Enter while nothing matches the
-// filter: to close it would cancel the action.
-type questionList struct{ widget.Picker }
-
-func (l *questionList) Key(k input.Key) (done, ok bool) {
-	if k.Name == input.KeyEnter && l.Choice() == "" {
-		return false, false
-	}
-	return l.Picker.Key(k)
 }
 
 // promptEnded closes a question that another client answered, or that ended in
@@ -149,6 +137,7 @@ func (a *app) promptEnded(payload json.RawMessage) {
 func (a *app) closeQuestion(why string) {
 	q := a.question
 	a.question = nil
+	a.dirty = a.dirty || q != nil
 	if q != nil && q.modal != nil && a.modal == q.modal {
 		a.modal = nil
 		a.status(why)

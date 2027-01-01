@@ -136,6 +136,8 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 		a.running = map[string]int{}
 	}
 	a.running[name]++
+	a.ranAt = time.Now()
+	sid := a.sid
 	// It can ask the user questions, each for up to an hour.
 	a.laterWithin(0, func(ctx context.Context, c *rexapi.Control) func() {
 		var r struct {
@@ -148,19 +150,35 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 				a.status(name + ": " + err.Error())
 				return
 			}
-			a.performQueued(r.ClientActions)
+			a.performQueued(r.ClientActions, sid)
 		}
 	})
 }
 
 // performQueued performs the actions that a config file action queued
-// for trex. It skips names that trex does not know.
-func (a *app) performQueued(queued []rexapi.QueuedAction) {
+// for trex, when it ran in session sid. It skips names that trex does not know.
+// Meanwhile trex can have gone to another session, for example while the action
+// waited for an answer: what is about a session or its panes must not run there.
+func (a *app) performQueued(queued []rexapi.QueuedAction, sid string) {
+	moved := sid != a.sid
 	for _, q := range queued {
-		if act, ok := actions[q.Action]; ok {
+		act, ok := actions[q.Action]
+		switch {
+		case !ok:
+		case moved && !anySession[q.Action]:
+			a.status(q.Action + " not run: trex shows another session now")
+		default:
 			act.run(a, q.Args)
 		}
 	}
+}
+
+// anySession holds the actions that do not depend on the session that trex shows.
+var anySession = map[string]bool{
+	"session.pick": true, "session.new": true, "session.restore": true, "session.delete_saved": true,
+	"session.undo_close": true, "pane.focus_waiting": true,
+	"client.palette": true, "client.keys": true, "client.detach": true, openURLAction: true, questionAction: true,
+	"client.mode.enter": true, "client.mode.exit": true, "client.mode.exit_all": true,
 }
 
 // pendingText shows the keys of the open sequence, such as "alt+q p".
