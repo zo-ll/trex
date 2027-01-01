@@ -23,17 +23,18 @@ func init() {
 
 const questionAction = "client.question"
 
+// userWaits is how long after they run an action, or answer its question, the user
+// expects a question. Later they can be back at work in a program.
+const userWaits = 2 * time.Second
+
 // promptRequested shows a question. It opens at once only if the user ran the
-// action here and typed nothing for a program since. Otherwise, such as for an
-// action that another client ran, a key for a program could answer it: the
+// action here just now, and typed nothing for a program since. Otherwise, such as
+// for an action that another client ran, a key for a program could answer it: the
 // status line tells of the question, and the user opens it.
 func (a *app) promptRequested(payload json.RawMessage) {
 	q := &question{}
 	if json.Unmarshal(payload, &q.PromptRequest) != nil || q.CallID == "" || a.reconnecting {
 		return
-	}
-	if a.running[q.Action] > 0 {
-		a.asked[q.Action] = true // also if only another client shows the question
 	}
 	p := q.Prompt
 	switch {
@@ -48,7 +49,7 @@ func (a *app) promptRequested(payload json.RawMessage) {
 	q.until = time.Now().Add(time.Duration(q.TimeoutMS) * time.Millisecond)
 	a.question = q
 	a.dirty = true
-	if a.running[q.Action] > 0 && !a.typedAt.After(a.ranAt) {
+	if a.runsHere(q.Action) && !a.typedAt.After(a.ranAt) && time.Since(a.ranAt) < userWaits {
 		a.showQuestion()
 	}
 }
@@ -95,7 +96,7 @@ func (a *app) showQuestion() {
 		return
 	}
 	title := plain(q.Prompt.Title, 200)
-	if a.running[q.Action] == 0 { // the user did not run it here
+	if !a.runsHere(q.Action) { // the user did not run it here
 		title += " (" + plain(cmp.Or(a.serverActions[q.Action], q.Action), 60) + ")"
 	}
 	var w dialog

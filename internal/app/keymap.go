@@ -132,12 +132,7 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 		a.sendHook("client.action", req)
 		return
 	}
-	if a.running == nil {
-		a.running, a.asked = map[string]int{}, map[string]bool{}
-	}
-	a.running[name]++
-	a.ranAt = time.Now()
-	sid, block := a.sid, a.focusedBlock()
+	run := a.startRun(name)
 	// It can ask the user questions, each for up to an hour.
 	a.laterWithin(0, func(ctx context.Context, c *rexapi.Control) func() {
 		var r struct {
@@ -145,26 +140,21 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 		}
 		err := c.Call(ctx, "client.action", req, &r)
 		return func() {
-			a.running[name]--
-			asked := a.asked[name]
-			if a.running[name] == 0 {
-				delete(a.asked, name)
-			}
+			moved := a.endRun(run)
 			if err != nil {
 				a.status(name + ": " + err.Error())
 				return
 			}
-			a.performQueued(r.ClientActions, sid, asked && a.focusedBlock() != block)
+			a.performQueued(r.ClientActions, run.sid, moved)
 		}
 	})
 }
 
 // performQueued performs the actions that a config file action queued
 // for trex, when it ran in session sid. It skips names that trex does not know.
-// Meanwhile trex can have gone to another session. moved tells that the action
-// asked a question, and another pane has the focus now than when it started: the
-// question can have named the pane from before. What is about the session, or the
-// focused pane, does not run then.
+// Meanwhile trex can have gone to another session, or another pane can have the
+// focus (moved, see endRun). What is about the session, or the focused pane, does
+// not run then.
 func (a *app) performQueued(queued []rexapi.QueuedAction, sid string, moved bool) {
 	for _, q := range queued {
 		act, ok := actions[q.Action]
@@ -178,6 +168,49 @@ func (a *app) performQueued(queued []rexapi.QueuedAction, sid string, moved bool
 			act.run(a, q.Args)
 		}
 	}
+}
+
+// actionRun is a server action that the user ran here.
+type actionRun struct {
+	name, sid string
+	block     string // the focused pane at the start, or "" while trex waits for the view
+	at        time.Time
+}
+
+func (a *app) startRun(name string) *actionRun {
+	a.ranAt = time.Now()
+	run := &actionRun{name: name, sid: a.sid, at: a.ranAt}
+	a.runs = append(a.runs, run)
+	a.noteStarts()
+	return run
+}
+
+// noteStarts notes the focused pane for the runs that just started. A request
+// before them can have moved the focus, so it waits for the view after that.
+func (a *app) noteStarts() {
+	for _, run := range a.runs {
+		if run.block == "" && run.sid == a.sid && a.view != nil && a.viewIsCurrent() {
+			run.block = a.focusedBlock()
+		}
+	}
+}
+
+// endRun ends a run. moved tells that the focus is on another pane than at its
+// start. Another client or the user can have moved it while the action worked or
+// waited for an answer, and a question can have named the pane from before. An
+// action that ends at once can only have moved the focus itself, on purpose.
+func (a *app) endRun(run *actionRun) (moved bool) {
+	a.runs = slices.DeleteFunc(a.runs, func(r *actionRun) bool { return r == run })
+	return time.Since(run.at) > quickRun && a.focusedBlock() != run.block
+}
+
+// quickRun is longer than an action takes that does not wait for anything, and
+// shorter than the time in which somebody answers a question.
+const quickRun = 300 * time.Millisecond
+
+// runsHere reports whether the user ran the action here, and it still works.
+func (a *app) runsHere(name string) bool {
+	return slices.ContainsFunc(a.runs, func(r *actionRun) bool { return r.name == name })
 }
 
 // anyPane holds the actions that depend on the session, but not on the focused

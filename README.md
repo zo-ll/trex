@@ -360,15 +360,16 @@ and Escape cancels. It does not show a list with `multiple` or `allow_other` yet
 other Rex app shows it, the action gets the reason `unsupported`. trex does not show
 `placeholder`, `confirm` and `icon`.
 
-Rex asks on all your connected apps, and the first answer counts. A question of an action
-that you did not run in this trex does not open by itself, so that your keys do not answer
-it. The status line shows `New… asks`. Open the question with a click there, with
-`client.question`, or from the command palette. While another dialog of trex is open, trex
-does not take a question, and the action gets the reason `failed` if no other app shows it.
+Rex asks on all your connected apps, and the first answer counts. A question opens by
+itself only if you ran its action in this trex less than 2 seconds before, and typed nothing
+for a program since. Otherwise your keys could answer it by accident, so the status line
+shows `New… asks`. Open the question with a click there, with `client.question`, or from the
+command palette. While another dialog of trex is open, trex does not take a question, and the
+action gets the reason `failed` if no other app shows it.
 
-If an action asked a question, and another pane or session has the focus at its end than at
-its start, trex does not run what it queued for the focused pane, such as `pane.close`. The
-status line tells so.
+If another pane or session has the focus when an action ends than when it started, trex does
+not run what it queued for the focused pane, such as `pane.close`. The status line tells so.
+For an action that ends in less than 0.3 seconds, only the session counts.
 
 ## Links
 

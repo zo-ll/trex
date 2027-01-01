@@ -67,9 +67,8 @@ func TestQuestions(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
-			a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
 			a.typedAt = time.Now() // the key that ran the action
-			a.ranAt = time.Now()
+			a.startRun("act")
 			ask(a, c.prompt)
 			for _, k := range c.keys {
 				a.handleInput(input.Event{Kind: input.EventKey, Key: k})
@@ -79,9 +78,6 @@ func TestQuestions(t *testing.T) {
 			}
 			if count(*log, "client.key") != 0 {
 				t.Error("the program got a key")
-			}
-			if !a.asked["act"] {
-				t.Error("trex does not know that the action asked")
 			}
 		})
 	}
@@ -167,7 +163,7 @@ func TestQuestionFilterAndResize(t *testing.T) {
 // A paste goes into the filter of a list.
 func TestPasteIntoPick(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
-	a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
+	a.startRun("act")
 	ask(a, `{"kind":"pick","title":"T","items":[{"id":"1","title":"same"},{"id":"2","title":"last one"}]}`)
 	a.handleInput(input.Event{Kind: input.EventPaste, Paste: "last\none"})
 	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
@@ -179,7 +175,7 @@ func TestPasteIntoPick(t *testing.T) {
 // A paste goes into the text, on one line.
 func TestPasteIntoQuestion(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
-	a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
+	a.startRun("act")
 	ask(a, `{"kind":"input","title":"T","value":"a"}`)
 	a.handleInput(input.Event{Kind: input.EventPaste, Paste: "b\nc"})
 	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
@@ -224,7 +220,7 @@ func TestQuestionOfAnotherClient(t *testing.T) {
 // opens at once.
 func TestQuestionAfterTyping(t *testing.T) {
 	a, _ := testApp(t, twoPanes(), "left")
-	a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
+	a.startRun("act")
 	a.ranAt = time.Now()
 	typeKeys(a, "l")
 	ask(a, `{"kind":"input","title":"T"}`)
@@ -236,6 +232,51 @@ func TestQuestionAfterTyping(t *testing.T) {
 	ask(a, `{"kind":"input","title":"T2"}`)
 	if a.modal == nil {
 		t.Fatal("the next question does not open")
+	}
+	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
+	a.ranAt = a.ranAt.Add(-userWaits) // the action works for a while
+	ask(a, `{"kind":"input","title":"T3"}`)
+	if a.modal != nil {
+		t.Fatal("a late question took the keys")
+	}
+}
+
+// The pane that had the focus at the start of an action, also if a request before
+// it moved the focus and its view comes later.
+func TestRunKnowsItsPane(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	focus := func(block string) {
+		v := *a.view
+		v.Revision++
+		v.Windows = append([]rexapi.Window(nil), v.Windows...)
+		v.Windows[0].FocusedBlockID = block
+		a.view = &v
+	}
+	old := func(r *actionRun) *actionRun { r.at = r.at.Add(-time.Second); return r }
+	if a.endRun(old(a.startRun("same"))) {
+		t.Error("moved without a move")
+	}
+	run := old(a.startRun("moved"))
+	focus("right")
+	if !a.endRun(run) {
+		t.Error("a move went unseen")
+	}
+	run = a.startRun("quick") // it can move the focus itself
+	focus("left")
+	if a.endRun(run) {
+		t.Error("an action that ends at once counts as moved")
+	}
+	a.changing++ // a focus request is on its way
+	run = old(a.startRun("after a request"))
+	a.changing--
+	a.changed = a.view.Revision + 1
+	focus("right")
+	a.runSteps() // the view came
+	if run.block != "right" || a.endRun(run) {
+		t.Errorf("the action started in %q", run.block)
+	}
+	if len(a.runs) != 0 {
+		t.Errorf("%d runs stay", len(a.runs))
 	}
 }
 
@@ -333,7 +374,7 @@ func TestQuestionEnds(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
-			a.running, a.asked = map[string]int{"act": 1}, map[string]bool{}
+			a.startRun("act")
 			ask(a, `{"kind":"input","title":"T"}`)
 			if a.modal == nil {
 				t.Fatal("no question")
