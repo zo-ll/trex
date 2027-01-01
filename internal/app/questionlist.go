@@ -101,7 +101,7 @@ func (l *questionList) layout(cols int) {
 			if n+1 < len(group) {
 				after = samePrefix(all[i], all[group[n+1]])
 			}
-			lines[i] = join(l.items[i].title, l.items[i].from(all[i], max(before, after)), room)
+			lines[i] = join(l.items[i].title, l.items[i].from(all[i], max(before, after), (room-2)/2), room)
 			before = after
 		}
 	}
@@ -129,15 +129,16 @@ func (l *questionList) layout(cols int) {
 }
 
 // from returns the text of the item, which is all, from a little before byte at,
-// where it starts to differ from another item.
-func (it questionItem) from(all string, at int) string {
+// where it starts to differ from another item. The line has room for at least
+// width columns of it, so the place itself shows.
+func (it questionItem) from(all string, at, width int) string {
 	id := len(all) - len(plain(it.id, maxItemText))
 	for _, start := range []int{id, len(it.title) + 2} { // a whole ID or detail, if the place is near its start
-		if at >= start && at-start <= 12 {
+		if at >= start && at-start <= min(12, width/2) {
 			return strings.TrimSpace(all[start:])
 		}
 	}
-	at = max(at-8, 0)
+	at = max(at-min(8, max(width/2-3, 0)), 0)
 	for at > 0 && !utf8.RuneStart(all[at]) {
 		at--
 	}

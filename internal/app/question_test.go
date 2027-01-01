@@ -65,6 +65,7 @@ func TestQuestions(t *testing.T) {
 		{"no match stays open", pick, []input.Key{letter('z'), enter}, ``},
 		{"first filter", `{"kind":"pick","title":"P","value":"la","items":[{"id":"1","title":"first"},{"id":"2","title":"last"}]}`, []input.Key{enter}, `{"ids":["2"]}`},
 		{"no items", `{"kind":"pick","title":"P"}`, []input.Key{enter, esc}, `{"cancelled":true}`},
+		{"a tab in the first filter", `{"kind":"pick","title":"P","value":"abc\tdef","items":[{"id":"1","title":"abcdef"},{"id":"2","title":"abc\tdef"}]}`, []input.Key{enter}, `{"ids":["2"]}`},
 		{"several", several, []input.Key{tab, down, tab, enter}, `{"ids":["1","2","3"]}`},
 		{"the first is chosen at the start", several, []input.Key{enter}, `{"ids":["2"]}`},
 		{"none of several", several, []input.Key{down, tab, enter}, `{"ids":[]}`},
@@ -142,6 +143,31 @@ func TestQuestionLines(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A narrow terminal, such as a phone, still shows what tells the items apart.
+func TestQuestionLinesInANarrowTerminal(t *testing.T) {
+	for _, dir := range []string{"/project/exports/common/", "/p/exports/", "/項目/輸出/共通/", strings.Repeat("/folder", 20) + "/"} {
+		for _, title := range []string{"Exported inventory", "x", "輸出した在庫の一覧"} {
+			for _, multiple := range []bool{false, true} {
+				l := newQuestionList("P", rexapi.Prompt{Multiple: multiple, Items: []rexapi.PromptItem{
+					{ID: dir + "staging.csv", Title: title}, {ID: dir + "production.csv", Title: title}}})
+				f := screen.NewFrame(32, 12)
+				l.Draw(f)
+				var rows []string
+				for y := range f.Rows {
+					row := ""
+					for x := range f.Cols {
+						row += f.At(x, y).Ch
+					}
+					rows = append(rows, row)
+				}
+				if all := strings.Join(rows, "\n"); !strings.Contains(all, "st") || !strings.Contains(all, "pr") {
+					t.Errorf("%s %s, multiple %v:\n%s", title, dir, multiple, all)
+				}
+			}
+		}
 	}
 }
 

@@ -106,8 +106,8 @@ func (a *app) showQuestion() {
 		w, answer = p, func() map[string]any { return map[string]any{"text": p.Text()} }
 	} else {
 		p := newQuestionList(title, q.Prompt)
-		p.layout(a.hostSize().Cols) // Enter can come before the first draw
-		p.Paste(q.Prompt.Value)     // the filter starts with it
+		p.layout(a.hostSize().Cols)          // Enter can come before the first draw
+		pasteLine(&p.Picker, q.Prompt.Value) // the filter starts with it
 		w, answer = p, p.answer
 	}
 	a.open(w, func(ok bool) {
