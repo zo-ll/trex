@@ -48,7 +48,8 @@ type errURL struct{ error }
 // the error on the main loop.
 func (a *app) openURL(args map[string]any, then func(error)) {
 	link, _ := args["url"].(string)
-	if err := checkURL(link); err != nil {
+	link, err := checkURL(link)
+	if err != nil {
 		then(errURL{err})
 		return
 	}
@@ -58,23 +59,32 @@ func (a *app) openURL(args map[string]any, then func(error)) {
 	})
 }
 
-// checkURL reports why trex does not open link, if it does not.
-func checkURL(link string) error {
+// checkURL returns link as the opener gets it, or why trex does not open it.
+// The scheme is in lowercase: xdg-open finds no browser for HTTPS.
+func checkURL(link string) (string, error) {
 	if link == "" {
-		return errors.New("no URL")
+		return "", errors.New("no URL")
 	}
 	u, err := url.Parse(link)
 	switch {
 	case err != nil || strings.HasPrefix(link, "-"):
-		return fmt.Errorf("%q is not a URL", link)
+		return "", fmt.Errorf("%q is not a URL", link)
 	case u.Scheme == "":
-		return fmt.Errorf("%q has no scheme, such as https:", link)
+		return "", fmt.Errorf("%q has no scheme, such as https:", link)
 	case !slices.Contains(openSchemes, u.Scheme):
-		return fmt.Errorf("trex does not open %s: links, only %s", u.Scheme, strings.Join(openSchemes, ", "))
+		return "", fmt.Errorf("trex does not open %s: links, only %s", u.Scheme, strings.Join(openSchemes, ", "))
 	case u.Scheme != "mailto" && u.Host == "":
-		return fmt.Errorf("%q has no host", link)
+		return "", fmt.Errorf("%q has no host", link)
 	}
-	return nil
+	return u.Scheme + link[len(u.Scheme):], nil
+}
+
+// openerReasons explains the exit codes of xdg-open, from its manual. trex does
+// not read what the opener prints: the browser gets the same output, and would
+// lose it when trex ends.
+var openerReasons = map[int]string{
+	3: " (found no browser or other app for the link; is there a display?)",
+	4: " (the app for the link failed)",
 }
 
 // startOpener gives link to the program that opens links on this machine, and
@@ -96,7 +106,7 @@ func startOpener(link string, wait time.Duration) error {
 	select {
 	case err := <-done:
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return fmt.Errorf("%s: %w%s", name, err, openerReasons[cmd.ProcessState.ExitCode()])
 		}
 	case <-time.After(wait):
 	}

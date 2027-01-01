@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,14 +51,16 @@ func TestOpenURLRequests(t *testing.T) {
 		uid                               int
 		modal                             bool
 		code, message                     string // of the error, or "" for done
+		opened                            string // what the opener gets, if not url
 	}{
 		{name: "opens", script: record, url: page, uid: me},
 		{name: "mail", script: record, url: "mailto:a@example.com", uid: me},
+		{name: "uppercase scheme", script: record, url: "HTTPS://Example.com/A", opened: "https://Example.com/A", uid: me},
 		{name: "pane without focus", script: record, url: page, block: "right", uid: me},
 		{name: "other session", script: record, url: page, session: "session:other", block: "far", uid: me},
 		{name: "dialog open", script: record, url: page, modal: true, uid: me},
 		{name: "other user", script: record, url: page, uid: me + 1, code: "refused", message: "own user"},
-		{name: "opener fails", script: "exit 3", url: page, uid: me, code: "internal", message: "exit status 3"},
+		{name: "opener fails", script: "exit 3", url: page, uid: me, code: "internal", message: "exit status 3 (found no browser"},
 		{name: "no opener", url: page, uid: me, code: "internal", message: "not found"},
 		{name: "empty", script: record, uid: me, code: "refused", message: "no URL"},
 		{name: "no scheme", script: record, url: "example.com", uid: me, code: "refused", message: "no scheme"},
@@ -98,7 +101,7 @@ func TestOpenURLRequests(t *testing.T) {
 			got, _ := os.ReadFile(filepath.Join(dir, "got"))
 			want := ""
 			if c.code == "" {
-				want = "1|" + c.url + "|"
+				want = "1|" + cmp.Or(c.opened, c.url) + "|"
 			}
 			if string(got) != want {
 				t.Fatalf("the opener got %q, want %q", got, want)
