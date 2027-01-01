@@ -3,9 +3,11 @@ package app
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/tide/term"
+	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
 	"github.com/zo-ll/trex/internal/rexinput"
 )
@@ -22,11 +24,19 @@ func (a *app) handleInput(ev input.Event) {
 		term.QueryColors(a.out)
 		return
 	}
+	if ev.Kind == input.EventKey || ev.Kind == input.EventPaste {
+		a.typedAt = time.Now()
+	}
 	if isUse(ev) {
 		a.takeBack()
 	}
-	if a.modal != nil { // it takes the keys and the mouse; pastes wait
+	if a.modal != nil { // it takes the keys, the mouse, and a paste for a text
 		switch m := ev.Mouse; {
+		case ev.Kind == input.EventPaste:
+			if p, ok := a.modal.w.(*widget.Prompt); ok {
+				p.Paste(ev.Paste)
+				a.dirty = true
+			}
 		case ev.Kind == input.EventKey:
 			a.modalKey(ev.Key)
 		case ev.Kind == input.EventMouse && a.held[m.Button].program && (m.Motion || !m.Press) && m.Wheel == 0 && m.WheelX == 0:

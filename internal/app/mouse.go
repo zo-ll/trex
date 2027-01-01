@@ -133,6 +133,7 @@ func (a *app) forgetMouseFor(blockID string) {
 func (a *app) beginOutage() {
 	a.reconnecting = true
 	a.dirty = true
+	a.closeQuestion("the connection dropped, and the question ended") // also on the server
 	a.oweReleases()
 }
 

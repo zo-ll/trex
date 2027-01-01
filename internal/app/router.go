@@ -45,6 +45,7 @@ var routes = map[string][]route{
 	"keymap_changed":           {{scopeClient, func(a *app, ev event) { a.keymapChanged(ev.Payload) }}},
 	"client_perform_requested": {{scopeClient, func(a *app, ev event) { a.performRequested(ev.Payload) }}},
 	"client_prompt_requested":  {{scopeClient, func(a *app, ev event) { a.promptRequested(ev.Payload) }}},
+	"client_prompt_ended":      {{scopeClient, func(a *app, ev event) { a.promptEnded(ev.Payload) }}},
 	"session_view_changed":     {{scopeServer, (*app).viewChanged}},
 	"session_destroyed":        {{scopeServer, (*app).sessionDestroyed}},
 	"session_created":          {{scopeClient, (*app).sessionCreated}},

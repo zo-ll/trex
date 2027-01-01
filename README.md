@@ -336,6 +336,30 @@ runs the selected action, and Escape closes the palette.
 rex.bind("alt+q>c>l", "client.palette")
 ```
 
+## Questions from your actions
+
+An action in your config file can ask you something with `rex.ui`:
+
+```lua
+rex.action{ name = "new_branch", title = "New Branch…", run = function()
+  local name = rex.ui.input{ title = "Branch name", value = "feature/" }
+  if name == nil then return end
+  rex.block.call("com.superlogical.terminal", "write", { data = "git switch -c " .. name .. "\r" })
+end }
+
+rex.bind("alt+q>b", "new_branch")
+```
+
+trex shows `rex.ui.input` as a text field, and `rex.ui.pick` as a list. Enter answers,
+and Escape cancels. It does not show a list with `multiple` or `allow_other` yet: if no
+other Rex app shows it, the action gets the reason `unsupported`. trex does not show
+`placeholder`, `confirm` and `icon`.
+
+Rex asks on all your connected apps, and the first answer counts. A question of an action
+that you did not run in this trex opens when you do not type for a moment, so that your
+keys do not answer it. While another dialog of trex is open, trex does not take a
+question, and the action gets the reason `failed` if no other app shows it.
+
 ## Links
 
 trex passes the links that programs print (OSC 8) on to your terminal. In foot,

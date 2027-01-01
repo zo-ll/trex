@@ -132,12 +132,18 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 		a.sendHook("client.action", req)
 		return
 	}
-	a.later(func(ctx context.Context, c *rexapi.Control) func() {
+	if a.running == nil {
+		a.running = map[string]int{}
+	}
+	a.running[name]++
+	// It can ask the user questions, each for up to an hour.
+	a.laterWithin(0, func(ctx context.Context, c *rexapi.Control) func() {
 		var r struct {
 			ClientActions []rexapi.QueuedAction `json:"client_actions"`
 		}
 		err := c.Call(ctx, "client.action", req, &r)
 		return func() {
+			a.running[name]--
 			if err != nil {
 				a.status(name + ": " + err.Error())
 				return

@@ -390,6 +390,87 @@ end }
 	}
 }
 
+// TestActionPromptAnswers is the specification of the answers that trex gives to
+// the questions of a config action, and of client_prompt_ended, which the other
+// clients get.
+func TestActionPromptAnswers(t *testing.T) {
+	sock := scratchServer(t, `
+local function out(r, why) rex.client.queue(tostring(r) .. "/" .. tostring(why)) end
+rex.action{ name = "text", title = "Text", run = function() out(rex.ui.input{ title = "T" }) end }
+rex.action{ name = "pick", title = "Pick", run = function()
+  out(rex.ui.pick{ title = "P", items = { { id = "1", title = "same" }, { id = "2", title = "same" } } })
+end }
+`)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	dial := func() *rexapi.Control {
+		c, err := rexapi.Dial(ctx, sock, "trex-test", "0", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	next := func(c *rexapi.Control, typ string, v any) {
+		t.Helper()
+		for {
+			select {
+			case ev := <-c.Events:
+				if ev.Type == typ {
+					if err := json.Unmarshal(ev.Payload, v); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+			case <-ctx.Done():
+				t.Fatalf("no %s event", typ)
+			}
+		}
+	}
+	c, other := dial(), dial()
+	for _, tc := range []struct {
+		action string
+		result map[string]any
+		want   string
+	}{
+		{"text", map[string]any{"text": "ab"}, "ab/nil"},
+		{"text", map[string]any{"text": ""}, "/nil"},
+		{"text", map[string]any{"cancelled": true}, "nil/cancelled"},
+		{"pick", map[string]any{"ids": []string{"2"}}, "2/nil"},
+		{"pick", map[string]any{"cancelled": true}, "nil/cancelled"},
+	} {
+		var r struct {
+			ClientActions []rexapi.QueuedAction `json:"client_actions"`
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- c.Call(ctx, "client.action", map[string]any{"action": tc.action, "origin": "key"}, &r)
+		}()
+		var p rexapi.PromptRequest
+		next(c, "client_prompt_requested", &p)
+		if p.Action != tc.action || p.TimeoutMS <= 0 || tc.action == "pick" && (len(p.Prompt.Items) != 2 || p.Prompt.Items[1].ID != "2") {
+			t.Errorf("%s: request %+v", tc.action, p)
+		}
+		if err := c.Call(ctx, "client.reply", map[string]any{"call_id": p.CallID, "result": tc.result}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("%s: %v", tc.action, err)
+		}
+		if len(r.ClientActions) != 1 || r.ClientActions[0].Action != tc.want {
+			t.Errorf("%s with %v: the action got %+v, want %q", tc.action, tc.result, r.ClientActions, tc.want)
+		}
+		var end struct {
+			CallID string `json:"call_id"`
+			Reason string `json:"reason"`
+		}
+		next(other, "client_prompt_ended", &end)
+		if end.CallID != p.CallID || end.Reason != "answered" {
+			t.Errorf("%s: the other client got %+v", tc.action, end)
+		}
+	}
+}
+
 // TestTypedTextArrivesUnchanged is the specification of how Rex types a
 // key that trex sends as unidentified: the program reads its text
 // unchanged, here every character of an Italian keyboard that is not a
