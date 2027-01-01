@@ -49,7 +49,7 @@ func (a *app) promptRequested(payload json.RawMessage) {
 	q.until = time.Now().Add(time.Duration(q.TimeoutMS) * time.Millisecond)
 	a.question = q
 	a.dirty = true
-	if a.runsHere(q.Action) && !a.typedAt.After(a.ranAt) && time.Since(a.ranAt) < userWaits {
+	if a.expectsQuestion(q.Action) {
 		a.showQuestion()
 	}
 }
@@ -117,7 +117,11 @@ func (a *app) showQuestion() {
 			result = answer()
 		}
 		a.mayChangeAll() // the action goes on
-		a.ranAt = time.Now()
+		for _, run := range a.runs {
+			if run.name == q.Action {
+				run.asksBy = time.Now().Add(userWaits)
+			}
+		}
 		a.sendReply(map[string]any{"call_id": q.CallID, "result": result})
 	})
 	q.modal = a.modal

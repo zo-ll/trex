@@ -221,7 +221,6 @@ func TestQuestionOfAnotherClient(t *testing.T) {
 func TestQuestionAfterTyping(t *testing.T) {
 	a, _ := testApp(t, twoPanes(), "left")
 	a.startRun("act")
-	a.ranAt = time.Now()
 	typeKeys(a, "l")
 	ask(a, `{"kind":"input","title":"T"}`)
 	if a.modal != nil {
@@ -234,7 +233,8 @@ func TestQuestionAfterTyping(t *testing.T) {
 		t.Fatal("the next question does not open")
 	}
 	a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
-	a.ranAt = a.ranAt.Add(-userWaits) // the action works for a while
+	a.runs[0].asksBy = time.Now() // the action works for a while
+	a.startRun("other")           // that changes nothing for act
 	ask(a, `{"kind":"input","title":"T3"}`)
 	if a.modal != nil {
 		t.Fatal("a late question took the keys")
@@ -274,6 +274,20 @@ func TestRunKnowsItsPane(t *testing.T) {
 	a.runSteps() // the view came
 	if run.block != "right" || a.endRun(run) {
 		t.Errorf("the action started in %q", run.block)
+	}
+	// A view with more changes, or a later request: the pane at the start is not
+	// known, so a slow action counts as moved.
+	for _, later := range []func(){func() { focus("left") }, func() { a.focuses++ }} {
+		a.changing++
+		run = old(a.startRun("unsure"))
+		a.changing--
+		a.changed = a.view.Revision + 1
+		focus("right")
+		later()
+		a.runSteps()
+		if !a.endRun(run) {
+			t.Errorf("trex took %q for the pane at the start", run.block)
+		}
 	}
 	if len(a.runs) != 0 {
 		t.Errorf("%d runs stay", len(a.runs))

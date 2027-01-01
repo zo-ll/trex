@@ -173,30 +173,46 @@ func (a *app) performQueued(queued []rexapi.QueuedAction, sid string, moved bool
 // actionRun is a server action that the user ran here.
 type actionRun struct {
 	name, sid string
-	block     string // the focused pane at the start, or "" while trex waits for the view
 	at        time.Time
+	asksBy    time.Time // until then, the user expects a question
+	// block is the focused pane at the start, or "" while trex waits for the view
+	// or when it cannot know the pane.
+	block   string
+	unsure  bool // trex cannot know it
+	focuses int  // a.focuses at the start
 }
 
 func (a *app) startRun(name string) *actionRun {
-	a.ranAt = time.Now()
-	run := &actionRun{name: name, sid: a.sid, at: a.ranAt}
+	now := time.Now()
+	run := &actionRun{name: name, sid: a.sid, at: now, asksBy: now.Add(userWaits), focuses: a.focuses}
+	if a.view != nil && a.viewIsCurrent() {
+		run.block = a.focusedBlock()
+	}
 	a.runs = append(a.runs, run)
-	a.noteStarts()
 	return run
 }
 
-// noteStarts notes the focused pane for the runs that just started. A request
-// before them can have moved the focus, so it waits for the view after that.
+// noteStarts notes the focused pane for the runs that began while a request to
+// move the focus was on its way. Only the view right after that request shows it:
+// a later one can have the effect of the action itself, or of a later request.
 func (a *app) noteStarts() {
+	if a.view == nil || !a.viewIsCurrent() {
+		return
+	}
 	for _, run := range a.runs {
-		if run.block == "" && run.sid == a.sid && a.view != nil && a.viewIsCurrent() {
+		if run.block != "" || run.unsure || run.sid != a.sid {
+			continue
+		}
+		if a.view.Revision == a.changed && a.focuses == run.focuses {
 			run.block = a.focusedBlock()
+		} else {
+			run.unsure = true
 		}
 	}
 }
 
 // endRun ends a run. moved tells that the focus is on another pane than at its
-// start. Another client or the user can have moved it while the action worked or
+// start, or can be. Another client or the user can have moved it while the action worked or
 // waited for an answer, and a question can have named the pane from before. An
 // action that ends at once can only have moved the focus itself, on purpose.
 func (a *app) endRun(run *actionRun) (moved bool) {
@@ -208,6 +224,14 @@ func (a *app) endRun(run *actionRun) (moved bool) {
 // shorter than the time in which somebody answers a question.
 const quickRun = 300 * time.Millisecond
 
+// expectsQuestion reports whether the user ran the action here just now, or
+// answered its last question, and typed nothing for a program since.
+func (a *app) expectsQuestion(name string) bool {
+	return slices.ContainsFunc(a.runs, func(r *actionRun) bool {
+		return r.name == name && time.Now().Before(r.asksBy) && !a.typedAt.After(r.asksBy.Add(-userWaits))
+	})
+}
+
 // runsHere reports whether the user ran the action here, and it still works.
 func (a *app) runsHere(name string) bool {
 	return slices.ContainsFunc(a.runs, func(r *actionRun) bool { return r.name == name })
@@ -216,7 +240,7 @@ func (a *app) runsHere(name string) bool {
 // anyPane holds the actions that depend on the session, but not on the focused
 // pane or window.
 var anyPane = map[string]bool{
-	"pane.new_floating": true, "window.new": true, "window.focus": true,
+	"window.new": true, "window.focus": true,
 	"session.rename": true, "session.destroy": true, "session.save": true,
 }
 

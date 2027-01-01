@@ -125,7 +125,6 @@ type app struct {
 	closed           []*closedPane  // for an undo, the last one at the end
 	question         *question      // of a config action, or nil
 	runs             []*actionRun   // server actions that run now
-	ranAt            time.Time      // when the user last ran a server action or answered its question
 	typedAt          time.Time      // of the last key or paste outside a dialog
 	lost             bool           // events are gone, and trex must read the state again
 	refreshing       bool           // refresh waits for the view
