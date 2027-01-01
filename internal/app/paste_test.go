@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/trex/internal/pane"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
@@ -34,5 +35,41 @@ func TestPasteTooLarge(t *testing.T) {
 	}
 	if err := c.Call(a.ctx, "m", nil, nil); err != nil {
 		t.Errorf("the connection is gone: %v", err)
+	}
+}
+
+// The user sees the refusal also while a key sequence is open, and while trex
+// passes the keys and has no status line. The next key clears it.
+func TestRefusedPasteShows(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.bindings = testKeymap
+	a.renderer, _ = pane.NewRenderer()
+	defer a.renderer.Close()
+	lastRow := func() string {
+		f := a.frame()
+		var s strings.Builder
+		for _, c := range f.Cells[(f.Rows-1)*f.Cols:] {
+			s.WriteString(max(c.Ch, " "))
+		}
+		return s.String()
+	}
+	const notice = "not pasted"
+	key := func(k input.Key) { a.handleInput(input.Event{Kind: input.EventKey, Key: k}) }
+
+	key(input.Key{Rune: 'q', Mods: input.ModAlt})
+	a.status(notice)
+	if row := lastRow(); !strings.Contains(row, notice) || !strings.Contains(row, "[alt+q]") {
+		t.Errorf("in a key sequence: %q", row)
+	}
+	key(input.Key{Name: input.KeyEscape})
+
+	a.passKeys(true)
+	a.status(notice)
+	if row := lastRow(); !strings.Contains(row, notice) {
+		t.Errorf("while trex passes the keys: %q", row)
+	}
+	key(input.Key{Rune: 'x'})
+	if row := lastRow(); strings.Contains(row, notice) {
+		t.Errorf("after the next key: %q", row)
 	}
 }

@@ -381,6 +381,9 @@ Only the remote status line shows, with the remote marks. Press F12 again, and
 the local status line and keys come back. Only a single key works to end it,
 not a sequence such as `alt+q>p`.
 
+A notice of the local trex, such as for a paste that is too large, covers the end of
+the last row until the next key.
+
 The remote trex shows its host before the session, such as `work:main`, in
 another color. Over ssh, it takes the host name. Some logins, such as one into
 WSL through Windows, do not pass `SSH_CONNECTION` on. Then set `TREX_HOST`:

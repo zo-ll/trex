@@ -54,13 +54,13 @@ func (a *app) handleInput(ev input.Event) {
 		return
 	}
 	k := ev.Key
-	if a.passing {
-		a.passKey(k)
-		return
-	}
 	if a.msg != "" {
 		a.msg = ""
 		a.dirty = true
+	}
+	if a.passing {
+		a.passKey(k)
+		return
 	}
 	// Copy mode gets its keys before the keymap, so a global binding
 	// cannot take them, except inside an open key sequence. Other keys

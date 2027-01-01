@@ -136,7 +136,9 @@ func (a *app) frame() *screen.Frame {
 		f.Cursor.Visible = false
 	}
 	a.barSpots = nil
-	if !a.passing {
+	if a.passing {
+		a.drawNotice(f)
+	} else {
 		a.drawStatus(f)
 	}
 	if len(a.pending) > 0 || a.modal != nil {

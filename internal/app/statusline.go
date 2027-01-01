@@ -41,7 +41,7 @@ func (a *app) drawStatus(f *screen.Frame) {
 	}
 	switch {
 	case len(a.pending) > 0:
-		keys, notice = "["+a.pendingText()+"]", ""
+		keys = "[" + a.pendingText() + "]"
 	case a.copy != nil && a.search.typing:
 		keys = a.searchText(max(f.Cols-20, f.Cols/2))
 	}
@@ -111,6 +111,17 @@ func (a *app) drawStatus(f *screen.Frame) {
 	b.spots = a.barSpots
 	b.last, b.now = b.now, b.last
 	b.drawn = true
+}
+
+// drawNotice shows the notice at the end of the last row, over the pane, while
+// trex passes the keys and has no status line. The next key clears it.
+func (a *app) drawNotice(f *screen.Frame) {
+	notice := strings.TrimRight(fit(a.msg, f.Cols-2), " ")
+	if f.Rows < 1 || notice == "" {
+		return
+	}
+	notice = " " + notice + " "
+	f.Text(f.Cols-text.DisplayWidth(notice), f.Rows-1, notice, "\x1b[33m")
 }
 
 // statusBar keeps the status line of the last frame and what it came from.
