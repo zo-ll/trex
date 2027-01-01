@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -75,6 +76,15 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		news := s.Record.State == "done" || s.Record.State == "error"
 		if !ok || old.State != s.Record.State || news {
 			a.dirty = true
+		}
+		// A new percentage shows only if its program gives the mark.
+		if d := detail(s.Record); !a.dirty && d != detail(old) && s.Record.State == "working" {
+			if w := a.windowOf(be.BlockID); w != nil {
+				after := a.programStatus(w)
+				states[s.ID] = old
+				a.dirty = detail(a.programStatus(w)) != detail(after)
+				states[s.ID] = s.Record
+			}
 		}
 		if w := a.view.Active(); news && w != nil && slices.Contains(w.Blocks(), be.BlockID) {
 			a.saveVisits() // the user saw it, also if the terminal closes now
@@ -280,34 +290,69 @@ func (a *app) applyStatus(id string, records []rexapi.StatusRecord, ok bool) {
 // urgency orders the program states: the higher, the more the user must know.
 var urgency = map[string]int{"done": 1, "working": 2, "error": 3, "blocked": 4}
 
-// programState returns the most urgent program status in window w: blocked (a
-// program waits for the user), error, working, done, or "". An error and the
-// end of some work are news, so they count only in a window that the user was
-// not in since.
-func (a *app) programState(w *rexapi.Window) string {
-	return a.programStateIn(a.shownState(), a.view.ActiveWindowID, w)
+// kinds are the words for what a blocked program waits for, and the notices of
+// pane.focus_waiting, after the name of the program.
+var kinds = map[string]struct{ word, notice string }{
+	"permission": {"permission", "needs a permission"},
+	"question":   {"question", "asks a question"},
+	"auth":       {"password", "needs a password"},
 }
 
-// programStateIn is programState for window w of the session with state s.
+// detail returns what record r tells in addition to its state: what a blocked
+// program waits for, or how far a working one is. It is "" if the program did
+// not say.
+func detail(r rexapi.StatusRecord) string {
+	switch {
+	case r.State == "blocked":
+		return kinds[r.Kind].word
+	case r.State == "working" && r.Progress != nil:
+		return strconv.Itoa(*r.Progress) + "%"
+	}
+	return ""
+}
+
+// programStatus returns the record with the most urgent program status in
+// window w: blocked (a program waits for the user), error, working or done, or
+// a record without a state. An error and the end of some work are news, so they
+// count only in a window that the user was not in since. Of records with the
+// same state, it is the first one with a detail, in the order of the panes.
+func (a *app) programStatus(w *rexapi.Window) rexapi.StatusRecord {
+	return a.programStatusIn(a.shownState(), a.view.ActiveWindowID, w)
+}
+
+// programStatusIn is programStatus for window w of the session with state s.
 // active is the window that the user sees in that session, or "".
-func (a *app) programStateIn(s *sessionState, active string, w *rexapi.Window) string {
-	state := ""
+func (a *app) programStatusIn(s *sessionState, active string, w *rexapi.Window) rexapi.StatusRecord {
+	var all rexapi.StatusRecord
 	for id := range w.EachBlock() {
 		b := s.blocks[id]
 		if b == nil {
 			continue
 		}
+		var best rexapi.StatusRecord // of this block
 		for _, r := range b.states {
 			news := r.State == "done" || r.State == "error"
 			if news && (w.WindowID == active || !r.UpdatedAt.After(a.visited[w.WindowID])) {
 				continue
 			}
-			if urgency[r.State] > urgency[state] {
-				state = r.State
+			if moreUrgent(r, best) || !moreUrgent(best, r) && r.ID < best.ID { // the map has no order
+				best = r
 			}
 		}
+		if moreUrgent(best, all) {
+			all = best
+		}
 	}
-	return state
+	return all
+}
+
+// moreUrgent reports whether the user must know record r before o: its state is
+// more urgent, or it is the same and only r has a detail.
+func moreUrgent(r, o rexapi.StatusRecord) bool {
+	if d := urgency[r.State] - urgency[o.State]; d != 0 {
+		return d > 0
+	}
+	return detail(r) != "" && detail(o) == ""
 }
 
 // mark is a marker after a window's label on the status line.
@@ -317,13 +362,17 @@ type mark struct{ text, sgr string }
 // status, then a notification (●), a bell (!) and activity (#) since the user
 // was last there.
 func (a *app) windowMarks(ms []mark, w *rexapi.Window) []mark {
-	switch a.programState(w) {
+	switch r := a.programStatus(w); r.State {
 	case "blocked":
 		ms = append(ms, mark{"?", "\x1b[1;31m"})
 	case "error":
 		ms = append(ms, mark{"✗", "\x1b[1;31m"})
 	case "working":
-		ms = append(ms, mark{"…", "\x1b[36m"})
+		text := "…"
+		if d := detail(r); d != "" {
+			text = " " + d // apart from a name that ends with a digit
+		}
+		ms = append(ms, mark{text, "\x1b[36m"})
 	case "done":
 		ms = append(ms, mark{"✓", "\x1b[1;32m"})
 	}

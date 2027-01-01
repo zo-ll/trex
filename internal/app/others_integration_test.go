@@ -65,7 +65,7 @@ func TestWaitingInOtherSession(t *testing.T) {
 	a.pickSession()
 	run("picker", func() bool { return a.modal != nil })
 	items := a.modal.w.(*widget.Picker).Items
-	if !slices.ContainsFunc(items, func(s string) bool { return strings.HasSuffix(s, "other  ?") }) {
+	if !slices.ContainsFunc(items, func(s string) bool { return strings.HasSuffix(s, "other  ? question") }) {
 		t.Fatalf("items %q", items)
 	}
 	a.modal = nil
@@ -74,4 +74,7 @@ func TestWaitingInOtherSession(t *testing.T) {
 	// is there, not only in trex.
 	a.goToWaiting()
 	run("switch", func() bool { return a.sid == other && a.view != nil && a.focusedBlock() == block })
+	if !strings.HasSuffix(a.msg, " asks a question") {
+		t.Errorf("notice %q", a.msg)
+	}
 }
