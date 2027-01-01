@@ -92,6 +92,7 @@ func silentServer(t *testing.T, answer map[string]bool, delay time.Duration) str
 		if err != nil {
 			return
 		}
+		ws.SetReadLimit(64 << 10) // as the welcome says
 		ctx := r.Context()
 		ws.Read(ctx) // hello
 		ws.Write(ctx, websocket.MessageText, []byte(`{"type":"welcome","protocol":"rex.control.v1","limits":{"max_message_bytes":65536}}`))
@@ -238,5 +239,53 @@ func TestFilterDecodesForTheReceiver(t *testing.T) {
 		if want := fmt.Sprintf("b%d", i); !ev.Decoded || ev.Block.BlockID != want || ev.Block.Name != "bell" {
 			t.Fatalf("event %d: decoded %v, %+v", i, ev.Decoded, ev.Block)
 		}
+	}
+}
+
+// A request at the limit of the server goes out, and one byte more does not:
+// the server would close the connection. The limit counts the whole message,
+// and <, > and & take one byte each in it.
+func TestRequestsStayWithinTheLimit(t *testing.T) {
+	const limit = 64 << 10 // what the server says in its welcome
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := Dial(ctx, silentServer(t, map[string]bool{"m": true}, 0), "test", "0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	empty, err := c.encode("1", "m", map[string]any{"text": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := func(size int) map[string]any {
+		return map[string]any{"text": strings.Repeat("<>&", size)[:size-len(empty)]}
+	}
+	b, err := c.encode("1", "m", payload(limit))
+	if err != nil || len(b) != limit {
+		t.Fatalf("a request at the limit: %d bytes, %v", len(b), err)
+	}
+	var got struct{ Payload struct{ Text string } }
+	if err := json.Unmarshal(b, &got); err != nil || got.Payload.Text != payload(limit)["text"] {
+		t.Fatalf("the text changed: %v", err)
+	}
+	// The ID of the first Call has one digit, as above.
+	if err := c.Call(ctx, "m", payload(limit), nil); err != nil {
+		t.Fatalf("Call at the limit: %v", err)
+	}
+	for name, err := range map[string]error{
+		"Call": c.Call(ctx, "m", payload(limit+1), nil),
+		"Send": c.Send(ctx, "m", payload(limit+1)),
+	} {
+		var large *TooLargeError
+		if !errors.As(err, &large) || large.Limit != limit || large.Size <= limit || large.Method != "m" {
+			t.Errorf("%s above the limit: %v", name, err)
+		}
+	}
+	if len(c.pending) != 0 {
+		t.Errorf("%d requests still wait", len(c.pending))
+	}
+	if err := c.Call(ctx, "m", nil, nil); err != nil {
+		t.Errorf("the connection does not work after that: %v", err)
 	}
 }

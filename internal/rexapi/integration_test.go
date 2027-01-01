@@ -466,3 +466,31 @@ func TestAttachAll(t *testing.T) {
 	}
 	notified("after a resume")
 }
+
+// TestPasteLimitOfRex is the specification of the message limit: the server
+// takes a request of exactly the size in its welcome, and the connection stays.
+func TestPasteLimitOfRex(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := Dial(ctx, DefaultSocket(), "trex-test", "0", "")
+	if err != nil {
+		t.Skipf("no Rex server: %v", err)
+	}
+	defer c.Close()
+	sid, bid := scriptSession(t, ctx, c, "cat >/dev/null")
+	paste := func(n int) map[string]any {
+		return map[string]any{"session_id": sid, "block_id": bid, "event": map[string]any{
+			"type": "paste", "payload": map[string]any{"text": strings.Repeat("<", n)}}}
+	}
+	empty, err := c.encode("10", "block.event", paste(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.nextID.Store(9) // the next request has the ID 10
+	if err := c.Call(ctx, "block.event", paste(c.limit-len(empty)), nil); err != nil {
+		t.Fatalf("a request of %d bytes: %v", c.limit, err)
+	}
+	if err := c.Call(ctx, "session.view", map[string]any{"session_id": sid}, nil); err != nil {
+		t.Fatalf("the connection does not work after that: %v", err)
+	}
+}
