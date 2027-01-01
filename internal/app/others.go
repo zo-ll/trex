@@ -13,15 +13,15 @@ import (
 
 // openRead is what events change while a read of other sessions is open.
 type openRead struct {
-	touched map[string]map[string]bool // blocks with newer status, by session
-	gone    map[string]bool            // sessions that ended
-	seen    map[string]bool            // sessions that events tell of
-	then    []func()                   // to run when the read ends
-	again   bool                       // read again after it
+	touched map[string]map[string]map[string]bool // status records that changed, by session and block
+	gone    map[string]bool                       // sessions that ended
+	seen    map[string]bool                       // sessions that events tell of
+	then    []func()                              // to run when the read ends
+	again   bool                                  // read again after it
 }
 
 func newOpenRead() *openRead {
-	return &openRead{touched: map[string]map[string]bool{}, gone: map[string]bool{}, seen: map[string]bool{}}
+	return &openRead{touched: map[string]map[string]map[string]bool{}, gone: map[string]bool{}, seen: map[string]bool{}}
 }
 
 // sessionRead is what readSession read of one session.
@@ -134,7 +134,7 @@ func readSession(ctx context.Context, c *rexapi.Control, sid string) sessionRead
 }
 
 // applySession takes over what readSession read of session sid. The status
-// of a block that events changed meanwhile stays: those events are newer.
+// records that events changed meanwhile stay: those events are newer.
 func (a *app) applySession(sid string, r sessionRead) {
 	if sid == a.sid || a.reading.gone[sid] { // trex shows it by now, or it ended
 		return
@@ -144,29 +144,27 @@ func (a *app) applySession(sid string, r sessionRead) {
 		s.view = r.view
 	}
 	for id, records := range r.records {
-		if a.reading.touched[sid][id] {
-			continue
-		}
-		states := map[string]rexapi.StatusRecord{}
-		for _, rec := range records {
-			states[rec.ID] = rec
-		}
-		s.block(id).states = states
+		s.block(id).replaceStates(records, a.reading.touched[sid][id])
 	}
 	s.loaded = true
 }
 
-// touch notes that an event changed the status of a block of session sid, if
-// a read is open.
-func (a *app) touch(sid, block string) {
+// touch notes that an event changed status records of a block of session sid,
+// if a read is open.
+func (a *app) touch(sid, block string, ids ...string) {
 	if a.reading == nil {
 		return
 	}
 	a.reading.seen[sid] = true
 	if a.reading.touched[sid] == nil {
-		a.reading.touched[sid] = map[string]bool{}
+		a.reading.touched[sid] = map[string]map[string]bool{}
 	}
-	a.reading.touched[sid][block] = true
+	if a.reading.touched[sid][block] == nil {
+		a.reading.touched[sid][block] = map[string]bool{}
+	}
+	for _, id := range ids {
+		a.reading.touched[sid][block][id] = true
+	}
 }
 
 // sessionView returns the view and the state of session sid, and the window

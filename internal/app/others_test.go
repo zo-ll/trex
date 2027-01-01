@@ -100,6 +100,23 @@ func TestReadKeepsNewerEvents(t *testing.T) {
 	}
 }
 
+// An event during a read makes only its own status record newer: trex takes over
+// the other records of the same pane, whose events can be lost (#120).
+func TestReadKeepsNewerRecordsOnly(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.session("session:o").block("a").states["removed"] = rexapi.StatusRecord{ID: "removed", State: "working"}
+	a.reading = newOpenRead()
+	a.handleEvent(blockEvent("session:o", "a", "program_status_changed", `{"id":"beta","record":{"state":"working"}}`))
+	a.handleEvent(blockEvent("session:o", "a", "program_status_removed", `{"ids":["removed"]}`))
+	a.applySession("session:o", sessionRead{view: otherView(), records: map[string][]rexapi.StatusRecord{
+		"a": {{ID: "alpha", State: "blocked"}, {ID: "beta", State: "done"}, {ID: "removed", State: "working"}},
+	}})
+	states := a.sessions["session:o"].blocks["a"].states
+	if len(states) != 2 || states["alpha"].State != "blocked" || states["beta"].State != "working" {
+		t.Fatalf("states %+v", states)
+	}
+}
+
 // When trex leaves a session, it keeps its last view, so the picker can show
 // its mark at once.
 func TestLeftSessionKeepsItsView(t *testing.T) {
