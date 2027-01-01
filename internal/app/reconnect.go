@@ -96,12 +96,8 @@ func (a *app) finishReconnect(res reconnResult) {
 	// server resumed this client, so send every pane size again.
 	a.forgetPaneSizes()
 	a.sendOwed()
-	for _, b := range a.shownState().blocks {
-		b.inView = false // read it again: events were lost
-	}
-	for _, s := range a.sessions {
-		s.loaded = false // the same for the other sessions
-	}
+	a.lost, a.refreshing = false, false // all of it comes now
+	a.forgetStatus()
 	a.refreshOthers()
 	a.findInPane() // the server may have restarted
 	a.themed = map[string]bool{}
@@ -115,6 +111,18 @@ func (a *app) finishReconnect(res reconnResult) {
 	}
 	a.tellFocus()  // a change during the outage was lost
 	a.loadKeymap() // the server may have restarted with another config file
+}
+
+// forgetStatus makes trex read the program status of all sessions again, because
+// events were lost: that of the shown session with its next view, and that of
+// the others with refreshOthers.
+func (a *app) forgetStatus() {
+	for _, b := range a.shownState().blocks {
+		b.inView = false
+	}
+	for _, s := range a.sessions {
+		s.loaded = false
+	}
 }
 
 func (a *app) forgetPaneSizes() {

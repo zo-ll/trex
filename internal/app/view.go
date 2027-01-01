@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -19,7 +20,21 @@ func (a *app) fetchView() {
 		ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 		defer cancel()
 		var v rexapi.View
-		if err := c.Call(ctx, "session.view", map[string]any{"session_id": sid}, &v); err != nil {
+		err := c.Call(ctx, "session.view", map[string]any{"session_id": sid}, &v)
+		var rerr *rexapi.Error
+		if errors.As(err, &rerr) && rerr.Code == "session_not_found" {
+			// Its session_destroyed event comes too, unless it was lost.
+			a.onMain(func() {
+				a.fetchIn, a.fetchMore, a.refreshing = false, false, false
+				if sid == a.sid {
+					a.sessionEnded("session closed")
+				} else {
+					a.fetchView() // as below
+				}
+			})
+			return
+		}
+		if err != nil {
 			a.viewCh <- nil
 			return
 		}
@@ -41,6 +56,10 @@ func (a *app) fetchView() {
 // gotView takes a view that fetchView read, or nil if that failed.
 func (a *app) gotView(v *rexapi.View) {
 	a.fetchIn = false
+	if v == nil && a.refreshing {
+		a.lost = true // try again
+	}
+	a.refreshing = false
 	// A view fetched before a session switch is of the old session.
 	if v != nil && v.SessionID == a.sid && (a.view == nil || v.Revision >= a.view.Revision) {
 		a.applyView(v)

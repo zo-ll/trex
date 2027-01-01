@@ -114,14 +114,14 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 			return
 		}
 		s.Record.ID = s.ID
-		a.touch(sid, be.BlockID)
+		a.touch(sid, be.BlockID, s.ID)
 		a.session(sid).block(be.BlockID).states[s.ID] = s.Record
 	case "program_status_removed":
 		var s rexapi.StatusRemoved
 		if json.Unmarshal(be.Payload, &s) != nil {
 			return
 		}
-		a.touch(sid, be.BlockID)
+		a.touch(sid, be.BlockID, s.IDs...)
 		if st := a.sessions[sid]; st != nil {
 			if b := st.blocks[be.BlockID]; b != nil {
 				for _, id := range s.IDs {
@@ -130,6 +130,24 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 			}
 		}
 	}
+}
+
+// replaceStates replaces the status records of the block with those that the
+// server read, except the changed ones: events after the read began changed or
+// removed them.
+func (b *blockInfo) replaceStates(records []rexapi.StatusRecord, changed map[string]bool) {
+	states := map[string]rexapi.StatusRecord{}
+	for _, r := range records {
+		if !changed[r.ID] {
+			states[r.ID] = r
+		}
+	}
+	for id := range changed {
+		if s, ok := b.states[id]; ok {
+			states[id] = s
+		}
+	}
+	b.states = states
 }
 
 // change notes that an event changed record id, if a read is open.
@@ -255,18 +273,7 @@ func (a *app) applyStatus(id string, records []rexapi.StatusRecord, ok bool) {
 	if !ok {
 		return
 	}
-	states := map[string]rexapi.StatusRecord{}
-	for _, r := range records {
-		states[r.ID] = r
-	}
-	for rid := range changed {
-		if s, ok := b.states[rid]; ok {
-			states[rid] = s
-		} else {
-			delete(states, rid)
-		}
-	}
-	b.states = states
+	b.replaceStates(records, changed)
 	a.dirty = true
 }
 
