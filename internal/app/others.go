@@ -216,9 +216,7 @@ func (a *app) goToWaiting() {
 			return
 		}
 		a.goTo(sid, window, block)
-		if msg := a.waitNotice(a.session(sid).blocks[block]); msg != "" {
-			a.status(msg)
-		}
+		a.status(a.waitNotice(a.session(sid).blocks[block])) // also "", in place of the last one
 	})
 }
 

@@ -122,6 +122,7 @@ func TestWaitNotice(t *testing.T) {
 		a, _ := othersApp(t)
 		report(a, "other", "program_status_changed", `{"id":"x","record":`+c.record+`}`)
 		a.block("other").program = c.program
+		a.status("deploy needs a password") // of the pane before: rex do presses no key
 		a.goToWaiting()
 		if a.msg != c.want {
 			t.Errorf("%s %s: notice %q, want %q", c.program, c.record, a.msg, c.want)
