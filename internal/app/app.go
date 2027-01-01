@@ -104,6 +104,7 @@ type app struct {
 	keymaps       int                    // how many keymaps came, to know an old one
 	keymapHash    string                 // of the config file the bindings came from
 	keymapMsg     string                 // the keymap's last notice on the status line
+	waitMsg       string                 // the last notice of pane.focus_waiting
 	serverActions map[string]string      // that the bindings may name, with their titles
 	msg           string
 	quit          string

@@ -216,7 +216,11 @@ func (a *app) goToWaiting() {
 			return
 		}
 		a.goTo(sid, window, block)
-		a.status(a.waitNotice(a.session(sid).blocks[block])) // also "", in place of the last one
+		msg := a.waitNotice(a.session(sid).blocks[block])
+		if msg != "" || a.msg == a.waitMsg { // "" takes away only its own last notice
+			a.status(msg)
+		}
+		a.waitMsg = msg
 	})
 }
 
