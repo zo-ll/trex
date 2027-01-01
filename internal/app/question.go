@@ -38,7 +38,7 @@ func (a *app) promptRequested(payload json.RawMessage) {
 	}
 	p := q.Prompt
 	switch {
-	case p.Kind != "input" && p.Kind != "pick" || p.Multiple || p.AllowOther:
+	case p.Kind != "input" && p.Kind != "pick":
 		a.reply(q.CallID, "not_supported", "trex does not show such a question")
 		return
 	case a.modal != nil || a.question != nil:
@@ -106,9 +106,9 @@ func (a *app) showQuestion() {
 		w, answer = p, func() map[string]any { return map[string]any{"text": p.Text()} }
 	} else {
 		p := newQuestionList(title, q.Prompt)
-		a.fillFilter(&p.Picker, q.Prompt.Value)
-		p.layout(a.hostSize().Cols) // Enter can come before the first draw
-		w, answer = p, func() map[string]any { return map[string]any{"ids": []string{p.ids[p.Choice()]}} }
+		p.layout(a.hostSize().Cols)          // Enter can come before the first draw
+		pasteLine(&p.Picker, q.Prompt.Value) // the filter starts with it
+		w, answer = p, p.answer
 	}
 	a.open(w, func(ok bool) {
 		a.question = nil

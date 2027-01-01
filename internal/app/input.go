@@ -36,7 +36,7 @@ func (a *app) handleInput(ev input.Event) {
 			if p, ok := a.modal.w.(*widget.Prompt); ok {
 				p.Paste(ev.Paste)
 			} else if p := listOf(a.modal.w); p != nil {
-				a.fillFilter(p, ev.Paste)
+				pasteLine(p, ev.Paste)
 			}
 			a.dirty = true
 		case ev.Kind == input.EventKey:

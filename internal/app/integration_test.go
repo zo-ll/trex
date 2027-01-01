@@ -400,6 +400,14 @@ rex.action{ name = "text", title = "Text", run = function() out(rex.ui.input{ ti
 rex.action{ name = "pick", title = "Pick", run = function()
   out(rex.ui.pick{ title = "P", items = { { id = "1", title = "same" }, { id = "2", title = "same" } } })
 end }
+rex.action{ name = "several", title = "Several", run = function()
+  local r, why = rex.ui.pick{ title = "P", multiple = true, items = { "1", { id = "2", selected = true }, "3" } }
+  out(r and "got " .. table.concat(r, ","), why)
+end }
+rex.action{ name = "other", title = "Other", run = function()
+  local r, why = rex.ui.pick{ title = "P", allow_other = true, items = { "1" } }
+  out(type(r) == "table" and "text " .. r.text or r, why)
+end }
 `)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -438,6 +446,10 @@ end }
 		{"text", map[string]any{"cancelled": true}, "nil/cancelled"},
 		{"pick", map[string]any{"ids": []string{"2"}}, "2/nil"},
 		{"pick", map[string]any{"cancelled": true}, "nil/cancelled"},
+		{"several", map[string]any{"ids": []string{"1", "3"}}, "got 1,3/nil"},
+		{"several", map[string]any{"ids": []string{}}, "got /nil"},
+		{"other", map[string]any{"ids": []string{"1"}}, "1/nil"},
+		{"other", map[string]any{"text": " a "}, "text  a /nil"},
 	} {
 		var r struct {
 			ClientActions []rexapi.QueuedAction `json:"client_actions"`
@@ -448,7 +460,9 @@ end }
 		}()
 		var p rexapi.PromptRequest
 		next(c, "client_prompt_requested", &p)
-		if p.Action != tc.action || p.TimeoutMS <= 0 || tc.action == "pick" && (len(p.Prompt.Items) != 2 || p.Prompt.Items[1].ID != "2") {
+		if p.Action != tc.action || p.TimeoutMS <= 0 || tc.action == "pick" && (len(p.Prompt.Items) != 2 || p.Prompt.Items[1].ID != "2") ||
+			p.Prompt.Multiple != (tc.action == "several") || p.Prompt.AllowOther != (tc.action == "other") ||
+			tc.action == "several" && !p.Prompt.Items[1].Selected {
 			t.Errorf("%s: request %+v", tc.action, p)
 		}
 		if err := c.Call(ctx, "client.reply", map[string]any{"call_id": p.CallID, "result": tc.result}, nil); err != nil {

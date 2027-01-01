@@ -43,7 +43,9 @@ func (a *app) open(w dialog, done func(ok bool)) {
 func (a *app) modalKey(k input.Key) {
 	m := a.modal
 	if p := listOf(m.w); p != nil {
-		k = listKey(k)
+		if p.Ticked == nil { // else Tab ticks an item
+			k = listKey(k)
+		}
 		if step := listStep(k); step != 0 {
 			moveWrapping(p, step)
 			a.dirty = true

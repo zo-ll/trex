@@ -356,9 +356,9 @@ rex.bind("alt+q>a", "client.question")
 ```
 
 trex shows `rex.ui.input` as a text field, and `rex.ui.pick` as a list. Enter answers,
-and Escape cancels. It does not show a list with `multiple` or `allow_other` yet: if no
-other Rex app shows it, the action gets the reason `unsupported`. trex does not show
-`placeholder`, `confirm` and `icon`.
+and Escape cancels. In a list with `multiple`, Tab or a click chooses an item, and Enter
+confirms. In a list with `allow_other`, the last line, such as `Use "pear"`, answers with the
+text that you typed. trex does not show `placeholder`, `confirm` and `icon`.
 
 Rex asks on all your connected apps, and the first answer counts. A question opens by
 itself only if you ran its action in this trex less than 2 seconds before, and typed nothing

@@ -11,7 +11,8 @@ type PromptRequest struct {
 }
 
 // Prompt is a question: for a line of text (Kind input), or for a choice from
-// Items (Kind pick).
+// Items (Kind pick). With Multiple, any number of items is the answer, and with
+// AllowOther, typed text can be.
 type Prompt struct {
 	Kind       string       `json:"kind"`
 	Title      string       `json:"title"`
@@ -27,4 +28,5 @@ type PromptItem struct {
 	Title    string `json:"title"`
 	Subtitle string `json:"subtitle"`
 	Detail   string `json:"detail"`
+	Selected bool   `json:"selected"` // chosen at the start, with Multiple
 }

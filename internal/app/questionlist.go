@@ -17,9 +17,6 @@ import (
 // maxItemText is no limit in practice: Rex takes less for a whole question.
 const maxItemText = 1 << 20
 
-// maxFilter is the longest text that fillFilter takes, in characters.
-const maxFilter = 4000
-
 // questionList is the list of a pick. It lays out its lines for the width of the
 // frame, so that the text that tells two items apart is in view.
 type questionList struct {
@@ -33,6 +30,7 @@ type questionList struct {
 type questionItem struct {
 	id, title, more string
 	search          string // what the filter looks at, in lower case
+	ticked          bool   // at the last layout
 }
 
 // all is the whole text of the item, the ID last.
@@ -41,10 +39,13 @@ func (it questionItem) all() string {
 }
 
 func newQuestionList(title string, p rexapi.Prompt) *questionList {
-	l := &questionList{Picker: widget.Picker{Title: title}}
+	l := &questionList{Picker: widget.Picker{Title: title, Other: p.AllowOther}}
+	if p.Multiple {
+		l.Ticked, l.TickedMarker, l.UntickedMarker = map[string]bool{}, "[x] ", "[ ] "
+	}
 	for _, it := range p.Items {
 		more := strings.TrimSpace(plain(it.Subtitle, maxItemText) + "  " + plain(it.Detail, maxItemText))
-		q := questionItem{id: it.ID, title: cmp.Or(plain(it.Title, maxItemText), plain(it.ID, maxItemText), "-"), more: more}
+		q := questionItem{ticked: it.Selected, id: it.ID, title: cmp.Or(plain(it.Title, maxItemText), plain(it.ID, maxItemText), "-"), more: more}
 		q.search = strings.ToLower(q.all())
 		l.items = append(l.items, q)
 	}
@@ -72,7 +73,11 @@ func (l *questionList) layout(cols int) {
 		return
 	}
 	l.cols = cols
-	room := max(min(92, cols-4)-2, 1)
+	room := max(min(92, cols-4)-2-len(l.TickedMarker), 1)
+	for i, line := range l.Items { // the ticks go to the new lines
+		l.items[i].ticked = l.Ticked[line]
+	}
+	clear(l.Ticked)
 	lines := make([]string, len(l.items))
 	same := map[string][]int{} // the items with each line
 	for i, it := range l.items {
@@ -96,7 +101,7 @@ func (l *questionList) layout(cols int) {
 			if n+1 < len(group) {
 				after = samePrefix(all[i], all[group[n+1]])
 			}
-			lines[i] = join(l.items[i].title, l.items[i].from(all[i], max(before, after)), room)
+			lines[i] = join(l.items[i].title, l.items[i].from(all[i], max(before, after), (room-2)/2), room)
 			before = after
 		}
 	}
@@ -117,19 +122,24 @@ func (l *questionList) layout(cols int) {
 		}
 		used[line] = true
 		l.Items[i], l.ids[line] = line, l.items[i].id
+		if l.Ticked != nil && l.items[i].ticked {
+			l.Ticked[line] = true
+		}
 	}
 }
 
 // from returns the text of the item, which is all, from a little before byte at,
-// where it starts to differ from another item.
-func (it questionItem) from(all string, at int) string {
+// where it starts to differ from another item. The line has room for at least
+// width columns of it, so the place itself shows.
+func (it questionItem) from(all string, at, width int) string {
 	id := len(all) - len(plain(it.id, maxItemText))
 	for _, start := range []int{id, len(it.title) + 2} { // a whole ID or detail, if the place is near its start
-		if at >= start && at-start <= 12 {
+		if at >= start && at-start <= min(12, width/2) {
 			return strings.TrimSpace(all[start:])
 		}
 	}
-	at = max(at-8, 0)
+	at = min(at, len(all)-1) // the other item can have more text after all of this one
+	at = max(at-min(8, max(width/2-3, 0)), 0)
 	for at > 0 && !utf8.RuneStart(all[at]) {
 		at--
 	}
@@ -172,29 +182,31 @@ func (l *questionList) Draw(f *screen.Frame) {
 	l.Picker.Draw(f)
 }
 
-// Key keeps the list open at Enter while nothing matches the filter: to close it
-// would cancel the action.
-func (l *questionList) Key(k input.Key) (done, ok bool) {
-	if k.Name == input.KeyEnter && l.Choice() == "" {
-		return false, false
+// answer is the answer for the server: the chosen IDs, in the order of the items,
+// or the typed text.
+func (l *questionList) answer() map[string]any {
+	if text, ok := l.Typed(); ok {
+		return map[string]any{"text": text}
 	}
-	return l.Picker.Key(k)
-}
-
-// fillFilter adds s, on one line, to the filter of a list. A part of it could
-// match a wrong item, so trex takes all of it or nothing.
-func (a *app) fillFilter(p *widget.Picker, s string) {
-	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(s)
-	if utf8.RuneCountInString(s) > maxFilter {
-		a.status("the text is too long for the filter")
-		return
+	if l.Ticked == nil {
+		return map[string]any{"ids": []string{l.ids[l.Choice()]}}
 	}
-	items, match := p.Items, p.Match
-	p.Items, p.Match = nil, nil // so that only the whole text is looked up
-	for _, r := range s {
-		if r >= ' ' && r != 0x7f {
-			p.Key(input.Key{Rune: r})
+	ids := []string{} // not null if none is chosen
+	for _, line := range l.Items {
+		if l.Ticked[line] {
+			ids = append(ids, l.ids[line])
 		}
 	}
-	p.Items, p.Match = items, match
+	return map[string]any{"ids": ids}
 }
+
+// Key keeps the list open at Enter while there is nothing to pick: to close it
+// would cancel the action.
+func (l *questionList) Key(k input.Key) (done, ok bool) {
+	done, ok = l.Picker.Key(k)
+	return done && (ok || k.Name != input.KeyEnter), ok
+}
+
+// pasteLine pastes text into the filter of a list. A tab is a space there, as in
+// the lines of the list.
+func pasteLine(p *widget.Picker, s string) { p.Paste(strings.ReplaceAll(s, "\t", " ")) }

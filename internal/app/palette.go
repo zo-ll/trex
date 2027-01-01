@@ -191,6 +191,9 @@ func fuzzyMatch(query string, items []string) []string {
 // the one before it counts less.
 func fuzzyScore(q, s []rune) (best int, ok bool) {
 	const none = math.MinInt
+	if len(q) > len(s) { // such as a long paste
+		return 0, false
+	}
 	word := func(at int) int {
 		if at == 0 || !unicode.IsLetter(s[at-1]) && !unicode.IsDigit(s[at-1]) {
 			return 4 // the start of a word
