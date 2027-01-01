@@ -14,8 +14,11 @@ import (
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
-// maxItemText is how much of each text of an item trex uses, in characters.
-const maxItemText = 1000
+// maxItemText is no limit in practice: Rex takes less for a whole question.
+const maxItemText = 1 << 20
+
+// maxFilter is the longest text that fillFilter takes, in characters.
+const maxFilter = 4000
 
 // questionList is the list of a pick. It lays out its lines for the width of the
 // frame, so that the text that tells two items apart is in view.
@@ -46,7 +49,6 @@ func newQuestionList(title string, p rexapi.Prompt) *questionList {
 		l.items = append(l.items, q)
 	}
 	l.Match = l.match
-	typeText(&l.Picker, p.Value) // the filter starts with it
 	return l
 }
 
@@ -179,15 +181,20 @@ func (l *questionList) Key(k input.Key) (done, ok bool) {
 	return l.Picker.Key(k)
 }
 
-// typeText types the start of s, on one line, into the filter of a list.
-func typeText(p *widget.Picker, s string) {
+// fillFilter adds s, on one line, to the filter of a list. A part of it could
+// match a wrong item, so trex takes all of it or nothing.
+func (a *app) fillFilter(p *widget.Picker, s string) {
 	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(s)
-	for n, r := range []rune(s) {
-		if n == 200 {
-			return
-		}
+	if utf8.RuneCountInString(s) > maxFilter {
+		a.status("the text is too long for the filter")
+		return
+	}
+	items, match := p.Items, p.Match
+	p.Items, p.Match = nil, nil // so that only the whole text is looked up
+	for _, r := range s {
 		if r >= ' ' && r != 0x7f {
 			p.Key(input.Key{Rune: r})
 		}
 	}
+	p.Items, p.Match = items, match
 }

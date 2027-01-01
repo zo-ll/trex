@@ -132,7 +132,7 @@ func TestKeymapRunsServerActionsAndForwards(t *testing.T) {
 		t.Fatalf("alt+q x: %v", act)
 	}
 	*log = nil
-	a.performQueued([]rexapi.QueuedAction{{Action: "pane.zoom"}, {Action: "no.such"}}, a.sid)
+	a.performQueued([]rexapi.QueuedAction{{Action: "pane.zoom"}, {Action: "no.such"}}, a.sid, false)
 	if got := methods(*log); got != "session.zoom_block" {
 		t.Fatalf("queued actions sent %q", got)
 	}

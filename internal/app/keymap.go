@@ -133,7 +133,7 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 		return
 	}
 	if a.running == nil {
-		a.running = map[string]int{}
+		a.running, a.moved = map[string]int{}, map[string]bool{}
 	}
 	a.running[name]++
 	a.ranAt = time.Now()
@@ -146,31 +146,42 @@ func (a *app) serverAction(name string, args map[string]any, origin string) {
 		err := c.Call(ctx, "client.action", req, &r)
 		return func() {
 			a.running[name]--
+			moved := a.moved[name]
+			delete(a.moved, name)
 			if err != nil {
 				a.status(name + ": " + err.Error())
 				return
 			}
-			a.performQueued(r.ClientActions, sid)
+			a.performQueued(r.ClientActions, sid, moved)
 		}
 	})
 }
 
 // performQueued performs the actions that a config file action queued
 // for trex, when it ran in session sid. It skips names that trex does not know.
-// Meanwhile trex can have gone to another session, for example while the action
-// waited for an answer: what is about a session or its panes must not run there.
-func (a *app) performQueued(queued []rexapi.QueuedAction, sid string) {
-	moved := sid != a.sid
+// Meanwhile trex can have gone to another session, or another client can have
+// moved the focus while a question was open (moved). Then the queued actions are
+// about another pane than the user thinks, and do not run.
+func (a *app) performQueued(queued []rexapi.QueuedAction, sid string, moved bool) {
 	for _, q := range queued {
 		act, ok := actions[q.Action]
 		switch {
 		case !ok:
-		case moved && !anySession[q.Action]:
+		case sid != a.sid && !anySession[q.Action]:
 			a.status(q.Action + " not run: trex shows another session now")
+		case moved && !anySession[q.Action] && !anyPane[q.Action]:
+			a.status(q.Action + " not run: another pane has the focus now")
 		default:
 			act.run(a, q.Args)
 		}
 	}
+}
+
+// anyPane holds the actions that depend on the session, but not on the focused
+// pane or window.
+var anyPane = map[string]bool{
+	"pane.new_floating": true, "window.new": true, "window.focus": true,
+	"session.rename": true, "session.destroy": true, "session.save": true,
 }
 
 // anySession holds the actions that do not depend on the session that trex shows.

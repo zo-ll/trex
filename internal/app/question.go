@@ -14,6 +14,7 @@ import (
 type question struct {
 	rexapi.PromptRequest
 	until time.Time // the server takes no answer after that
+	block string    // the focused pane when it came, which it can be about
 	modal *modal
 }
 
@@ -43,6 +44,7 @@ func (a *app) promptRequested(payload json.RawMessage) {
 		return
 	}
 	q.until = time.Now().Add(time.Duration(q.TimeoutMS) * time.Millisecond)
+	q.block = a.focusedBlock()
 	a.question = q
 	a.dirty = true
 	if a.running[q.Action] > 0 && !a.typedAt.After(a.ranAt) {
@@ -66,10 +68,16 @@ func (a *app) questionNotice() string {
 		return ""
 	}
 	how := "click here"
-	for _, b := range a.workingBindings() {
-		if b.Action == questionAction {
-			how = keysText(b)
-			break
+	switch {
+	case a.passing: // no status line to click, and the pane gets the keys
+		how = "leave pass keys first"
+	case a.copy != nil || a.exclusive(): // these take the keys
+	default:
+		for _, b := range a.workingBindings() {
+			if b.Action == questionAction && b.Mode == "" {
+				how = keysText(b)
+				break
+			}
 		}
 	}
 	return plain(cmp.Or(a.serverActions[q.Action], q.Action), 30) + " asks: " + how
@@ -96,6 +104,7 @@ func (a *app) showQuestion() {
 		w, answer = p, func() map[string]any { return map[string]any{"text": p.Text()} }
 	} else {
 		p := newQuestionList(title, q.Prompt)
+		a.fillFilter(&p.Picker, q.Prompt.Value)
 		p.layout(a.hostSize().Cols) // Enter can come before the first draw
 		w, answer = p, func() map[string]any { return map[string]any{"ids": []string{p.ids[p.Choice()]}} }
 	}
@@ -107,9 +116,18 @@ func (a *app) showQuestion() {
 		}
 		a.mayChangeAll() // the action goes on
 		a.ranAt = time.Now()
+		a.noteMove(q)
 		a.sendReply(map[string]any{"call_id": q.CallID, "result": result})
 	})
 	q.modal = a.modal
+}
+
+// noteMove notes for performQueued if another pane got the focus while the question
+// of an action that runs here was open. Another client can have answered it.
+func (a *app) noteMove(q *question) {
+	if a.running[q.Action] > 0 && a.focusedBlock() != q.block {
+		a.moved[q.Action] = true
+	}
 }
 
 // promptEnded closes a question that another client answered, or that ended in
@@ -137,6 +155,9 @@ func (a *app) promptEnded(payload json.RawMessage) {
 func (a *app) closeQuestion(why string) {
 	q := a.question
 	a.question = nil
+	if q != nil {
+		a.noteMove(q)
+	}
 	a.dirty = a.dirty || q != nil
 	if q != nil && q.modal != nil && a.modal == q.modal {
 		a.modal = nil

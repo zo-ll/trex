@@ -153,7 +153,7 @@ func TestQuestionFilterAndResize(t *testing.T) {
 	l := lines(t, rexapi.Prompt{Items: []rexapi.PromptItem{
 		{ID: "1", Title: "x", Detail: strings.Repeat("word ", 40) + "needle"}, {ID: "2", Title: "y"}, {ID: "3", Title: strings.Repeat("z", 90) + " needle"},
 	}})
-	typeText(&l.Picker, "needle")
+	(&app{}).fillFilter(&l.Picker, "needle")
 	l.Key(named(input.KeyDown))
 	l.layout(40)
 	if got := l.ids[l.Choice()]; got != "3" {
@@ -239,14 +239,76 @@ func TestQuestionAfterTyping(t *testing.T) {
 // What an action queued for its session does not run in another one.
 func TestQueuedActionsOfAnotherSession(t *testing.T) {
 	a, log := testApp(t, twoPanes(), "left")
-	a.performQueued([]rexapi.QueuedAction{{Action: "pane.close"}, {Action: "client.keys"}}, "session:old")
+	a.performQueued([]rexapi.QueuedAction{{Action: "pane.close"}, {Action: "client.keys"}}, "session:old", false)
 	if len(*log) != 0 || a.modal == nil || !strings.Contains(a.msg, "pane.close not run") {
 		t.Fatalf("sent %q, list %v, notice %q", methods(*log), a.modal != nil, a.msg)
 	}
-	for name := range anySession {
-		if _, ok := actions[name]; !ok {
-			t.Errorf("no action %s", name)
+	for _, names := range []map[string]bool{anySession, anyPane} {
+		for name := range names {
+			if _, ok := actions[name]; !ok {
+				t.Errorf("no action %s", name)
+			}
 		}
+	}
+}
+
+// Another client moves the focus while the question is open: what the action
+// queued was about the pane from before.
+func TestQueuedActionsAfterFocusMove(t *testing.T) {
+	for i, move := range []bool{false, true, true} {
+		a, log := testApp(t, twoPanes(), "left")
+		a.running, a.moved = map[string]int{"act": 1}, map[string]bool{}
+		ask(a, `{"kind":"input","title":"Close left?"}`)
+		if move {
+			v := *a.view
+			v.Windows = append([]rexapi.Window(nil), v.Windows...)
+			v.Windows[0].FocusedBlockID = "right"
+			a.view = &v
+		}
+		if i == 2 { // the other client answers too
+			a.handleEvent(rexapi.Event{Type: "client_prompt_ended", Payload: []byte(`{"call_id":"9","reason":"answered"}`)})
+		} else {
+			a.handleInput(input.Event{Kind: input.EventKey, Key: named(input.KeyEnter)})
+		}
+		if a.moved["act"] != move {
+			t.Fatalf("moved %v, want %v", a.moved["act"], move)
+		}
+		*log = nil
+		a.performQueued([]rexapi.QueuedAction{{Action: "pane.close"}, {Action: "window.new"}}, a.sid, a.moved["act"])
+		if got := count(*log, "block.close"); (got == 0) != move || count(*log, "session.new_window") != 1 {
+			t.Errorf("moved %v: sent %q", move, methods(*log))
+		}
+	}
+}
+
+// The filter takes a long text whole, or not at all with a notice.
+func TestLongFilter(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	path := strings.Repeat("/folder", 50)
+	p := rexapi.Prompt{Items: []rexapi.PromptItem{{ID: path + "/staging.md", Title: "x"}, {ID: path + "/production.md", Title: "x"}}}
+	l := lines(t, p)
+	a.fillFilter(&l.Picker, path+"/production.md\n")
+	if got := l.ids[l.Choice()]; got != path+"/production.md" {
+		t.Fatalf("selected %q", got)
+	}
+	l = lines(t, p)
+	a.fillFilter(&l.Picker, strings.Repeat("x", maxFilter+1))
+	if l.Choice() == "" || a.msg == "" {
+		t.Fatalf("choice %q, notice %q", l.Choice(), a.msg)
+	}
+}
+
+// The notice names only what opens the question in the present mode.
+func TestQuestionNoticeInModes(t *testing.T) {
+	a, _ := testApp(t, twoPanes(), "left")
+	a.bindings = []rexapi.Binding{{Keys: []string{"alt+u"}, Action: questionAction}}
+	ask(a, `{"kind":"input","title":"T"}`)
+	if got := a.questionNotice(); got != "act asks: alt+u" {
+		t.Errorf("notice %q", got)
+	}
+	a.passing = true
+	if got := a.questionNotice(); got != "act asks: leave pass keys first" {
+		t.Errorf("notice while trex passes the keys %q", got)
 	}
 }
 
@@ -284,7 +346,7 @@ func TestQuestionEnds(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, log := testApp(t, twoPanes(), "left")
-			a.running = map[string]int{"act": 1}
+			a.running, a.moved = map[string]int{"act": 1}, map[string]bool{}
 			ask(a, `{"kind":"input","title":"T"}`)
 			if a.modal == nil {
 				t.Fatal("no question")
