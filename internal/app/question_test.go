@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zo-ll/tide/input"
+	"github.com/zo-ll/tide/screen"
 	"github.com/zo-ll/tide/text"
 	"github.com/zo-ll/tide/widget"
 	"github.com/zo-ll/trex/internal/rexapi"
@@ -45,7 +46,10 @@ func named(name string) input.Key { return input.Key{Name: name} }
 // The answers to the questions of an action that the user ran here.
 func TestQuestions(t *testing.T) {
 	const pick = `{"kind":"pick","title":"P","items":[{"id":"1","title":"same"},{"id":"2","title":"same"},{"id":"3","title":"last","subtitle":"sub","detail":"det"}]}`
-	enter, esc, down := named(input.KeyEnter), named(input.KeyEscape), named(input.KeyDown)
+	const items = `"items":[{"id":"1","title":"same"},{"id":"2","title":"same","selected":true},{"id":"3","title":"last"}]}`
+	const several = `{"kind":"pick","title":"P","multiple":true,` + items
+	const other = `{"kind":"pick","title":"P","allow_other":true,` + items
+	enter, esc, down, tab := named(input.KeyEnter), named(input.KeyEscape), named(input.KeyDown), named(input.KeyTab)
 	letter := func(r rune) input.Key { return input.Key{Rune: r} }
 	for _, c := range []struct {
 		name, prompt string
@@ -61,8 +65,18 @@ func TestQuestions(t *testing.T) {
 		{"no match stays open", pick, []input.Key{letter('z'), enter}, ``},
 		{"first filter", `{"kind":"pick","title":"P","value":"la","items":[{"id":"1","title":"first"},{"id":"2","title":"last"}]}`, []input.Key{enter}, `{"ids":["2"]}`},
 		{"no items", `{"kind":"pick","title":"P"}`, []input.Key{enter, esc}, `{"cancelled":true}`},
-		{"several", `{"kind":"pick","title":"P","multiple":true}`, nil, `not_supported`},
-		{"typed text", `{"kind":"pick","title":"P","allow_other":true}`, nil, `not_supported`},
+		{"several", several, []input.Key{tab, down, tab, enter}, `{"ids":["1","2","3"]}`},
+		{"the first is chosen at the start", several, []input.Key{enter}, `{"ids":["2"]}`},
+		{"none of several", several, []input.Key{down, tab, enter}, `{"ids":[]}`},
+		{"several over filters", several, []input.Key{letter('l'), tab, named(input.KeyBackspace), tab, enter}, `{"ids":["1","2","3"]}`},
+		{"several, cancelled", several, []input.Key{tab, esc}, `{"cancelled":true}`},
+		{"several of no items", `{"kind":"pick","title":"P","multiple":true}`, []input.Key{enter}, `{"ids":[]}`},
+		{"typed text", other, []input.Key{letter(' '), letter('l'), down, enter}, `{"text":" l"}`},
+		{"typed text without a match", other, []input.Key{letter('z'), enter}, `{"text":"z"}`},
+		{"an item in place of the text", other, []input.Key{letter('l'), enter}, `{"ids":["3"]}`},
+		{"up to the text", other, []input.Key{letter('s'), named(input.KeyUp), enter}, `{"text":"s"}`},
+		{"no items and no text", `{"kind":"pick","title":"P","allow_other":true}`, []input.Key{enter}, ``},
+		{"the text from the action", `{"kind":"pick","title":"P","allow_other":true,"value":"new"}`, []input.Key{enter}, `{"text":"new"}`},
 		{"unknown kind", `{"kind":"color","title":"P"}`, nil, `not_supported`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -152,7 +166,7 @@ func TestQuestionFilterAndResize(t *testing.T) {
 	l := lines(t, rexapi.Prompt{Items: []rexapi.PromptItem{
 		{ID: "1", Title: "x", Detail: strings.Repeat("word ", 40) + "needle"}, {ID: "2", Title: "y"}, {ID: "3", Title: strings.Repeat("z", 90) + " needle"},
 	}})
-	(&app{}).fillFilter(&l.Picker, "needle")
+	pasteLine(&l.Picker, "needle")
 	l.Key(named(input.KeyDown))
 	l.layout(40)
 	if got := l.ids[l.Choice()]; got != "3" {
@@ -323,20 +337,32 @@ func TestQueuedActionsAfterFocusMove(t *testing.T) {
 	}
 }
 
-// The filter takes a long text whole, or not at all with a notice.
+// The filter takes a long text whole.
 func TestLongFilter(t *testing.T) {
-	a, _ := testApp(t, twoPanes(), "left")
-	path := strings.Repeat("/folder", 50)
-	p := rexapi.Prompt{Items: []rexapi.PromptItem{{ID: path + "/staging.md", Title: "x"}, {ID: path + "/production.md", Title: "x"}}}
-	l := lines(t, p)
-	a.fillFilter(&l.Picker, path+"/production.md\n")
+	path := strings.Repeat("/folder", 2000)
+	l := lines(t, rexapi.Prompt{Items: []rexapi.PromptItem{{ID: path + "/staging.md", Title: "x"}, {ID: path + "/production.md", Title: "x"}}})
+	pasteLine(&l.Picker, path+"/production.md\n")
 	if got := l.ids[l.Choice()]; got != path+"/production.md" {
 		t.Fatalf("selected %q", got)
 	}
-	l = lines(t, p)
-	a.fillFilter(&l.Picker, strings.Repeat("x", maxFilter+1))
-	if l.Choice() == "" || a.msg == "" {
-		t.Fatalf("choice %q, notice %q", l.Choice(), a.msg)
+}
+
+// A resize lays out the lines again, and the ticks stay with their items.
+func TestTicksStayAtAResize(t *testing.T) {
+	long := strings.Repeat("long title ", 9)
+	p := rexapi.Prompt{Multiple: true, Items: []rexapi.PromptItem{{ID: "a", Title: long + "one"}, {ID: "b", Title: long + "two", Selected: true}, {ID: "c", Title: "c"}}}
+	l := newQuestionList("P", p)
+	l.layout(100)
+	l.Key(named(input.KeyTab))
+	before := l.Items[0]
+	for _, cols := range []int{40, 76, 20} {
+		l.Draw(screen.NewFrame(cols, 20))
+		if got := fmt.Sprint(l.answer()["ids"]); got != "[a b]" || len(l.Ticked) != 2 {
+			t.Errorf("%d columns: answer %s, ticked %v", cols, got, l.Ticked)
+		}
+	}
+	if l.Items[0] == before {
+		t.Error("the lines did not change")
 	}
 }
 
