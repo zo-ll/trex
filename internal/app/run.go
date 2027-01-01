@@ -168,6 +168,7 @@ func Run(sock, label string) error {
 			a.relayout()
 		case <-slowTick.C:
 			a.refreshLost()
+			a.checkQuestion(time.Now())
 			if a.viewIsOld() && !a.fetchIn && !a.reconnecting {
 				a.fetchView() // the last read failed
 			}

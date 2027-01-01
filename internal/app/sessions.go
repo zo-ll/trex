@@ -211,7 +211,9 @@ func (a *app) leaveSession(sid string) {
 // showSession is enterSession without the detach. It returns the session to
 // detach from, or "".
 func (a *app) showSession(sid string, v *rexapi.View) string {
-	a.modal = nil
+	if a.question == nil || a.modal != a.question.modal { // that is not about a session
+		a.modal = nil
+	}
 	a.releaseAll()
 	a.held = nil
 	if a.copy != nil {

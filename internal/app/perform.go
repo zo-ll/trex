@@ -63,18 +63,10 @@ func (a *app) sendReply(req map[string]any) {
 		a.sendHook("client.reply", req)
 		return
 	}
-	a.c.Send(a.ctx, "client.reply", req)
-}
-
-// promptRequested answers a question that a config action asks with
-// rex.ui. trex shows no such prompts, so it answers not_supported at
-// once: the action then goes on without an answer, instead of waiting
-// until the question times out.
-func (a *app) promptRequested(payload json.RawMessage) {
-	var p struct {
-		CallID string `json:"call_id"`
-	}
-	if json.Unmarshal(payload, &p) == nil && p.CallID != "" {
-		a.reply(p.CallID, "not_supported", "trex shows no prompts from actions")
+	var large *rexapi.TooLargeError
+	if errors.As(a.c.Send(a.ctx, "client.reply", req), &large) {
+		a.status("the answer is too large")
+		a.c.Send(a.ctx, "client.reply", map[string]any{"call_id": req["call_id"],
+			"error": map[string]any{"code": "internal", "message": "the answer is too large"}})
 	}
 }

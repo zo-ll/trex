@@ -79,6 +79,8 @@ func listOf(w dialog) *widget.Picker {
 		return &w.Picker
 	case *paletteList:
 		return &w.Picker
+	case *questionList:
+		return &w.Picker
 	}
 	return nil
 }
@@ -166,10 +168,20 @@ func (a *app) call(method string, payload map[string]any, then func(error)) {
 // later runs work off the main loop, where it may wait for the server, and
 // then runs the func it returns on the main loop.
 func (a *app) later(work func(ctx context.Context, c *rexapi.Control) func()) {
+	a.laterWithin(30*time.Second, work)
+}
+
+// laterWithin is later with another limit. With 0, only the end of the connection
+// or of trex ends a wait for the server.
+func (a *app) laterWithin(limit time.Duration, work func(ctx context.Context, c *rexapi.Control) func()) {
 	c := a.c // read on the main loop, which is the only writer of a.c
 	go func() {
-		ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
-		defer cancel()
+		ctx := a.ctx
+		if limit > 0 {
+			var cancel func()
+			ctx, cancel = context.WithTimeout(ctx, limit)
+			defer cancel()
+		}
 		then := work(ctx, c)
 		select {
 		case a.laterCh <- then:
@@ -202,6 +214,8 @@ func lookOf(w dialog) {
 	case *keyList:
 		w.Style = dialogLook
 	case *paletteList:
+		w.Style = dialogLook
+	case *questionList:
 		w.Style = dialogLook
 	}
 }

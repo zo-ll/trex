@@ -144,7 +144,7 @@ A terminal without the kitty keyboard protocol tells trex only the character, su
 | Click | Focus a pane |
 | Mouse in a program that asks for it (vim `mouse=a`, htop) | Goes to the program |
 | Wheel elsewhere, Shift+mouse, or a pane scrolled back | Local scrollback; trex keeps the mouse |
-| Click on the status line | Go to the window, the list of sessions or the news there |
+| Click on the status line | Go to the window, the list of sessions, the news or the question there |
 | Wheel on the status line, also sideways | Scroll the windows, when they do not fit |
 | Click and wheel in a list | Pick a line and move in the list; a click outside closes it |
 | Left-button drag that trex keeps | Select text; the release copies it |
@@ -160,6 +160,7 @@ Actions that `init.lua` can bind:
 | `client.mode.exit_all` | Exit All Modes |  |
 | `client.palette` | Command Palette… |  |
 | `client.pass_keys` | Pass Keys to the Pane |  |
+| `client.question` | Answer Question… |  |
 | `client.tab.next` | Next Window |  |
 | `client.tab.previous` | Previous Window |  |
 | `client.url.open` | Open URL | `url`: the link, which starts with `http:`, `https:` or `mailto:` |
@@ -335,6 +336,40 @@ runs the selected action, and Escape closes the palette.
 ```lua
 rex.bind("alt+q>c>l", "client.palette")
 ```
+
+## Questions from your actions
+
+An action in your config file can ask you something with `rex.ui`:
+
+```lua
+rex.action{ name = "new", title = "New…", run = function()
+  local what = rex.ui.pick{ title = "New", items = {
+    { id = "window.new", title = "Window" },
+    { id = "pane.new_floating", title = "Floating terminal" },
+    { id = "session.new", title = "Session" },
+  } }
+  if what then rex.client.queue(what) end
+end }
+
+rex.bind("alt+q>n", "new")
+rex.bind("alt+q>a", "client.question")
+```
+
+trex shows `rex.ui.input` as a text field, and `rex.ui.pick` as a list. Enter answers,
+and Escape cancels. It does not show a list with `multiple` or `allow_other` yet: if no
+other Rex app shows it, the action gets the reason `unsupported`. trex does not show
+`placeholder`, `confirm` and `icon`.
+
+Rex asks on all your connected apps, and the first answer counts. A question opens by
+itself only if you ran its action in this trex less than 2 seconds before, and typed nothing
+for a program since. Otherwise your keys could answer it by accident, so the status line
+shows `New… asks`. Open the question with a click there, with `client.question`, or from the
+command palette. While another dialog of trex is open, trex does not take a question, and the
+action gets the reason `failed` if no other app shows it.
+
+If another pane or session has the focus when an action ends than when it started, trex does
+not run what it queued for the focused pane, such as `pane.close`. The status line tells so.
+For an action that ends in less than 0.3 seconds, only the session counts.
 
 ## Links
 

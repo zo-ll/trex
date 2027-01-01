@@ -163,6 +163,7 @@ func (a *app) whenCurrent(do func(w *rexapi.Window)) {
 // runSteps runs the waiting steps while the view is current. It drops those of
 // a pane that lost the focus after the user asked for them.
 func (a *app) runSteps() {
+	a.noteStarts()
 	for a.viewIsCurrent() {
 		a.settled = a.focuses
 		a.nextWindow = a.view.ActiveWindowID

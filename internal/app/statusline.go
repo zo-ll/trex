@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -38,6 +39,10 @@ func (a *app) drawStatus(f *screen.Frame) {
 	notice := a.msg
 	if a.reconnecting { // from the state, so no key or table can hide it
 		lead = "reconnecting…"
+	}
+	question := cut(a.questionNotice(), f.Cols/2)
+	if question != "" { // also from the state: it waits for the user
+		lead = question
 	}
 	switch {
 	case len(a.pending) > 0:
@@ -100,6 +105,9 @@ func (a *app) drawStatus(f *screen.Frame) {
 	if right != "" {
 		start := max(0, f.Cols-text.DisplayWidth(right)-1)
 		f.Text(start, y, right, "\x1b[33m")
+		if question != "" {
+			a.barSpots = append(a.barSpots, barSpot{start, start + text.DisplayWidth(question), y, a.showQuestion})
+		}
 		limit = start - 1
 	}
 	first := piece{text: label, sgr: labelSGR}
@@ -116,7 +124,7 @@ func (a *app) drawStatus(f *screen.Frame) {
 // drawNotice shows the notice at the end of the last row, over the pane, while
 // trex passes the keys and has no status line. The next key clears it.
 func (a *app) drawNotice(f *screen.Frame) {
-	notice := strings.TrimRight(fit(a.msg, f.Cols-2), " ")
+	notice := strings.TrimRight(fit(cmp.Or(a.msg, a.questionNotice()), f.Cols-2), " ")
 	if f.Rows < 1 || notice == "" {
 		return
 	}

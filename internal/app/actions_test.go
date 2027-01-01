@@ -45,6 +45,7 @@ func TestActionsSendTheirRequests(t *testing.T) {
 		{"pane.move", map[string]any{"direction": "right"}, "session.swap_blocks left right"},
 		{"client.keys", nil, ""},       // see TestShowKeys
 		{"client.palette", nil, ""},    // see TestPalette
+		{"client.question", nil, ""},   // see question_test.go
 		{"client.mode.enter", nil, ""}, // see the mode tests
 		{"client.mode.exit", nil, ""},
 		{"client.mode.exit_all", nil, ""},
@@ -204,7 +205,7 @@ func TestMouseHelpMatchesBehavior(t *testing.T) {
 				t.Fatalf("sent %v, want everything local", got)
 			}
 		},
-		{"Click on the status line", "Go to the window, the list of sessions or the news there"}: func(t *testing.T) {
+		{"Click on the status line", "Go to the window, the list of sessions, the news or the question there"}: func(t *testing.T) {
 			a, log := mouseApp(t)
 			a.barSpots = nil
 			statusLine(a, 80)

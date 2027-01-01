@@ -123,6 +123,9 @@ type app struct {
 	// pane come from trex. See findInPane.
 	inPane           bool
 	closed           []*closedPane  // for an undo, the last one at the end
+	question         *question      // of a config action, or nil
+	runs             []*actionRun   // server actions that run now
+	typedAt          time.Time      // of the last key or paste outside a dialog
 	lost             bool           // events are gone, and trex must read the state again
 	refreshing       bool           // refresh waits for the view
 	returning        bool           // a pane came back, and waits for a current view
