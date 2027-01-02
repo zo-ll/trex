@@ -123,6 +123,8 @@ type app struct {
 	// inPane: trex runs in a pane of its server, so the notifications of that
 	// pane come from trex. See findInPane.
 	inPane           bool
+	notifies         bool // TREX_NOTIFY=1, see notify.go
+	notices          notices
 	closed           []*closedPane  // for an undo, the last one at the end
 	question         *question      // of a config action, or nil
 	runs             []*actionRun   // server actions that run now

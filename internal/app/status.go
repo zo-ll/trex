@@ -55,6 +55,7 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		var n rexapi.Notification
 		if json.Unmarshal(be.Payload, &n) == nil && (n.Title != "" || n.Body != "") {
 			a.noteNotification(a.sid, be.BlockID)
+			a.notifyProgram(a.sid, be.BlockID, n)
 		}
 	case "process_changed":
 		var p rexapi.ProcessChanged
@@ -67,11 +68,15 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 			return
 		}
 		b := a.block(be.BlockID)
+		reading := b.changed != nil
 		b.change(s.ID)
 		states := b.states
 		old, ok := states[s.ID]
 		s.Record.ID = s.ID
 		states[s.ID] = s.Record
+		if ok || !reading { // else it may be the same state as before
+			a.notifyStatus(a.sid, be.BlockID, old.State, s.Record)
+		}
 		// A program that is done again is news, also after the same state.
 		news := s.Record.State == "done" || s.Record.State == "error"
 		if !ok || old.State != s.Record.State || news {
@@ -117,6 +122,7 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 		var n rexapi.Notification
 		if json.Unmarshal(be.Payload, &n) == nil && (n.Title != "" || n.Body != "") {
 			a.noteNotification(sid, be.BlockID)
+			a.notifyProgram(sid, be.BlockID, n)
 		}
 	case "program_status_changed":
 		var s rexapi.StatusChanged
@@ -125,7 +131,13 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 		}
 		s.Record.ID = s.ID
 		a.touch(sid, be.BlockID, s.ID)
-		a.session(sid).block(be.BlockID).states[s.ID] = s.Record
+		st := a.session(sid)
+		states := st.block(be.BlockID).states
+		old, known := states[s.ID]
+		states[s.ID] = s.Record
+		if known || st.loaded { // else it may be the same state as before
+			a.notifyStatus(sid, be.BlockID, old.State, s.Record)
+		}
 	case "program_status_removed":
 		var s rexapi.StatusRemoved
 		if json.Unmarshal(be.Payload, &s) != nil {

@@ -128,6 +128,7 @@ func Run(sock, label string) error {
 	a.loadKeymap()
 	a.readOthers(func() {}) // for the notifications of other sessions
 	a.findInPane()
+	a.notifies = os.Getenv("TREX_NOTIFY") == "1"
 	term.QueryColors(a.out)
 	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)
