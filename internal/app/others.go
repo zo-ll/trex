@@ -102,6 +102,9 @@ func (a *app) endRead(listed bool, sessions []sessionItem, got map[string]sessio
 	for sid, r := range got {
 		a.applySession(sid, r)
 	}
+	if listed {
+		a.relaySweep()
+	}
 	fs, again := a.reading.then, a.reading.again
 	a.reading = nil
 	for _, f := range fs {
@@ -146,7 +149,9 @@ func (a *app) applySession(sid string, r sessionRead) {
 		s.view = r.view
 	}
 	for id, records := range r.records {
-		s.block(id).replaceStates(records, a.reading.touched[sid][id])
+		b := s.block(id)
+		b.replaceStates(records, a.reading.touched[sid][id])
+		a.relayBlockRead(sid, id, b.states)
 	}
 	s.loaded = true
 }

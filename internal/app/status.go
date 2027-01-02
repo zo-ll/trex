@@ -72,7 +72,7 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		old, ok := states[s.ID]
 		s.Record.ID = s.ID
 		states[s.ID] = s.Record
-		a.relayStatus(a.sid, be.BlockID, old.State, s.Record)
+		a.relayStatus(a.sid, be.BlockID, s.Record)
 		// A program that is done again is news, also after the same state.
 		news := s.Record.State == "done" || s.Record.State == "error"
 		if !ok || old.State != s.Record.State || news {
@@ -97,7 +97,7 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		}
 		b := a.block(be.BlockID)
 		states := b.states
-		a.relayRemoved(be.BlockID, s)
+		a.relayRemoved(a.sid, be.BlockID, states, s)
 		for _, id := range s.IDs {
 			b.change(id)
 			if _, ok := states[id]; ok {
@@ -129,18 +129,17 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 		a.touch(sid, be.BlockID, s.ID)
 		st := a.session(sid)
 		states := st.block(be.BlockID).states
-		old := states[s.ID]
 		states[s.ID] = s.Record
-		a.relayStatus(sid, be.BlockID, old.State, s.Record)
+		a.relayStatus(sid, be.BlockID, s.Record)
 	case "program_status_removed":
 		var s rexapi.StatusRemoved
 		if json.Unmarshal(be.Payload, &s) != nil {
 			return
 		}
 		a.touch(sid, be.BlockID, s.IDs...)
-		a.relayRemoved(be.BlockID, s)
 		if st := a.sessions[sid]; st != nil {
 			if b := st.blocks[be.BlockID]; b != nil {
+				a.relayRemoved(sid, be.BlockID, b.states, s)
 				for _, id := range s.IDs {
 					delete(b.states, id)
 				}
@@ -291,6 +290,7 @@ func (a *app) applyStatus(id string, records []rexapi.StatusRecord, ok bool) {
 		return
 	}
 	b.replaceStates(records, changed)
+	a.relayBlockRead(a.sid, id, b.states)
 	a.dirty = true
 }
 

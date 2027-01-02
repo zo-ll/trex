@@ -20,6 +20,10 @@ type StatusRecord struct {
 	// working and blocked programs can have it.
 	Progress  *int      `json:"progress"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Owner is the process that reported it.
+	Owner struct {
+		PID int `json:"pid"`
+	} `json:"owner"`
 }
 
 // StatusChanged is the payload of a program_status_changed block event.
