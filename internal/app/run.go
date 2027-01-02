@@ -128,7 +128,7 @@ func Run(sock, label string) error {
 	a.loadKeymap()
 	a.readOthers(func() {}) // for the notifications of other sessions
 	a.findInPane()
-	a.notifies = os.Getenv("TREX_NOTIFY") == "1"
+	term.QueryStatus(a.out) // see relay.go
 	term.QueryColors(a.out)
 	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)
@@ -185,6 +185,7 @@ func Run(sock, label string) error {
 		}
 	}
 	a.saveVisits()
+	a.endRelay()
 	// Give the terminal back first: the network cleanup below can wait
 	// for the server, and the user should not sit in raw mode meanwhile.
 	if a.quit != "input closed" {

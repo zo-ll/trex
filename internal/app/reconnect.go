@@ -123,6 +123,7 @@ func (a *app) forgetStatus() {
 	for _, s := range a.sessions {
 		s.loaded = false
 	}
+	a.relayLost()
 }
 
 func (a *app) forgetPaneSizes() {

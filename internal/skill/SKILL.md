@@ -68,8 +68,8 @@ printf '\033]7501;id=build:state=blocked\033\\'  # working, blocked, done, error
   report what is true then: `working`, or `idle` for no mark. `done` tells the user that the
   work is complete.
 - trex shows a notification only as the mark `●` in the status line. It sends no desktop
-  notification. Only a trex that the user started with `TREX_NOTIFY=1`, such as on a phone,
-  passes notifications and the states `blocked`, `done` and `error` on to its terminal.
+  notification. If the terminal of the user supports OSC 7501, such as ptero on a phone,
+  trex passes the states on to it. That terminal can notify the user.
 
 ## Keys
 

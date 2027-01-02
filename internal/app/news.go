@@ -43,7 +43,7 @@ func (a *app) findInPane() {
 	}
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		in := session.InPane(ctx, c)
-		return func() { a.inPane = in }
+		return func() { a.startRelay(func() { a.inPane, a.relay.placed = in, true }) }
 	})
 }
 
