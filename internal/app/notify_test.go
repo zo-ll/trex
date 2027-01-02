@@ -60,12 +60,22 @@ func TestNotifyAgents(t *testing.T) {
 		{"pi", [][2]string{{"", "working"}, {"", "idle"}}, nil}, // the user stopped it
 		{"codex", [][2]string{{"", "idle"}, {"", "working"}, {"", "error"}}, []string{"has an error"}},
 		{"opencode", [][2]string{{"", "idle"}, {"", "working"}, {ses, "working"}, {"", "blocked"}, {ses, "blocked"},
-			{"", "working"}, {ses, "working"}, {"", "idle"}}, []string{"needs an answer", "is done"}},
+			{"", "working"}, {ses, "working"}, {ses, "clear"}, {"", "idle"}}, []string{"needs an answer", "is done"}},
+		// Two sessions work, and one ends. At the end, OpenCode removes all.
+		{"opencode", [][2]string{{"", "working"}, {ses, "working"}, {"ses_2", "working"}, {ses, "clear"}}, []string{"is done"}},
+		{"opencode", [][2]string{{"", "working"}, {ses, "working"}, {"", "clear"}}, nil},
+		// Pi gives the screen to an editor, and comes back.
+		{"pi", [][2]string{{"", "working"}, {"", "done"}, {"", "clear"}, {"", "done"}}, []string{"is done"}},
+		{"pi", [][2]string{{"", "error"}, {"", "clear"}, {"", "error"}, {"", "working"}}, []string{"has an error"}},
 		// With the experiment that reports results.
 		{"opencode", [][2]string{{"", "working"}, {ses, "working"}, {"", "done"}, {ses, "done"}, {"", "idle"}}, []string{"is done"}},
 	} {
 		a, wrote := phoneApp(t)
 		for _, r := range c.reports {
+			if r[1] == "clear" {
+				statusEvent(a, "other", "program_status_removed", fmt.Sprintf(`{"ids":[%q],"reason":"clear"}`, r[0]))
+				continue
+			}
 			statusEvent(a, "other", "program_status_changed", record(r[0], r[1], fmt.Sprintf(`,"effective_app":%q`, c.app)))
 		}
 		want := ""
@@ -145,7 +155,33 @@ func TestNotifyOtherSession(t *testing.T) {
 	// Before trex has the view, the name of the place is not known.
 	s.view = nil
 	event("desktop_notification", `{"title":"hello"}`)
-	if got, want := wrote(), osc777("trex: hello", ""); got != want {
+	if got, want := wrote(), osc777("a program: hello", ""); got != want {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+}
+
+// A script that only reports its end does so again each time it runs: at the
+// prompt of the shell, the server removes its status.
+func TestNotifyAfterPrompt(t *testing.T) {
+	a, wrote := phoneApp(t)
+	for range 2 {
+		statusEvent(a, "other", "program_status_changed", record("", "done", ""))
+		if got := wrote(); got == "" {
+			t.Error("no notification")
+		}
+		statusEvent(a, "other", "program_status_removed", `{"ids":[""],"reason":"prompt"}`)
+		a.notices = nil // as after a while
+	}
+}
+
+// Another pane of the window has the focus, and its program names the window.
+func TestNotifyNamesTheProgram(t *testing.T) {
+	a, wrote := phoneApp(t)
+	w := &a.view.Windows[1]
+	w.WindowID, w.Label = "window:5fade0a0", "Window 5fade0a0"
+	a.block("other").program = "vim"
+	statusEvent(a, "other", "program_status_changed", record("", "done", `,"effective_app":"claude-code"`))
+	if got, want := wrote(), osc777("main 2:claude-code is done", ""); got != want {
 		t.Errorf("wrote %q, want %q", got, want)
 	}
 }

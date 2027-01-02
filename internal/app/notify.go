@@ -56,6 +56,40 @@ func (a *app) notifyStatus(sid, id, old string, r rexapi.StatusRecord) {
 	a.notify(sid, id, r.App, state, what, body)
 }
 
+// before returns the state before a new one, where old is the record that the
+// new one replaces. A program such as Pi removes its status while an editor has
+// the screen, and then reports the same state again.
+func (b *blockInfo) before(old rexapi.StatusRecord) string {
+	if old.ID == "" && old.State == "" {
+		old.State = b.cleared
+	}
+	b.cleared = ""
+	return old.State
+}
+
+// notifyRemoved handles the records that go from block id of session sid,
+// before they go. If a session of OpenCode ends its work while another one
+// works, OpenCode only removes the record of that session.
+func (a *app) notifyRemoved(sid, id string, b *blockInfo, s rexapi.StatusRemoved) {
+	if s.Reason != "clear" {
+		b.cleared = "" // the program ended
+		return
+	}
+	root := b.states[""]
+	if slices.Contains(s.IDs, "") {
+		if root.State == "done" || root.State == "error" {
+			b.cleared = root.State
+		}
+		return
+	}
+	for _, rid := range s.IDs {
+		if r := b.states[rid]; r.App == "opencode" && r.State == "working" && root.State == "working" {
+			r.State = "done"
+			a.notifyStatus(sid, id, "working", r)
+		}
+	}
+}
+
 // notifyProgram passes on a notification that a program in block id of session
 // sid asked for.
 func (a *app) notifyProgram(sid, id string, n rexapi.Notification) {
@@ -85,9 +119,8 @@ func (a *app) notify(sid, id, program, state, title, body string) {
 
 // placeOf names the place of block id of session sid: the session, the number
 // of the window and its name, such as "main 2:claude". Without a view that has
-// the block, as in a new session, it is less. In a session that trex does not
-// show, it does not follow the programs that give most windows their names.
-// Then the name is program, or none.
+// the block, as in a new session, it is less. A window without a name of its own
+// gets that of program, because the focused pane can have another one.
 func (a *app) placeOf(sid, id, program string) string {
 	v, name := a.view, a.windowName
 	if sid != a.sid {
@@ -95,13 +128,16 @@ func (a *app) placeOf(sid, id, program string) string {
 		v, name = s.view, s.windowName
 	}
 	if v == nil {
-		return "trex"
+		if program != "" {
+			return plain(program, 40)
+		}
+		return "a program"
 	}
 	label := plain(v.Label, 40)
 	for i := range v.Windows {
 		if w := &v.Windows[i]; slices.Contains(w.Blocks(), id) {
 			n := name(w)
-			if w.AutoNamed() && n == w.Label {
+			if w.AutoNamed() && (program != "" || n == w.Label) {
 				n = program
 			}
 			place := fmt.Sprintf("%s %d", label, i+1)

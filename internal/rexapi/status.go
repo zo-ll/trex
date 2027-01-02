@@ -29,9 +29,11 @@ type StatusChanged struct {
 	Record StatusRecord `json:"record"`
 }
 
-// StatusRemoved is the payload of a program_status_removed block event.
+// StatusRemoved is the payload of a program_status_removed block event. Reason
+// is "clear" if the program removed its status itself.
 type StatusRemoved struct {
-	IDs []string `json:"ids"`
+	IDs    []string `json:"ids"`
+	Reason string   `json:"reason"`
 }
 
 // Notification is the payload of a desktop_notification block event. A program
