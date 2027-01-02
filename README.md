@@ -286,8 +286,8 @@ rex.bind("alt+q>u", "session.undo_close")
 
 ## Notifications
 
-trex shows news only in the status line. It sends no notification to your terminal, unless
-you [ask for it](#notifications-on-a-phone).
+trex shows news only in the status line. It sends no notification to your terminal, except
+[on a phone](#notifications-on-a-phone).
 
 A program in a pane can send a notification (OSC 9 or OSC 777). trex then marks its
 window with `●` until you go there. A program that reports its status (OSC 7501), such as
@@ -304,12 +304,10 @@ program waits for, such as `claude needs a permission`, if the program reports i
 
 ### Notifications on a phone
 
-On a phone, you do not see the status line all the time. Start trex there with
-`TREX_NOTIFY=1`, for example in a snippet of [ptero](https://github.com/zo-ll/ptero):
-
-```sh
-TREX_NOTIFY=1 trex
-```
+On a phone, you do not see the status line all the time. In
+[ptero](https://github.com/zo-ll/ptero), a terminal for Android, trex also sends
+notifications. It asks the terminal for its name, so you set nothing, also over ssh. For
+another terminal, start trex with `TREX_NOTIFY=1`.
 
 This trex then sends a notification (OSC 777) to its terminal when a program in any session
 sends one, and when a program that reports its status, such as an agent, is done, has an

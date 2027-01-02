@@ -11,10 +11,17 @@ import (
 	"github.com/zo-ll/trex/internal/session"
 )
 
-// With TREX_NOTIFY=1, trex also sends the news of all sessions to its terminal
-// as notifications (OSC 777). It is for a terminal on a phone, which the user
-// does not look at. Such a terminal shows none while it is on the screen, so
-// trex also sends the news of a pane that is in sight.
+// In ptero, a terminal for Android, trex also sends the news of all sessions to
+// its terminal as notifications (OSC 777): the user does not look at a phone all
+// the time. TREX_NOTIFY=1 does so in another terminal. ptero shows none while it
+// is on the screen, so trex also sends the news of a pane that is in sight.
+
+// hostName handles the name that the host terminal gives itself.
+func (a *app) hostName(name string) {
+	if name == "ptero" || strings.HasPrefix(name, "ptero ") {
+		a.notifies = true
+	}
+}
 
 // notices holds the notifications of the last noticeWindow, at most noticeLimit.
 type notices []notice
@@ -56,14 +63,15 @@ func (a *app) notifyStatus(sid, id, old string, r rexapi.StatusRecord) {
 	a.notify(sid, id, r.App, state, what, body)
 }
 
-// before returns the state before a new one, where old is the record that the
-// new one replaces. A program such as Pi removes its status while an editor has
-// the screen, and then reports the same state again.
-func (b *blockInfo) before(old rexapi.StatusRecord) string {
-	if old.ID == "" && old.State == "" {
-		old.State = b.cleared
+// before returns the state before record r, where old is the record that r
+// replaces. A program such as Pi removes its status while an editor has the
+// screen, and then reports the same state again. Pi also removes it when it
+// quits, so the state of another program is news.
+func (b *blockInfo) before(old, r rexapi.StatusRecord) string {
+	if r.ID == "" && old.State == "" && b.cleared.App == r.App {
+		old.State = b.cleared.State
 	}
-	b.cleared = ""
+	b.cleared = rexapi.StatusRecord{}
 	return old.State
 }
 
@@ -72,13 +80,13 @@ func (b *blockInfo) before(old rexapi.StatusRecord) string {
 // works, OpenCode only removes the record of that session.
 func (a *app) notifyRemoved(sid, id string, b *blockInfo, s rexapi.StatusRemoved) {
 	if s.Reason != "clear" {
-		b.cleared = "" // the program ended
+		b.cleared = rexapi.StatusRecord{} // the program ended
 		return
 	}
 	root := b.states[""]
 	if slices.Contains(s.IDs, "") {
 		if root.State == "done" || root.State == "error" {
-			b.cleared = root.State
+			b.cleared = root
 		}
 		return
 	}

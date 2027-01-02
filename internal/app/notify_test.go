@@ -6,14 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zo-ll/tide/input"
 	"github.com/zo-ll/trex/internal/rexapi"
 )
 
-// phoneApp is twoWindows with TREX_NOTIFY=1, and what trex wrote to its terminal.
+// phoneApp is twoWindows in ptero, and what trex wrote to its terminal.
 func phoneApp(t *testing.T) (*app, func() string) {
 	a, _ := twoWindows(t)
 	a.view.Label = "main"
-	a.notifies = true
+	a.handleInput(input.Event{Kind: input.EventName, Name: "ptero (libghostty)"})
 	out := &strings.Builder{}
 	a.out = out
 	return a, func() string { defer out.Reset(); return out.String() }
@@ -112,10 +113,13 @@ func TestNotifyProgram(t *testing.T) {
 	}
 }
 
-// Without TREX_NOTIFY=1, trex writes nothing to its terminal.
+// In another terminal, trex writes nothing to it.
 func TestNotifyIsOff(t *testing.T) {
 	a, wrote := phoneApp(t)
 	a.notifies = false
+	for _, name := range []string{"foot(1.25.0)", "libghostty", "pterodactyl", ""} {
+		a.handleInput(input.Event{Kind: input.EventName, Name: name})
+	}
 	statusEvent(a, "other", "desktop_notification", `{"body":"ok"}`)
 	statusEvent(a, "other", "program_status_changed", record("", "done", ""))
 	if got := wrote(); got != "" {
@@ -182,6 +186,20 @@ func TestNotifyNamesTheProgram(t *testing.T) {
 	a.block("other").program = "vim"
 	statusEvent(a, "other", "program_status_changed", record("", "done", `,"effective_app":"claude-code"`))
 	if got, want := wrote(), osc777("main 2:claude-code is done", ""); got != want {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+}
+
+// Pi removes its status when it quits. The next program in its pane can have the
+// same end, and report nothing before it.
+func TestNotifyAfterQuit(t *testing.T) {
+	a, wrote := phoneApp(t)
+	statusEvent(a, "other", "program_status_changed", record("", "error", `,"effective_app":"pi"`))
+	statusEvent(a, "other", "program_status_removed", `{"ids":[""],"reason":"clear"}`)
+	wrote()
+	a.notices = nil // as after a while
+	statusEvent(a, "other", "program_status_changed", record("", "error", `,"effective_app":"build"`))
+	if got, want := wrote(), osc777("main 2:agent has an error", ""); got != want {
 		t.Errorf("wrote %q, want %q", got, want)
 	}
 }

@@ -130,6 +130,7 @@ func Run(sock, label string) error {
 	a.findInPane()
 	a.notifies = os.Getenv("TREX_NOTIFY") == "1"
 	term.QueryColors(a.out)
+	term.QueryName(a.out) // see hostName
 	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)
 	defer frameTimer.Stop()

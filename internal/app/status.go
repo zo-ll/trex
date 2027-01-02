@@ -26,9 +26,9 @@ type blockInfo struct {
 	// foreground, or "" if not known. processes counts their changes.
 	program, cwd string
 	processes    int
-	// cleared is the state that the main program had when it removed its
-	// status, or "". See notifyRemoved.
-	cleared string
+	// cleared is the record that the main program had when it removed its
+	// status, or an empty one. See notifyRemoved.
+	cleared rexapi.StatusRecord
 }
 
 // winMarks tells what happened in a window since the user was last in it.
@@ -78,7 +78,7 @@ func (a *app) handleStatusEvent(be rexapi.BlockEvent) {
 		s.Record.ID = s.ID
 		states[s.ID] = s.Record
 		if ok || !reading { // else it may be the same state as before
-			a.notifyStatus(a.sid, be.BlockID, b.before(old), s.Record)
+			a.notifyStatus(a.sid, be.BlockID, b.before(old, s.Record), s.Record)
 		}
 		// A program that is done again is news, also after the same state.
 		news := s.Record.State == "done" || s.Record.State == "error"
@@ -140,7 +140,7 @@ func (a *app) handleOtherStatus(sid string, be rexapi.BlockEvent) {
 		old, known := states[s.ID]
 		states[s.ID] = s.Record
 		if known || st.loaded { // else it may be the same state as before
-			a.notifyStatus(sid, be.BlockID, st.block(be.BlockID).before(old), s.Record)
+			a.notifyStatus(sid, be.BlockID, st.block(be.BlockID).before(old, s.Record), s.Record)
 		}
 	case "program_status_removed":
 		var s rexapi.StatusRemoved

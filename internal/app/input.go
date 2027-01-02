@@ -23,6 +23,9 @@ func (a *app) handleInput(ev input.Event) {
 	case input.EventTheme:
 		term.QueryColors(a.out)
 		return
+	case input.EventName:
+		a.hostName(ev.Name)
+		return
 	}
 	if a.modal == nil && (ev.Kind == input.EventKey || ev.Kind == input.EventPaste) {
 		a.typedAt = time.Now()
