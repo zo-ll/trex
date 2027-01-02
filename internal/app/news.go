@@ -43,7 +43,15 @@ func (a *app) findInPane() {
 	}
 	a.later(func(ctx context.Context, c *rexapi.Control) func() {
 		in := session.InPane(ctx, c)
-		return func() { a.inPane = in }
+		server := session.ServerMark(ctx, c)
+		return func() {
+			a.startRelay(func() {
+				a.inPane, a.relay.placed = in, true
+				if server != "" && !slices.Contains(a.relay.servers, server) {
+					a.relay.servers = append(a.relay.servers, server)
+				}
+			})
+		}
 	})
 }
 

@@ -85,6 +85,7 @@ func Run(sock, label string) error {
 		laterCh:  make(chan func()),
 		quitting: make(chan struct{}),
 	}
+	a.relay.since = time.Now()
 	a.host = remoteHost()
 	a.visitsFile = statePath("visits.json")
 	a.savedFile = statePath("sessions.json")
@@ -128,7 +129,7 @@ func Run(sock, label string) error {
 	a.loadKeymap()
 	a.readOthers(func() {}) // for the notifications of other sessions
 	a.findInPane()
-	a.notifies = os.Getenv("TREX_NOTIFY") == "1"
+	term.QueryStatus(a.out) // see relay.go
 	term.QueryColors(a.out)
 	noColors := time.After(colorWait)
 	frameTimer := time.NewTimer(time.Hour)
@@ -169,6 +170,7 @@ func Run(sock, label string) error {
 			a.relayout()
 		case <-slowTick.C:
 			a.refreshLost()
+			a.relayTick(time.Now())
 			a.checkQuestion(time.Now())
 			if a.viewIsOld() && !a.fetchIn && !a.reconnecting {
 				a.fetchView() // the last read failed
@@ -185,6 +187,7 @@ func Run(sock, label string) error {
 		}
 	}
 	a.saveVisits()
+	a.endRelay()
 	// Give the terminal back first: the network cleanup below can wait
 	// for the server, and the user should not sit in raw mode meanwhile.
 	if a.quit != "input closed" {

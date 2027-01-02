@@ -70,6 +70,17 @@ func InPane(ctx context.Context, c Caller) bool {
 	return false
 }
 
+// ServerMark returns a short name that only the server of c has, or "" if it does
+// not tell.
+func ServerMark(ctx context.Context, c Caller) string {
+	var s struct {
+		Instance string `json:"instance_id"`
+	}
+	_ = c.Call(ctx, "server.status", map[string]any{}, &s)
+	mark, _, _ := strings.Cut(s.Instance, "-")
+	return mark
+}
+
 // inPane reports whether trex runs in block, and whether a session has block.
 func inPane(ctx context.Context, c Caller, block string) (in, found bool) {
 	var list struct {

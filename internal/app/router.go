@@ -150,6 +150,11 @@ func (a *app) sessionDestroyed(ev event) {
 	for _, sid := range []string{p.SessionID, ev.SessionID} {
 		if sid != "" {
 			ended = ended || sid == a.sid
+			if s := a.sessions[sid]; s != nil {
+				for id := range s.blocks {
+					a.relayClosed(id)
+				}
+			}
 			delete(a.sessions, sid)
 			if a.reading != nil {
 				a.reading.gone[sid] = true
@@ -176,8 +181,8 @@ func (a *app) sessionCreated(ev event) {
 	if a.reading != nil {
 		a.reading.seen[p.Session.ID] = true
 	}
-	if a.notifies {
-		a.refreshOthers() // a notification names the session and the window
+	if a.relays() {
+		a.refreshOthers() // a report names the session and the window
 	}
 }
 
@@ -187,6 +192,7 @@ func (a *app) blockClosed(ev event) {
 	}
 	if json.Unmarshal(ev.Payload, &p) == nil {
 		a.forgetMouseFor(p.BlockID)
+		a.relayClosed(p.BlockID)
 	}
 }
 
@@ -197,7 +203,11 @@ func (a *app) forgetBlock(ev event) {
 	var p struct {
 		BlockID string `json:"block_id"`
 	}
-	if s := a.sessions[ev.SessionID]; s != nil && json.Unmarshal(ev.Payload, &p) == nil {
+	if json.Unmarshal(ev.Payload, &p) != nil {
+		return
+	}
+	a.relayClosed(p.BlockID)
+	if s := a.sessions[ev.SessionID]; s != nil {
 		delete(s.blocks, p.BlockID)
 	}
 }

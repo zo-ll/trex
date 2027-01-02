@@ -20,6 +20,9 @@ func (a *app) handleInput(ev input.Event) {
 	case input.EventFocus:
 		a.hostFocus(ev.Focused)
 		return
+	case input.EventStatus:
+		a.startRelay(func() { a.relay.takes = true })
+		return
 	case input.EventTheme:
 		term.QueryColors(a.out)
 		return
