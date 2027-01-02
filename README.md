@@ -286,7 +286,8 @@ rex.bind("alt+q>u", "session.undo_close")
 
 ## Notifications
 
-trex shows news only in the status line. It sends no desktop notification of any kind.
+trex shows news only in the status line. It sends no notification to your terminal, unless
+you [ask for it](#notifications-on-a-phone).
 
 A program in a pane can send a notification (OSC 9 or OSC 777). trex then marks its
 window with `●` until you go there. A program that reports its status (OSC 7501), such as
@@ -300,6 +301,28 @@ If the program tells what it waits for, a word after `?` says it: `permission`,
 `pane.focus_waiting` goes to the next pane where a program waits for you: first in
 the session that trex shows, then in the other sessions. A notice then tells what the
 program waits for, such as `claude needs a permission`, if the program reports it.
+
+### Notifications on a phone
+
+On a phone, you do not see the status line all the time. Start trex there with
+`TREX_NOTIFY=1`, for example in a snippet of [ptero](https://github.com/zo-ll/ptero):
+
+```sh
+TREX_NOTIFY=1 trex
+```
+
+This trex then sends a notification (OSC 777) to its terminal when a program in any session
+sends one, and when a program that reports its status, such as an agent, is done, has an
+error or needs an answer. The title starts with the session, the number of the window and
+its name, such as `main 2:claude is done`. At most 5 come in 30 seconds. Other trex clients,
+such as the one on your computer, send none.
+
+This works with Claude Code, Codex, Pi and OpenCode without a setting in them, because they
+report their status (OSC 7501). OpenCode does not tell whether you stopped it, so trex then
+also says that it is done.
+
+trex also sends the news of the pane that you are in: it cannot know if you look at the
+phone. ptero shows no notification for the terminal on its screen.
 
 ## Key modes
 
@@ -499,6 +522,7 @@ The files of `app`:
 | Saved sessions | `saved.go` |
 | Undo of a close | `undo.go` |
 | The focus of the host terminal | `focus.go` |
+| Notifications for the host terminal | `notify.go` |
 | Screen | `relayout.go`, `frame.go`, `statusline.go`, `status.go`, `news.go`, `names.go`, `theme.go`, `visits.go` |
 | Work while idle | `idle.go` |
 

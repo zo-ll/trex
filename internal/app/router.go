@@ -176,6 +176,9 @@ func (a *app) sessionCreated(ev event) {
 	if a.reading != nil {
 		a.reading.seen[p.Session.ID] = true
 	}
+	if a.notifies {
+		a.refreshOthers() // a notification names the session and the window
+	}
 }
 
 func (a *app) blockClosed(ev event) {
