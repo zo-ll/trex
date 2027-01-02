@@ -23,7 +23,7 @@ type relay struct {
 	// takes: the terminal answered that it takes status reports. placed: trex
 	// knows whether it runs in a pane of its server (inPane).
 	takes, placed bool
-	since         time.Time // the time when both were known
+	since         time.Time // the start of trex
 	// servers holds the marks of the servers that trex had, the newest one last:
 	// the start of their instance ID. See fromHere.
 	servers []string
@@ -48,6 +48,9 @@ type relayed struct {
 	term.Status
 	at  time.Time
 	pid int
+	// gone: the record is no more, but the terminal still has some below it. The
+	// removal of a record in the terminal also removes those.
+	gone bool
 }
 
 // closeWait is how long a block can be in no session while it moves to another.
@@ -62,9 +65,16 @@ func (a *app) relays() bool { return a.relay.takes && a.relay.placed && !a.inPan
 func (a *app) startRelay(learn func()) {
 	before := a.relays()
 	learn()
-	if a.relays() && !before {
-		a.relay.since = time.Now()
-		a.endRelay()
+	if !a.relays() || before {
+		return
+	}
+	a.endRelay()
+	// The answers can take some seconds.
+	for _, sid := range slices.Sorted(maps.Keys(a.sessions)) {
+		blocks := a.sessions[sid].blocks
+		for _, id := range slices.Sorted(maps.Keys(blocks)) {
+			a.relayBlockRead(sid, id, blocks[id].states)
+		}
 	}
 }
 
@@ -120,7 +130,7 @@ func (a *app) relayStatus(sid, id string, r rexapi.StatusRecord) {
 	if known && !r.UpdatedAt.IsZero() && !r.UpdatedAt.After(old.at) {
 		return
 	}
-	s := relayed{term.Status{State: r.State, App: r.App, Title: a.placeOf(sid, id, r.App)}, r.UpdatedAt, r.Owner.PID}
+	s := relayed{term.Status{State: r.State, App: r.App, Title: a.placeOf(sid, id, r.App)}, r.UpdatedAt, r.Owner.PID, false}
 	// OpenCode is idle after its work, and reports done only as an experiment.
 	// Another agent can be idle because the user stopped it.
 	if r.App == "opencode" && r.ID == "" && old.State == "working" && r.State == "idle" {
@@ -146,8 +156,7 @@ func (a *app) relayStatus(sid, id string, r rexapi.StatusRecord) {
 		if r.ID != "" {
 			s.ID += "/" + r.ID
 			if !term.ValidStatusID(s.ID) { // too deep or too long
-				l.last++
-				s.ID = fmt.Sprintf("%s/%d", b.id, l.last)
+				s.ID = l.newID()
 			}
 		}
 	}
@@ -155,7 +164,7 @@ func (a *app) relayStatus(sid, id string, r rexapi.StatusRecord) {
 	switch {
 	case !known:
 	case old.pid != s.pid && old.State == s.State:
-		a.tell(term.Status{ID: s.ID, State: "clear"}) // another program: its status is news
+		a.tellGone(b, s) // another program: its status is news
 	case old.Status == s.Status && s.State != "done" && s.State != "error":
 		return
 	}
@@ -178,11 +187,13 @@ func relayText(r rexapi.StatusRecord) string {
 // after events that trex did not get.
 func (a *app) relayBlockRead(sid, id string, states map[string]rexapi.StatusRecord) {
 	if b := a.relay.blocks[id]; b != nil {
-		for _, rid := range slices.Sorted(maps.Keys(b.sent)) {
+		var gone []string
+		for rid := range b.sent {
 			if _, ok := states[rid]; !ok {
-				a.clearRecord(b, rid)
+				gone = append(gone, rid)
 			}
 		}
+		a.clearRecords(b, gone)
 	}
 	for _, rid := range slices.Sorted(maps.Keys(states)) {
 		if r := states[rid]; r.UpdatedAt.After(a.relay.since) {
@@ -198,14 +209,12 @@ func (a *app) relayRemoved(sid, id string, states map[string]rexapi.StatusRecord
 	if b == nil {
 		return
 	}
-	for _, rid := range s.IDs {
-		if rid == "" && s.Reason == "clear" {
-			if old := b.sent[""]; old.State == "done" || old.State == "error" {
-				b.ended = old
-			}
+	if s.Reason == "clear" && slices.Contains(s.IDs, "") {
+		if old := b.sent[""]; old.State == "done" || old.State == "error" {
+			b.ended = old
 		}
-		a.clearRecord(b, rid)
 	}
+	a.clearRecords(b, s.IDs)
 	if s.Reason != "clear" || slices.Contains(s.IDs, "") || states[""].State != "working" {
 		return
 	}
@@ -227,9 +236,46 @@ func (a *app) relayRemoved(sid, id string, states map[string]rexapi.StatusRecord
 	}
 }
 
-func (a *app) clearRecord(b *relayBlock, rid string) {
-	if s, ok := b.sent[rid]; ok {
-		delete(b.sent, rid)
+// clearRecords removes records of block b from the terminal, with the IDs that the
+// program gave.
+func (a *app) clearRecords(b *relayBlock, rids []string) {
+	var left []string
+	for _, rid := range rids {
+		if s, ok := b.sent[rid]; ok && !s.gone {
+			s.gone = true
+			b.sent[rid] = s
+			left = append(left, rid)
+		}
+	}
+	for _, rid := range left {
+		if s := b.sent[rid]; b.below(s) {
+			a.tellGone(b, s)
+		}
+	}
+	// From the lowest one up, so that only those without others below go.
+	for _, rid := range slices.Backward(slices.Sorted(maps.Keys(b.sent))) {
+		if s := b.sent[rid]; s.gone && !b.below(s) {
+			delete(b.sent, rid)
+			a.tellGone(b, s)
+		}
+	}
+}
+
+// below reports whether the terminal has records below s that are not gone.
+func (b *relayBlock) below(s relayed) bool {
+	for _, o := range b.sent {
+		if !o.gone && strings.HasPrefix(o.ID, s.ID+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// tellGone removes record s of block b. If there are others below it, it gets idle.
+func (a *app) tellGone(b *relayBlock, s relayed) {
+	if b.below(s) {
+		a.tell(term.Status{ID: s.ID, State: "idle", App: s.App, Title: s.Title})
+	} else {
 		a.tell(term.Status{ID: s.ID, State: "clear"})
 	}
 }
@@ -251,8 +297,8 @@ func (a *app) relayTick(now time.Time) {
 		if now.Sub(at) < closeWait {
 			continue
 		}
-		if b := a.relay.blocks[id]; b != nil && len(b.sent) > 0 {
-			a.tell(term.Status{ID: b.id, State: "clear"}) // and those below it
+		if b := a.relay.blocks[id]; b != nil {
+			a.clearRecords(b, slices.Collect(maps.Keys(b.sent)))
 		}
 		delete(a.relay.blocks, id)
 		delete(a.relay.closing, id)

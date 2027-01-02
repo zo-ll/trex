@@ -18,6 +18,7 @@ func relayApp(t *testing.T) (*app, func() string) {
 	a.view.Label = "main"
 	out := &strings.Builder{}
 	a.out = out
+	a.relay.since = time.Now()
 	a.relay.placed, a.relay.servers = true, []string{"s"}
 	a.handleInput(input.Event{Kind: input.EventStatus})
 	if got := reports(out.String()); got != "clear" {
@@ -61,8 +62,8 @@ func TestRelayStatus(t *testing.T) {
 		{"left", "removed", `{"ids":["build/test","gone"],"reason":"clear"}`, "clear id=s.2/build/test"},
 		{"other", "removed", `{"ids":[""],"reason":"prompt"}`, "clear id=s.1"},
 		// Too deep for the terminal with the number of the block.
-		{"left", "changed", record(deep, "blocked", ""), "blocked id=s.2/3 title=main 1:win"},
-		{"left", "removed", `{"ids":["` + deep + `"],"reason":"clear"}`, "clear id=s.2/3"},
+		{"left", "changed", record(deep, "blocked", ""), "blocked id=s.3 title=main 1:win"},
+		{"left", "removed", `{"ids":["` + deep + `"],"reason":"clear"}`, "clear id=s.3"},
 		// From a trex over ssh that shows the same server, and from another server.
 		{"left", "changed", record("t.1/s.7/x", "blocked", ""), ""},
 		{"left", "changed", record("t.1", "blocked", ""), "blocked id=s.2/t.1 title=main 1:win"},
@@ -220,5 +221,43 @@ func TestRelayAfterReconnect(t *testing.T) {
 	a.relayTick(time.Now().Add(closeWait))
 	if got := told(); got != "clear id=s.1" {
 		t.Errorf("after the pane went: told %q", got)
+	}
+}
+
+// A prompt of the shell removes the work of a program, but not the error of a
+// part. In the terminal, the removal of a record also removes those below it.
+func TestRelayKeepsParts(t *testing.T) {
+	a, told := relayApp(t)
+	event := func(name, payload, want string) {
+		t.Helper()
+		statusEvent(a, "other", "program_status_"+name, payload)
+		if got := told(); got != want {
+			t.Errorf("%s: told %q, want %q", payload, got, want)
+		}
+	}
+	event("changed", record("", "working", ""), "working id=s.1 title=main 2:agent")
+	event("changed", record("build/test", "error", ""), "error id=s.1/build/test title=main 2:agent")
+	event("removed", `{"ids":[""],"reason":"prompt"}`, "idle id=s.1 title=main 2:agent")
+	event("changed", record("", "done", ""), "done id=s.1 title=main 2:agent")
+	event("removed", `{"ids":[""],"reason":"prompt"}`, "idle id=s.1 title=main 2:agent")
+	event("removed", `{"ids":["build/test"],"reason":"clear"}`, "clear id=s.1/build/test\nclear id=s.1")
+	event("changed", record("", "working", ""), "working id=s.1 title=main 2:agent")
+	event("changed", record("x", "working", ""), "working id=s.1/x title=main 2:agent")
+	event("removed", `{"ids":["","x"],"reason":"prompt"}`, "clear id=s.1/x\nclear id=s.1")
+}
+
+// The answers about the terminal and the pane can come after a question.
+func TestRelayStartsLate(t *testing.T) {
+	a, told := relayApp(t)
+	a.relay.placed = false
+	now := time.Now().Add(time.Second).Format(time.RFC3339)
+	statusEvent(a, "other", "program_status_changed", record("", "blocked", `,"updated_at":"`+now+`"`))
+	statusEvent(a, "left", "program_status_changed", record("", "done", `,"updated_at":"2027-01-01T00:00:00Z"`))
+	if got := told(); got != "" {
+		t.Errorf("too early: told %q", got)
+	}
+	a.startRelay(func() { a.relay.placed = true })
+	if got, want := told(), "clear\nblocked id=s.1 title=main 2:agent"; got != want {
+		t.Errorf("told %q, want %q", got, want)
 	}
 }

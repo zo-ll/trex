@@ -85,6 +85,7 @@ func Run(sock, label string) error {
 		laterCh:  make(chan func()),
 		quitting: make(chan struct{}),
 	}
+	a.relay.since = time.Now()
 	a.host = remoteHost()
 	a.visitsFile = statePath("visits.json")
 	a.savedFile = statePath("sessions.json")
